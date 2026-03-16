@@ -150,6 +150,7 @@ var ZoteroVim = {
     this.rootURI = rootURI;
     this._registerPrefsPane();
     this._registerReaderListeners();
+    this._injectIntoExistingReaders();
     Zotero.debug('[ZoteroVim] Initialized v' + version);
   },
 
@@ -258,6 +259,19 @@ var ZoteroVim = {
         this.id
       )
     );
+  },
+
+  // Inject into any readers that were already open before the plugin loaded
+  // (e.g. session-restored tabs). renderToolbar won't fire for those.
+  _injectIntoExistingReaders() {
+    const readers = Zotero.Reader._readers;
+    if (!readers) return;
+    for (const reader of readers) {
+      if (!reader._instanceID) continue;
+      if (this._injectedReaders.has(reader._instanceID)) continue;
+      this._injectedReaders.add(reader._instanceID);
+      this._waitAndInject(reader);
+    }
   },
 
   _onRenderToolbar(event) {
