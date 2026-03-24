@@ -1933,8 +1933,7 @@ var ZoteroVim = {
 
       // sortIndex: Zotero's exact format is PPPPP|OOOOOO|TTTTT
       //   PPPPP  — 0-based page index, 5 digits
-      //   OOOOOO — character offset within page chars array, 6 digits
-      //            (we lack that data from the DOM, so use 000000)
+      //   OOOOOO — character offset within page text layer, 6 digits
       //   TTTTT  — floor(pageHeight - rect_top) in PDF user units, 5 digits
       //            rect_top = firstPdfRects[0][3] (top edge in PDF coords)
       const pdfPageH0 = (() => {
@@ -1942,9 +1941,72 @@ var ZoteroVim = {
         return pv?.viewport ? pv.viewport.height / pv.viewport.scale : 0;
       })();
       const top = Math.min(99999, Math.max(0, Math.floor(pdfPageH0 - firstPdfRects[0][3])));
+
+      // Compute character offset matching Zotero's chars[] scale so that
+      // our sortIndex is consistent with mouse-created annotation sortIndex.
+      // Primary: PDF.js getTextContent() via pageView.pdfPage (the same page
+      // proxy object that toPdfRects already accesses via pageView.viewport).
+      // Fallback: walk the rendered text-layer DOM nodes.
+      let charOffset = 0;
+      let charOffsetSource = 'none';
+      try {
+        const pageView = pdfViewer._pages?.[firstGroup.pageIndex]
+                         ?? pdfViewer.getPageView?.(firstGroup.pageIndex);
+        const pdfPageProxy = pageView?.pdfPage;
+        if (pdfPageProxy && typeof pdfPageProxy.getTextContent === 'function') {
+          const tc = await pdfPageProxy.getTextContent();
+          if (tc?.items?.length) {
+            const [rx1, ry1, rx2, ry2] = firstPdfRects[0];
+            let bestIdx = -1, bestDist = Infinity;
+            for (let i = 0; i < tc.items.length; i++) {
+              const it = tc.items[i];
+              if (typeof it.str !== 'string' || !it.str.length) continue;
+              const tx = it.transform[4], ty = it.transform[5];
+              const iw = it.width, ih = it.height;
+              // Direct bounding-box overlap — mirrors Zotero's getRangeByHighlight
+              if (rx1 <= tx + iw && rx2 >= tx && ry1 <= ty + ih && ry2 >= ty) {
+                bestIdx = i; break;
+              }
+              // Track nearest item as spatial fallback
+              const d = Math.max(0, rx1 - (tx + iw), tx - rx2) +
+                        Math.max(0, ry1 - (ty + ih), ty - ry2);
+              if (d < bestDist) { bestDist = d; bestIdx = i; }
+            }
+            for (let i = 0; i < bestIdx; i++) {
+              const s = tc.items[i].str;
+              if (typeof s === 'string') charOffset += s.length;
+            }
+            if (bestIdx >= 0) {
+              const it = tc.items[bestIdx];
+              const fracX = it.width > 0
+                ? Math.max(0, Math.min(1, (rx1 - it.transform[4]) / it.width)) : 0;
+              charOffset += Math.floor(fracX * it.str.length);
+            }
+            charOffsetSource = 'getTextContent';
+          }
+        }
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] getTextContent charOffset error: ' + e);
+      }
+      // DOM-walk fallback: used when getTextContent is unavailable or empty
+      if (charOffsetSource === 'none') {
+        const rs = range.startContainer, rsOff = range.startOffset;
+        if (rs.nodeType === 3 /* TEXT_NODE */) {
+          const textLayer = firstGroup.el.querySelector('.textLayer');
+          if (textLayer) {
+            const walker = pdfWin.document.createTreeWalker(textLayer, 4 /* SHOW_TEXT */);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (node === rs) { charOffset += rsOff; charOffsetSource = 'domWalk'; break; }
+              charOffset += node.textContent.length;
+            }
+          }
+        }
+      }
+
       const sortIndex =
         String(firstGroup.pageIndex).padStart(5, '0') + '|' +
-        '000000' + '|' +
+        String(Math.min(999999, charOffset)).padStart(6, '0') + '|' +
         String(top).padStart(5, '0');
 
       // pageLabel: use PDF.js's own label array (handles roman numerals, etc.)
@@ -1973,6 +2035,7 @@ var ZoteroVim = {
         + ' pdfPageH0=' + pdfPageH0
         + ' rect[3]=' + (firstPdfRects[0]?.[3])
         + ' top=' + top
+        + ' charOffset=' + charOffset + '(' + charOffsetSource + ')'
         + ' sortIndex=' + sortIndex
         + ' pageLabel=' + pageLabel
         + ' item.annotationSortIndex=' + JSON.stringify(annotItem.annotationSortIndex)
