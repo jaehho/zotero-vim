@@ -52,10 +52,11 @@ var ZoteroVim = {
     'normal:zy':      'recolorYellow',
     'normal:zr':      'recolorRed',
     'normal:zg':      'recolorGreen',
-    'normal:zb':      'recolorBlue',
+    'normal:zl':      'recolorBlue',
     'normal:zp':      'recolorPurple',
     'normal:zt':      'scrollTop',
     'normal:zz':      'scrollCenter',
+    'normal:zb':      'scrollBottom',
     // Normal mode — filter sidebar by annotation colour
     'normal:Zy':      'filterYellow',
     'normal:Zr':      'filterRed',
@@ -88,7 +89,7 @@ var ZoteroVim = {
     'visual:zy':      'highlightYellow',
     'visual:zr':      'highlightRed',
     'visual:zg':      'highlightGreen',
-    'visual:zb':      'highlightBlue',
+    'visual:zl':      'highlightBlue',
     'visual:zp':      'highlightPurple',
     'visual:za':      'addNote',
     'visual:y':       'copySelection',
@@ -669,7 +670,7 @@ var ZoteroVim = {
     const viewportH = () => { try { return getContainer()?.clientHeight || 600; } catch (_) { return 600; } };
 
     // Scrolling / page navigation clears any active annotation selection so that
-    // zb (recolorBlue) correctly falls through to the scroll-to-bottom path.
+    // zb (scrollBottom) correctly falls through to the scroll-to-bottom path.
     const clearAnnotation = () => { state.lastAnnotationKey = null; };
 
     switch (action) {
