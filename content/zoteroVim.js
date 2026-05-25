@@ -550,6 +550,14 @@ var ZoteroVim = {
       return;
     }
 
+    // Immediately block 'i' in normal mode to prevent Zotero 9's read aloud feature
+    // from intercepting it. We must stop propagation before Zotero's handler fires.
+    if (state.mode === 'normal' && event.key === 'i' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+    }
+
     // Insert mode: pass through except Escape.
     if (state.mode === 'insert') {
       const k = this._keyString(event);
