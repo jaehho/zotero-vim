@@ -69,12 +69,12 @@ var ZoteroVim = {
     'normal:v':       'enterVisual',
     'normal:i':       'enterInsert',
     'normal:escape':  'clearSearch',
-    // Normal mode — space-chord bindings (delegate to main window)
-    'normal: ff':  'mainFuzzyAll',
-    'normal: fb':  'mainFuzzyCollection',
-    'normal: yy':  'mainYankCitekey',
-    'normal: o':   'mainOpenPDF',
-    'normal: q':   'mainClosePDF',
+    // Normal mode — leader-chord bindings (delegate to main window)
+    'normal:<leader>ff':  'mainFuzzyAll',
+    'normal:<leader>fb':  'mainFuzzyCollection',
+    'normal:<leader>yy':  'mainYankCitekey',
+    'normal:<leader>o':   'mainOpenPDF',
+    'normal:<leader>q':   'mainClosePDF',
 
     // Visual mode — selection extension
     'visual:j':       'extendDown',
@@ -107,18 +107,17 @@ var ZoteroVim = {
     // Insert / passthrough mode
     'insert:escape':  'exitMode',
 
-    // Main window — <space> chords (LazyVim-inspired)
-    // Space key produces ' ' from _keyString, so <space>ff → buffer ' ff' → key 'main: ff'
-    'main: ff':   'mainFuzzyAll',         // <space>ff  — fuzzy picker, all items
-    'main: fb':   'mainFuzzyCollection',  // <space>fb  — fuzzy picker, current collection
-    'main: e':    'mainFocusTree',        // <space>e   — focus collection tree
-    'main: yy':   'mainYankCitekey',      // <space>yy  — copy citekey of selected item
-    'main: o':    'mainOpenPDF',          // <space>o   — open selected item's PDF
-    'main: q':    'mainClosePDF',         // <space>q   — close active PDF tab
-    'main: /':    'mainFocusSearch',      // <space>/   — focus Zotero search bar
-    'main: wh':   'mainFocusLeft',        // <space>wh  — focus collection tree
-    'main: wl':   'mainFocusRight',       // <space>wl  — focus detail pane
-    'main: ww':   'mainFocusItems',       // <space>ww  — focus items list
+    // Main window — leader-chord bindings
+    'main:<leader>ff':   'mainFuzzyAll',
+    'main:<leader>fb':   'mainFuzzyCollection',
+    'main:<leader>e':    'mainFocusTree',
+    'main:<leader>yy':   'mainYankCitekey',
+    'main:<leader>o':    'mainOpenPDF',
+    'main:<leader>q':    'mainClosePDF',
+    'main:<leader>/':    'mainFocusSearch',
+    'main:<leader>wh':   'mainFocusLeft',
+    'main:<leader>wl':   'mainFocusRight',
+    'main:<leader>ww':   'mainFocusItems',
     // Main window — panel-scoped navigation
     'main:j':     'mainNavDown',
     'main:k':     'mainNavUp',
@@ -225,10 +224,23 @@ var ZoteroVim = {
     else                                ps.setStringPref(fullKey, String(value));
   },
 
+  getLeaderKey() {
+    const v = this.getPref('leaderKey', ' ');
+    const allowed = ' ,;\\';
+    return allowed.includes(v) ? v : ' ';
+  },
+
   getBindings() {
     try {
       const raw = this.getPref('bindings', '');
-      if (raw) return Object.assign({}, this.DEFAULT_BINDINGS, JSON.parse(raw));
+      const leader = this.getLeaderKey();
+      const leaderRe = new RegExp('<leader>', 'g');
+      const merged = Object.assign({}, this.DEFAULT_BINDINGS, raw ? JSON.parse(raw) : {});
+      const expanded = {};
+      for (const [k, v] of Object.entries(merged)) {
+        expanded[k.replace(leaderRe, leader)] = v;
+      }
+      return expanded;
     } catch (_) {}
     return Object.assign({}, this.DEFAULT_BINDINGS);
   },

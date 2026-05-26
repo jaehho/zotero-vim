@@ -75,12 +75,12 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:v":       "enterVisual",
   "normal:i":       "enterInsert",
   "normal:escape":  "clearSearch",
-  // Normal mode — space-chord bindings (delegate to main window)
-  "normal: ff":  "mainFuzzyAll",
-  "normal: fb":  "mainFuzzyCollection",
-  "normal: yy":  "mainYankCitekey",
-  "normal: o":   "mainOpenPDF",
-  "normal: q":   "mainClosePDF",
+  // Normal mode — leader-chord bindings (delegate to main window)
+  "normal:<leader>ff":  "mainFuzzyAll",
+  "normal:<leader>fb":  "mainFuzzyCollection",
+  "normal:<leader>yy":  "mainYankCitekey",
+  "normal:<leader>o":   "mainOpenPDF",
+  "normal:<leader>q":   "mainClosePDF",
   "visual:j":       "extendDown",
   "visual:k":       "extendUp",
   "visual:h":       "extendLeft",
@@ -104,19 +104,17 @@ const ZV_DEFAULT_BINDINGS = {
   "visual:v":       "exitMode",
   "visual:escape":  "exitMode",
   "insert:escape":  "exitMode",
-  // Main window — <space> chords
-  // The space key generates ' ' so the key part starts with a space character.
-  // Displayed as <space>xx in the UI to avoid confusion.
-  "main: ff":   "mainFuzzyAll",
-  "main: fb":   "mainFuzzyCollection",
-  "main: e":    "mainFocusTree",
-  "main: yy":   "mainYankCitekey",
-  "main: o":    "mainOpenPDF",
-  "main: q":    "mainClosePDF",
-  "main: /":    "mainFocusSearch",
-  "main: wh":   "mainFocusLeft",
-  "main: wl":   "mainFocusRight",
-  "main: ww":   "mainFocusItems",
+  // Main window — leader-chord bindings
+  "main:<leader>ff":   "mainFuzzyAll",
+  "main:<leader>fb":   "mainFuzzyCollection",
+  "main:<leader>e":    "mainFocusTree",
+  "main:<leader>yy":   "mainYankCitekey",
+  "main:<leader>o":    "mainOpenPDF",
+  "main:<leader>q":    "mainClosePDF",
+  "main:<leader>/":    "mainFocusSearch",
+  "main:<leader>wh":   "mainFocusLeft",
+  "main:<leader>wl":   "mainFocusRight",
+  "main:<leader>ww":   "mainFocusItems",
   // Main window — bare keys
   "main:j":      "mainNavDown",
   "main:k":      "mainNavUp",
@@ -184,16 +182,16 @@ const ZV_ACTION_LABELS = {
   yankAnnotationComment:   "Copy annotation comment text (yy after [ / ])",
   yankParagraph:           "Copy whole paragraph to clipboard (yy in visual)",
   // Main window actions
-  mainFuzzyAll:        "Main window: fuzzy picker — all items (<space>ff)",
-  mainFuzzyCollection: "Main window: fuzzy picker — current collection (<space>fb)",
-  mainFocusTree:       "Main window: focus collection tree (<space>e)",
-  mainFocusLeft:       "Main window: focus collection tree (<space>wh)",
-  mainFocusRight:      "Main window: focus detail pane (<space>wl)",
-  mainFocusItems:      "Main window: focus items list (<space>ww)",
-  mainYankCitekey:     "Main window: copy BetterBibTeX citekey (<space>yy)",
-  mainOpenPDF:         "Main window: open PDF of selected item (<space>o)",
-  mainClosePDF:        "Main window: close active PDF tab (<space>q)",
-  mainFocusSearch:     "Main window: focus search bar (<space>/)",
+  mainFuzzyAll:        "Main window: fuzzy picker — all items (<leader>ff)",
+  mainFuzzyCollection: "Main window: fuzzy picker — current collection (<leader>fb)",
+  mainFocusTree:       "Main window: focus collection tree (<leader>e)",
+  mainFocusLeft:       "Main window: focus collection tree (<leader>wh)",
+  mainFocusRight:      "Main window: focus detail pane (<leader>wl)",
+  mainFocusItems:      "Main window: focus items list (<leader>ww)",
+  mainYankCitekey:     "Main window: copy BetterBibTeX citekey (<leader>yy)",
+  mainOpenPDF:         "Main window: open PDF of selected item (<leader>o)",
+  mainClosePDF:        "Main window: close active PDF tab (<leader>q)",
+  mainFocusSearch:     "Main window: focus search bar (<leader>/)",
   mainNavDown:         "Main window: navigate down (j)",
   mainNavUp:           "Main window: navigate up (k)",
   mainNavFirst:        "Main window: go to first item (gg)",
@@ -202,6 +200,9 @@ const ZV_ACTION_LABELS = {
 };
 
 const ZV_ALL_ACTIONS = Object.keys(ZV_ACTION_LABELS).sort();
+
+// Currently configured leader key (updated by _zvInit)
+var _zvLeader = ' ';
 
 // ── DOM init (retry until elements appear) ────────────────────────────────────
 
@@ -229,6 +230,27 @@ function _zvInit() {
   if (insertCb) {
     insertCb.checked = _zvGet("mode.insert.enabled", true);
     insertCb.addEventListener("change", () => _zvSet("mode.insert.enabled", insertCb.checked));
+  }
+
+  // ── Leader key ─────────────────────────────────────────────────────────────
+  const leaderSelect = document.getElementById("zv-leader-key");
+  const leaderMap = { '<space>': ' ', ',': ',', ';': ';', '\\': '\\' };
+  if (leaderSelect) {
+    const saved = _zvGet("leaderKey", " ");
+    const allowed = { ' ': '<space>', ',': ',', ';': ';', '\\': '\\' };
+    const display = allowed[saved] || '<space>';
+    for (const opt of leaderSelect.options) {
+      if (opt.value === display) { opt.selected = true; break; }
+    }
+    leaderSelect.addEventListener("change", () => {
+      const v = leaderSelect.value;
+      _zvLeader = leaderMap[v] || ' ';
+      _zvSet("leaderKey", _zvLeader);
+      // Re-render table so existing bindings reflect the new leader symbol
+      _zvRenderTable(_zvReadTable());
+    });
+    // Set initial _zvLeader from saved value
+    _zvLeader = leaderMap[display] || ' ';
   }
 
   // ── Scroll step ────────────────────────────────────────────────────────────
@@ -311,13 +333,25 @@ function _zvBindingsToRows(bindings) {
     });
 }
 
-// Convert a stored key (e.g. " ff") to a display string (e.g. "<space>ff").
+// Convert a stored key to a display string, replacing the actual leader
+// character with the "<leader>" placeholder.
 function _zvKeyToDisplay(key) {
-  return key.replace(/^ /, "<space>");
+  if (key.startsWith(_zvLeader) && _zvLeader !== '') {
+    return '<leader>' + key.slice(_zvLeader.length);
+  }
+  return key;
 }
-// Convert a display string back to a stored key.
+// Convert a display string back to a stored key.  If the user typed the
+// literal leader character (e.g. actual space + "ff") we normalise it to
+// the "<leader>" placeholder so bindings stay portable across leader changes.
 function _zvKeyFromDisplay(display) {
-  return display.replace(/^<space>/, " ");
+  if (display.startsWith('<leader>')) {
+    return display; // already normalised
+  }
+  if (display.startsWith(_zvLeader) && _zvLeader !== '') {
+    return '<leader>' + display.slice(_zvLeader.length);
+  }
+  return display;
 }
 
 function _zvMakeRow(mode, key, action, isNew) {
@@ -353,7 +387,7 @@ function _zvMakeRow(mode, key, action, isNew) {
   tdKey.style.cssText = "padding:5px 10px;";
   const keyInput = document.createElement("input");
   keyInput.type  = "text";
-  keyInput.value = _zvKeyToDisplay(key);   // ' ff' → '<space>ff'
+  keyInput.value = _zvKeyToDisplay(key);   // " ff" → "<leader>ff" (or keep <leader>)
   keyInput.style.cssText = "font-family:monospace;width:120px;padding:2px 4px;";
   tdKey.appendChild(keyInput);
   tr.appendChild(tdKey);
@@ -411,11 +445,10 @@ function _zvReadTable() {
     const modeTd   = tr.querySelector("td:first-child");
 
     const mode   = modeSel ? modeSel.value : (modeTd?.textContent.trim().toLowerCase() || "");
-    // Convert display form back to stored form ('<space>ff' → ' ff'), then
-    // strip only trailing whitespace (leading space is the space-key leader).
+    // Convert display form back to stored form.  If the user typed the literal
+    // leader character (e.g. actual space + "ff") we normalise it to the
+    // "<leader>" placeholder so bindings stay portable across leader changes.
     const rawKey = keyInput ? _zvKeyFromDisplay(keyInput.value).replace(/\s+$/, "") : "";
-    // Preserve case for keys like G, Za, Zy etc. — only lowercase non-space chars
-    // that aren't part of the space alias (already handled above).
     const key    = rawKey;   // keep original case from input
     const action = actSel  ? actSel.value : "";
 

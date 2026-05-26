@@ -62,6 +62,24 @@
     </hbox>
   </groupbox>
 
+  <!-- ── Leader key ─────────────────────────────────────────────────── -->
+  <groupbox>
+    <label value="Leader key" style="font-weight: bold;" />
+    <html:p style="margin: 4px 0 10px; font-size: 0.9em; color: #666;">
+      Prefix key for chord bindings (e.g. &lt;leader&gt;ff opens the fuzzy picker).
+    </html:p>
+    <hbox align="center">
+      <html:label for="zv-leader-key"
+        style="min-width: 180px; font-weight: 600;">Leader key</html:label>
+      <html:select id="zv-leader-key" style="padding: 2px 6px;">
+        <html:option value="&lt;space&gt;">Space</html:option>
+        <html:option value=",">Comma (,)</html:option>
+        <html:option value=";">Semicolon (;)</html:option>
+        <html:option value="\">Backslash (\)</html:option>
+      </html:select>
+    </hbox>
+  </groupbox>
+
   <!-- ── Scroll ─────────────────────────────────────────────────────── -->
   <groupbox>
     <label value="Scroll" style="font-weight: bold;" />
