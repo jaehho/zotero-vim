@@ -64,6 +64,8 @@ var ZoteroVim = {
     'normal:Zb':      'filterBlue',
     'normal:Zp':      'filterPurple',
     'normal:Za':      'filterClear',
+    'normal:f':       'followLink',
+    'normal:r':       'readAloud',
     'normal:v':       'enterVisual',
     'normal:i':       'enterInsert',
     'normal:escape':  'clearSearch',
@@ -385,6 +387,10 @@ var ZoteroVim = {
     // own window-level keydown handlers (which handle j/k scrolling etc.).
     pdfWin.addEventListener('keydown', keyHandler, true);
 
+    // Suppress Zotero's native 'l' / 'r' read-aloud shortcuts so the
+    // plugin's binding system is the exclusive handler.
+    this._patchReaderKeyboardManager(reader);
+
     // Clear cached params when selection becomes collapsed.
     const selectionHandler = () => {
       try {
@@ -436,6 +442,30 @@ var ZoteroVim = {
       clearTimeout(state.keyTimeout);
       if (reader.itemID) this._readerStateByItemID.delete(reader.itemID);
     };
+  },
+
+  /**
+   * Patch Zotero's reader keyboard manager so it never handles 'l' or 'r'.
+   * The plugin's binding system is then the exclusive handler for those keys.
+   */
+  _patchReaderKeyboardManager(reader) {
+    try {
+      const km = reader._keyboardManager || reader._internalReader?._keyboardManager;
+      if (!km || typeof km._handleKeyDown !== 'function') {
+        Zotero.debug('[ZoteroVim] KeyboardManager not found, skipping patch');
+        return;
+      }
+      const orig = km._handleKeyDown.bind(km);
+      km._handleKeyDown = function(event, view) {
+        if (event.key === 'l' || event.key === 'r') {
+          return;
+        }
+        return orig(event, view);
+      };
+      Zotero.debug('[ZoteroVim] Patched reader keyboard manager');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] KeyboardManager patch failed: ' + e);
+    }
   },
 
   // ── Mode indicator ────────────────────────────────────────────────────────
@@ -550,8 +580,9 @@ var ZoteroVim = {
       return;
     }
 
-    // Immediately block 'i' in normal mode to prevent Zotero 9's read aloud feature
-    // from intercepting it. We must stop propagation before Zotero's handler fires.
+    // Block 'i' in normal mode — Zotero 9 used this for read-aloud in some
+    // versions. The plugin binds it to enterInsert, so we stop propagation
+    // before Zotero's handler (if any) can fire.
     if (state.mode === 'normal' && event.key === 'i' && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -746,6 +777,11 @@ var ZoteroVim = {
       case 'yankParagraph':         this._yankParagraph(state, pdfWin);           break;
       case 'clearSearch':       this._clearSearch(pdfWin);                  break;
 
+      case 'readAloud':         this._toggleReadAloud(state, reader);      break;
+
+      case 'followLink':
+        this._showLinkHints(state, pdfWin);
+        break;
       case 'enterVisual':
         if (this.isModeEnabled('visual')) this._enterVisualMode(state, pdfWin);
         break;
@@ -866,6 +902,234 @@ var ZoteroVim = {
   },
 
   /**
+   * Show Tridactyl-style letter hint badges on every visible clickable link
+   * in the PDF.js annotation layer.  Pressing the letter simulates a click.
+   */
+  async _showLinkHints(state, pdfWin) {
+    this._clearVisualHints(state, pdfWin);
+    const doc       = pdfWin.document;
+    const hintChars = 'asdfjklghqwertyuiopzxcvbnm';
+    const hints     = {};
+    let charIdx     = 0;
+
+    const container =
+      doc.getElementById('viewerContainer') ||
+      doc.querySelector('.pdfViewer') || doc.body;
+    const viewH = container.clientHeight;
+
+    // Cancel any previous async run so stale results don't re-enable hints.
+    state._zvHintGen = (state._zvHintGen || 0) + 1;
+    const myGen = state._zvHintGen;
+
+    const candidates = [];
+    const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+
+    if (pdfViewer) {
+      const visiblePages = pdfViewer._getVisiblePages
+        ? pdfViewer._getVisiblePages()
+        : { views: pdfViewer._pages || [] };
+
+      for (const pageView of visiblePages.views) {
+        try {
+          // The lightweight viewport object has {id, x, y, visibleArea, view, percent, widthPercent}.
+          // The real PDFPageView is either pageView.view or pdfViewer._pages[id-1].
+          let realPageView = pageView;
+          if (!realPageView.pdfPage) {
+            realPageView = pageView.view || null;
+          }
+          if (!realPageView?.pdfPage && pdfViewer._pages?.[pageView.id - 1]) {
+            realPageView = pdfViewer._pages[pageView.id - 1];
+          }
+
+          if (!realPageView?.pdfPage) continue;
+
+          // Fetch raw PDF annotations (cached Promise or fresh).
+          let annArray = null;
+          if (realPageView.pdfPage._annotations) {
+            annArray = await realPageView.pdfPage._annotations;
+          } else if (typeof realPageView.pdfPage.getAnnotations === 'function') {
+            annArray = await realPageView.pdfPage.getAnnotations({ intent: 'display' });
+          }
+
+          if (!annArray?.length) continue;
+
+          const viewport = realPageView.viewport;
+          const pageDiv  = realPageView.div;
+          const pageRect = pageDiv.getBoundingClientRect();
+
+          // Diagnostic: log what annotations exist on this page
+          const subtypes = annArray.map(a => a.subtype || a.type || 'unknown').join(',');
+          Zotero.debug('[ZoteroVim] _showLinkHints page ' + pageView.id +
+                       ': ' + annArray.length + ' ann(s), subtypes=[' + subtypes + ']');
+
+          for (const ann of annArray) {
+            if (ann.subtype !== 'Link') continue;
+
+            // Convert PDF rectangle to viewport CSS pixels.
+            let vRect = null;
+            try {
+              vRect = viewport.convertToViewportRectangle(ann.rect);
+            } catch (e) {
+              continue;
+            }
+
+            const vLeft   = Math.min(vRect[0], vRect[2]);
+            const vRight  = Math.max(vRect[0], vRect[2]);
+            const vTop    = Math.min(vRect[1], vRect[3]);
+            const vBottom = Math.max(vRect[1], vRect[3]);
+            const left   = pageRect.left + vLeft;
+            const top    = pageRect.top  + vTop;
+            const width  = vRight  - vLeft;
+            const height = vBottom - vTop;
+            const right  = left + width;
+            const bottom = top  + height;
+
+            if (width <= 0 || height <= 0 || bottom <= 0 || top >= viewH) continue;
+
+            // Try to find the matching DOM element on this page.
+            let target = null;
+            const linkSections = pageDiv.querySelectorAll('.annotationLayer .linkAnnotation');
+            for (const sec of linkSections) {
+              const secRect = sec.getBoundingClientRect();
+              if (Math.abs(secRect.left - left) < 10 && Math.abs(secRect.top - top) < 10) {
+                target = sec.querySelector('a') || sec;
+                break;
+              }
+            }
+
+            // If no DOM element matched, store the annotation object itself
+            // so _selectHint can trigger the link via the PDF.js API.
+            if (!target) {
+              target = { _zvLinkAnnotation: ann };
+            }
+
+            candidates.push({ target, rect: { left, top, width, height, right, bottom } });
+          }
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] _showLinkHints page error: ' + e);
+        }
+      }
+    }
+
+    // Aborted by Escape / another f press?
+    if (state._zvHintGen !== myGen) {
+      Zotero.debug('[ZoteroVim] _showLinkHints: aborted (gen mismatch)');
+      return;
+    }
+
+    Zotero.debug('[ZoteroVim] _showLinkHints: ' + candidates.length + ' PDF link(s)');
+
+    // Fallback: if the PDF API found nothing, fall back to DOM-based detection
+    // (useful for EPUBs / snapshots / text-layer auto-links / Zotero overlays).
+    if (candidates.length === 0) {
+      const uiSelectors = ['#toolbarContainer', '#secondaryToolbar', '.findbar',
+                           '.dialog', '.modal', '#thumbnailView', '#outlineView',
+                           '#attachmentsView', '#annotationsView', '#errorWrapper',
+                           '#loadingBar', '#sidebarContainer', '#editorContainer'];
+      const seen = new Set();
+
+      // 1. Every <a> in the document that isn't UI chrome
+      for (const a of doc.querySelectorAll('a')) {
+        if (seen.has(a)) continue;
+        let isUI = false;
+        for (const sel of uiSelectors) {
+          if (a.closest(sel)) { isUI = true; break; }
+        }
+        if (isUI) continue;
+        const r = a.getBoundingClientRect();
+        Zotero.debug('[ZoteroVim] _showLinkHints DOM <a> parent=' +
+                     a.parentElement?.className + ' rect=' +
+                     JSON.stringify({w:r.width,h:r.height,t:r.top,b:r.bottom}) +
+                     ' href=' + (a.getAttribute('href') || 'none'));
+        if (r.width > 0 && r.height > 0 && r.top < viewH && r.bottom > 0) {
+          seen.add(a);
+          candidates.push({ target: a, rect: r });
+        }
+      }
+
+      // 2. Any element with cursor:pointer that isn't UI chrome
+      if (candidates.length === 0) {
+        for (const el of doc.querySelectorAll('*')) {
+          if (seen.has(el)) continue;
+          let isUI = false;
+          for (const sel of uiSelectors) {
+            if (el.closest(sel)) { isUI = true; break; }
+          }
+          if (isUI) continue;
+          try {
+            if (pdfWin.getComputedStyle(el).cursor === 'pointer') {
+              const r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0 && r.top < viewH && r.bottom > 0) {
+                seen.add(el);
+                candidates.push({ target: el, rect: r });
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      Zotero.debug('[ZoteroVim] _showLinkHints: ' + candidates.length + ' after DOM fallback');
+    }
+
+    // Sort top-to-bottom, left-to-right
+    candidates.sort((a, b) => {
+      const dy = a.rect.top - b.rect.top;
+      return Math.abs(dy) > 5 ? dy : a.rect.left - b.rect.left;
+    });
+
+    for (const { target, rect } of candidates) {
+      if (charIdx >= hintChars.length) break;
+      const letter = hintChars[charIdx++];
+
+      const badge = doc.createElement('div');
+      badge.setAttribute('data-zv-hint', letter);
+      badge.textContent = letter;
+      badge.style.cssText =
+        'position:fixed;' +
+        'left:' + Math.max(0, Math.round(rect.left) - 2) + 'px;' +
+        'top:'  + Math.round(rect.top) + 'px;' +
+        'background:#FFD400;color:#000;' +
+        'font:bold 11px/1.4 monospace;' +
+        'padding:0 3px;border-radius:2px;' +
+        'z-index:99999;pointer-events:none;' +
+        'border:1px solid #b8960c;' +
+        'box-shadow:0 1px 3px rgba(0,0,0,.4);';
+      doc.body.appendChild(badge);
+      hints[letter] = { element: target };
+    }
+
+    if (Object.keys(hints).length > 0) {
+      if (state._zvHintGen === myGen) {
+        state.hintMode = true;
+        state.hintMap  = hints;
+      }
+    } else {
+      this._showStatus(state, 'No links on page', 2000);
+    }
+  },
+
+  /**
+   * Toggle Read Aloud via the reader's internal API.
+   * Mirrors Zotero's own 'r' / 'l' handler logic:
+   *   active + no selection → stop; otherwise → start from current position.
+   */
+  _toggleReadAloud(state, reader) {
+    try {
+      const mgr = reader._readAloudManager;
+      if (mgr?.active && !reader.getSelectionPosition?.()) {
+        reader.toggleReadAloudPopup(false);
+        this._showStatus(state, 'Read Aloud stopped', 2000);
+      } else {
+        reader.startReadAloudAtPosition();
+        this._showStatus(state, 'Read Aloud started', 2000);
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] readAloud error: ' + e);
+      this._showStatus(state, 'Read Aloud unavailable', 2000);
+    }
+  },
+
+  /**
    * Return { textNode, offset } pairs for every sentence start visible in the
    * PDF.js text layer.  Rules:
    *   1. First non-space character after a paragraph break (y-gap > 0.5 × lineH).
@@ -957,6 +1221,7 @@ var ZoteroVim = {
   _clearVisualHints(state, pdfWin) {
     state.hintMode = false;
     state.hintMap  = {};
+    state._zvHintGen = (state._zvHintGen || 0) + 1; // cancel pending async
     if (!pdfWin) return;
     try {
       for (const el of pdfWin.document.querySelectorAll('[data-zv-hint]')) el.remove();
@@ -1025,6 +1290,42 @@ var ZoteroVim = {
     const hint = state.hintMap?.[letter];
     this._clearVisualHints(state, pdfWin);
     if (!hint) return;
+    // Link-hint mode: simulate a click or trigger via PDF.js API.
+    if (hint.element) {
+      if (typeof hint.element.click === 'function') {
+        try {
+          hint.element.click();
+          Zotero.debug('[ZoteroVim] Link hint clicked: ' + letter);
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] Link hint click error: ' + e);
+        }
+        return;
+      }
+      // No DOM click target — trigger via raw annotation data.
+      if (hint.element._zvLinkAnnotation) {
+        const ann = hint.element._zvLinkAnnotation;
+        try {
+          if (ann.url) {
+            Zotero.launchURL(ann.url);
+            Zotero.debug('[ZoteroVim] Link hint opened URL: ' + ann.url);
+          } else if (ann.dest) {
+            const ls = pdfWin.PDFViewerApplication?.pdfViewer?.linkService;
+            if (ls) {
+              if (typeof ls.goToDestination === 'function') {
+                ls.goToDestination(ann.dest);
+              } else if (typeof ls.navigateTo === 'function') {
+                ls.navigateTo(ann.dest);
+              }
+            }
+            Zotero.debug('[ZoteroVim] Link hint navigated to dest');
+          }
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] Link hint trigger error: ' + e);
+        }
+        return;
+      }
+    }
+    // Visual-hint mode: anchor cursor at the sentence start.
     try {
       const sel   = pdfWin.getSelection();
       const range = pdfWin.document.createRange();
