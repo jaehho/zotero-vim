@@ -77,6 +77,21 @@
     </hbox>
   </groupbox>
 
+  <!-- ── Hint timeout ──────────────────────────────────────────────── -->
+  <groupbox>
+    <label value="Hint timeout" style="font-weight: bold;" />
+    <html:p style="margin: 4px 0 10px; font-size: 0.9em; color: #666;">
+      Milliseconds to wait between keystrokes when typing a multi-letter hint label (e.g. aa).
+    </html:p>
+    <hbox align="center">
+      <html:label for="zv-hint-timeout"
+        style="min-width: 180px; font-weight: 600;">Hint timeout (ms)</html:label>
+      <html:input type="number" id="zv-hint-timeout"
+        min="200" max="5000" step="100"
+        style="width: 80px; padding: 3px 6px;" />
+    </hbox>
+  </groupbox>
+
   <!-- ── Default highlight colour ───────────────────────────────────── -->
   <groupbox>
     <label value="Default highlight colour" style="font-weight: bold;" />

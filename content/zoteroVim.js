@@ -235,6 +235,11 @@ var ZoteroVim = {
 
   getScrollStep() { return this.getPref('scrollStep', 60); },
 
+  getHintTimeout() {
+    const v = parseInt(this.getPref('hintTimeout', ''), 10);
+    return Number.isFinite(v) && v >= 200 && v <= 5000 ? v : 800;
+  },
+
   getDefaultHighlightColor() {
     const name = this.getPref('defaultHighlightColor', 'yellow');
     return this.COLORS[name] || this.COLORS.yellow;
@@ -365,6 +370,8 @@ var ZoteroVim = {
       filterColor: null,    // active colour filter hex string, or null for all
       reader: reader,       // reference for direct annotation creation
       pdfWin: pdfWin,       // stored for _setMode → _clearVisualHints
+      hintBuffer: '',
+      hintTimeout: null,
       cleanup: () => {},
       executeAction: null,  // set below
     };
@@ -574,9 +581,60 @@ var ZoteroVim = {
       if (key === 'Escape') {
         this._clearVisualHints(state, pdfWin);
         this._setMode(state, 'normal');
-      } else if (/^[a-z]$/.test(key) && state.hintMap[key]) {
-        this._selectHint(state, pdfWin, key);
+        return;
       }
+      if (!/^[a-z]$/.test(key)) return;
+
+      state.hintBuffer += key;
+
+      // Reset typing timeout
+      clearTimeout(state.hintTimeout);
+      state.hintTimeout = setTimeout(() => {
+        if (!state.hintMode || !state.hintBuffer) return;
+        // Timeout expired: if current buffer is an exact match, select it
+        const hint = state.hintMap[state.hintBuffer];
+        if (hint) {
+          this._selectHint(state, pdfWin, state.hintBuffer);
+        } else {
+          this._clearVisualHints(state, pdfWin);
+          this._setMode(state, 'normal');
+        }
+      }, this.getHintTimeout());
+
+      // Exact match with no other hints sharing this prefix → select immediately
+      const exact = state.hintMap[state.hintBuffer];
+      const hasPrefix = Object.keys(state.hintMap).some(k =>
+        k !== state.hintBuffer && k.startsWith(state.hintBuffer)
+      );
+      if (exact && !hasPrefix) {
+        this._selectHint(state, pdfWin, state.hintBuffer);
+        return;
+      }
+
+      // Some hints share this prefix → filter badges and wait for next char
+      if (hasPrefix) {
+        this._filterHints(state, pdfWin, state.hintBuffer);
+        return;
+      }
+
+      // No exact match and no prefix match → clear buffer and retry with current key
+      state.hintBuffer = key;
+      const exact2 = state.hintMap[state.hintBuffer];
+      const hasPrefix2 = Object.keys(state.hintMap).some(k =>
+        k !== state.hintBuffer && k.startsWith(state.hintBuffer)
+      );
+      if (exact2 && !hasPrefix2) {
+        this._selectHint(state, pdfWin, state.hintBuffer);
+        return;
+      }
+      if (hasPrefix2) {
+        this._filterHints(state, pdfWin, state.hintBuffer);
+        return;
+      }
+
+      // Still nothing → cancel
+      this._clearVisualHints(state, pdfWin);
+      this._setMode(state, 'normal');
       return;
     }
 
@@ -853,13 +911,13 @@ var ZoteroVim = {
   _showVisualHints(state, pdfWin) {
     this._clearVisualHints(state, pdfWin);
     const doc      = pdfWin.document;
-    const hintChars = 'asdfjklghqwertyuiopzxcvbnm';
+    const starts   = this._findSentenceStarts(pdfWin);
+    const labels   = this._generateHintLabels(starts.length);
     const hints    = {};
-    let charIdx    = 0;
 
-    for (const { textNode, offset } of this._findSentenceStarts(pdfWin)) {
-      if (charIdx >= hintChars.length) break;
-      const letter = hintChars[charIdx++];
+    for (let i = 0; i < starts.length; i++) {
+      const { textNode, offset } = starts[i];
+      const label = labels[i];
 
       // Compute badge position: rect of the character at this offset.
       let badgeLeft, badgeTop;
@@ -872,25 +930,27 @@ var ZoteroVim = {
       } catch (_) {}
       if (badgeLeft === undefined) {
         const pr = textNode.parentElement?.getBoundingClientRect?.();
-        if (!pr) { charIdx--; continue; }
+        if (!pr) continue;
         badgeLeft = pr.left; badgeTop = pr.top;
       }
 
       const badge = doc.createElement('div');
-      badge.setAttribute('data-zv-hint', letter);
-      badge.textContent = letter;
+      badge.setAttribute('data-zv-hint', label);
+      badge.textContent = label;
       badge.style.cssText =
         'position:fixed;' +
         'left:' + Math.max(0, Math.round(badgeLeft) - 2) + 'px;' +
         'top:'  + Math.round(badgeTop) + 'px;' +
         'background:#FFD400;color:#000;' +
         'font:bold 11px/1.4 monospace;' +
-        'padding:0 3px;border-radius:2px;' +
+        'padding:2px 5px;border-radius:2px;' +
+        'min-width:14px;text-align:center;' +
         'z-index:99999;pointer-events:none;' +
         'border:1px solid #b8960c;' +
-        'box-shadow:0 1px 3px rgba(0,0,0,.4);';
+        'box-shadow:0 1px 3px rgba(0,0,0,.4);' +
+        'transition:opacity 150ms;';
       doc.body.appendChild(badge);
-      hints[letter] = { textNode, offset };
+      hints[label] = { textNode, offset };
     }
 
     if (Object.keys(hints).length > 0) {
@@ -908,9 +968,7 @@ var ZoteroVim = {
   async _showLinkHints(state, pdfWin) {
     this._clearVisualHints(state, pdfWin);
     const doc       = pdfWin.document;
-    const hintChars = 'asdfjklghqwertyuiopzxcvbnm';
     const hints     = {};
-    let charIdx     = 0;
 
     const container =
       doc.getElementById('viewerContainer') ||
@@ -1077,25 +1135,28 @@ var ZoteroVim = {
       return Math.abs(dy) > 5 ? dy : a.rect.left - b.rect.left;
     });
 
-    for (const { target, rect } of candidates) {
-      if (charIdx >= hintChars.length) break;
-      const letter = hintChars[charIdx++];
+    const labels = this._generateHintLabels(candidates.length);
+    for (let i = 0; i < candidates.length; i++) {
+      const { target, rect } = candidates[i];
+      const label = labels[i];
 
       const badge = doc.createElement('div');
-      badge.setAttribute('data-zv-hint', letter);
-      badge.textContent = letter;
+      badge.setAttribute('data-zv-hint', label);
+      badge.textContent = label;
       badge.style.cssText =
         'position:fixed;' +
         'left:' + Math.max(0, Math.round(rect.left) - 2) + 'px;' +
         'top:'  + Math.round(rect.top) + 'px;' +
         'background:#FFD400;color:#000;' +
         'font:bold 11px/1.4 monospace;' +
-        'padding:0 3px;border-radius:2px;' +
+        'padding:2px 5px;border-radius:2px;' +
+        'min-width:14px;text-align:center;' +
         'z-index:99999;pointer-events:none;' +
         'border:1px solid #b8960c;' +
-        'box-shadow:0 1px 3px rgba(0,0,0,.4);';
+        'box-shadow:0 1px 3px rgba(0,0,0,.4);' +
+        'transition:opacity 150ms;';
       doc.body.appendChild(badge);
-      hints[letter] = { element: target };
+      hints[label] = { element: target };
     }
 
     if (Object.keys(hints).length > 0) {
@@ -1221,11 +1282,53 @@ var ZoteroVim = {
   _clearVisualHints(state, pdfWin) {
     state.hintMode = false;
     state.hintMap  = {};
+    state.hintBuffer = '';
+    clearTimeout(state.hintTimeout);
+    state.hintTimeout = null;
     state._zvHintGen = (state._zvHintGen || 0) + 1; // cancel pending async
     if (!pdfWin) return;
     try {
       for (const el of pdfWin.document.querySelectorAll('[data-zv-hint]')) el.remove();
     } catch (_) {}
+  },
+
+  /**
+   * Generate Tridactyl-style hint labels for a given number of targets.
+   *   1–26  → a, b, c, …, z
+   *   27+   → aa, ab, ac, …, az, ba, bb, …, zz
+   */
+  /**
+   * Dim badges whose labels don't start with the current prefix.
+   * Fully hides badges that are already ruled out.
+   */
+  _filterHints(state, pdfWin, prefix) {
+    if (!pdfWin) return;
+    try {
+      for (const badge of pdfWin.document.querySelectorAll('[data-zv-hint]')) {
+        const label = badge.getAttribute('data-zv-hint');
+        if (label.startsWith(prefix)) {
+          badge.style.opacity = '1';
+        } else {
+          badge.style.opacity = '0.15';
+        }
+      }
+    } catch (_) {}
+  },
+
+  _generateHintLabels(count) {
+    const chars = 'asdfjklghqwertyuiopzxcvbnm'.split('');
+    const labels = [];
+    for (let i = 0; i < count && i < chars.length; i++) {
+      labels.push(chars[i]);
+    }
+    let idx = 0;
+    while (labels.length < count) {
+      const a = chars[Math.floor(idx / chars.length)];
+      const b = chars[idx % chars.length];
+      labels.push(a + b);
+      idx++;
+    }
+    return labels;
   },
 
   /**

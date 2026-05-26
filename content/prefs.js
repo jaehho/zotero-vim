@@ -238,6 +238,16 @@ function _zvInit() {
     if (v >= 10 && v <= 500) _zvSet("scrollStep", v);
   });
 
+  // ── Hint timeout ───────────────────────────────────────────────────────────
+  const hintTimeoutInput = document.getElementById("zv-hint-timeout");
+  if (hintTimeoutInput) {
+    hintTimeoutInput.value = _zvGet("hintTimeout", 800);
+    hintTimeoutInput.addEventListener("change", () => {
+      const v = parseInt(hintTimeoutInput.value, 10);
+      if (v >= 200 && v <= 5000) _zvSet("hintTimeout", v);
+    });
+  }
+
   // ── Default highlight colour ───────────────────────────────────────────────
   const colorSelect = document.getElementById("zv-default-color");
   if (colorSelect) {
