@@ -355,6 +355,11 @@ search box, or the PDF reader.
 
 ### Fuzzy picker (inside the picker)
 
+Results show the **title** first (bold), with the **BetterBibTeX citekey**
+displayed as a small blue tag after it.  If an item has no title, the beginning
+of its note text is shown instead.  The fuzzy search looks at titles, citekeys,
+authors, years, and note text.
+
 | Key | Action |
 |-----|--------|
 | `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |

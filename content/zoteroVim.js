@@ -3530,8 +3530,23 @@ var ZoteroVim = {
     };
     input.addEventListener('input', onInput);
 
+    // Mouse-driven selection: use mousemove on the container and only update
+    // when the hovered row changes.  This avoids re-render loops caused by
+    // mouseenter firing on freshly-created DOM elements under a stationary cursor.
+    const onMouseMove = (ev) => {
+      const row = ev.target.closest('div');
+      if (!row || !results.contains(row)) return;
+      const idx = Array.from(results.children).indexOf(row);
+      if (idx >= 0 && idx !== state._tocPickerSelected) {
+        state._tocPickerSelected = idx;
+        this._renderTOCPickerResults(state);
+      }
+    };
+    results.addEventListener('mousemove', onMouseMove);
+
     state._tocPickerCleanup = () => {
       try { input.removeEventListener('input', onInput); } catch (_) {}
+      try { results.removeEventListener('mousemove', onMouseMove); } catch (_) {}
     };
 
     setTimeout(() => { try { input.focus(); } catch (_) {} }, 30);
@@ -3668,10 +3683,6 @@ var ZoteroVim = {
         state._tocPickerSelected = i;
         this._selectTOCPickerItem(state, pdfWin);
       });
-      row.addEventListener('mouseenter', () => {
-        state._tocPickerSelected = i;
-        this._renderTOCPickerResults(state);
-      });
     });
 
     container.appendChild(frag);
@@ -3795,8 +3806,24 @@ var ZoteroVim = {
 
     input.addEventListener('input', onInput);
 
+    // Mouse-driven selection: use mousemove on the container and only update
+    // when the hovered row changes.  This avoids re-render loops caused by
+    // mouseenter firing on freshly-created DOM elements under a stationary cursor.
+    const onMouseMove = (ev) => {
+      const row = ev.target.closest('div');
+      if (!row || !container.contains(row)) return;
+      const idx = Array.from(container.children).indexOf(row);
+      if (idx >= 0 && idx !== winState._pickerSelected) {
+        winState._pickerSelected = idx;
+        this._renderPickerResults(winState);
+      }
+    };
+    const container = results;
+    container.addEventListener('mousemove', onMouseMove);
+
     winState._pickerCleanup = () => {
       try { input.removeEventListener('input', onInput); } catch (_) {}
+      try { container.removeEventListener('mousemove', onMouseMove); } catch (_) {}
       clearTimeout(winState._pickerYTimer);
     };
 
@@ -3816,7 +3843,7 @@ var ZoteroVim = {
         // onlyTopLevel=true avoids duplicates from child items; deleted=false
         items = Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
       }
-      items = items.filter(item => !item.isAttachment() && !item.isNote());
+      items = items.filter(item => !item.isAttachment());
 
       winState._pickerItems = items.map(item => {
         const citekey  = Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey || '';
@@ -3825,11 +3852,68 @@ var ZoteroVim = {
         const creators = item.getCreators?.() || [];
         const author   = creators.length > 0
           ? (creators[0].lastName || creators[0].name || '') : '';
+
+        // Fallback text for items without a title (notes, annotations)
+        let extraText = '';
+        const _stripHtml = (html) => (html || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        // Annotation items: use the highlighted text
+        if (item.isAnnotation?.()) {
+          try {
+            extraText = item.getField('annotationText') || '';
+          } catch (_) {}
+          if (!extraText) {
+            try {
+              extraText = item.getField('annotationComment') || '';
+            } catch (_) {}
+          }
+        }
+
+        // Note items: use the actual note HTML content
+        if (!extraText && item.isNote?.()) {
+          try {
+            extraText = _stripHtml(item.getNote());
+          } catch (_) {}
+        }
+
+        // Regular items without a title: look at child notes
+        if (!extraText && !title && item.getNotes) {
+          const childNoteIDs = item.getNotes();
+          for (const noteID of childNoteIDs) {
+            const noteItem = Zotero.Items.get(noteID);
+            if (noteItem) {
+              if (noteItem.isAnnotation?.()) {
+                try {
+                  extraText = noteItem.getField('annotationText') || '';
+                } catch (_) {}
+                if (!extraText) {
+                  try {
+                    extraText = noteItem.getField('annotationComment') || '';
+                  } catch (_) {}
+                }
+              } else if (noteItem.isNote?.()) {
+                try {
+                  extraText = _stripHtml(noteItem.getNote());
+                } catch (_) {}
+              }
+              if (extraText) break;
+            }
+          }
+        }
+
         return {
-          id: item.id, citekey, title, year, author,
-          searchStr: [citekey, title, author, year].join(' ').toLowerCase(),
+          id: item.id, citekey, title, year, author, extraText,
+          searchStr: [citekey, title, author, year, extraText].join(' ').toLowerCase(),
         };
-      });
+      }).filter(item => item.title || item.extraText);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _openFuzzyPicker load error: ' + e);
       while (results.firstChild) results.removeChild(results.firstChild);
@@ -3923,9 +4007,10 @@ var ZoteroVim = {
   _pickerYankCitation(win, winState) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
+    const display = item.title || (item.extraText ? item.extraText.slice(0, 80) : '');
     const parts = [];
     if (item.citekey) parts.push('@' + item.citekey);
-    if (item.title)   parts.push(item.title);
+    if (display)      parts.push(display);
     const meta = [item.author, item.year].filter(Boolean).join(', ');
     if (meta) parts.push('(' + meta + ')');
     const text = parts.join('  ');
@@ -3933,7 +4018,7 @@ var ZoteroVim = {
       Components.classes['@mozilla.org/widget/clipboardhelper;1']
         .getService(Components.interfaces.nsIClipboardHelper)
         .copyString(text);
-      this._mainShowStatus(win, '✓ ' + (item.citekey ? '@' + item.citekey : item.title));
+      this._mainShowStatus(win, '✓ ' + (item.citekey ? '@' + item.citekey : display));
     } catch (e) {
       Zotero.debug('[ZoteroVim] _pickerYankCitation error: ' + e);
     }
@@ -3970,15 +4055,25 @@ var ZoteroVim = {
         (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
 
       const line1 = h('div');
-      const cite  = h('span');
-      cite.style.cssText = 'color:#89b4fa;font-weight:bold;margin-right:8px;';
-      cite.textContent   = item.citekey ? '@' + item.citekey : '(no citekey)';
+      const mainText = item.title || (item.extraText ? item.extraText.slice(0, 120) + (item.extraText.length > 120 ? '…' : '') : '');
       const titleSpan = h('span');
-      titleSpan.style.cssText = 'color:#cdd6f4;';
-      titleSpan.textContent   = item.title.length > 72
-        ? item.title.slice(0, 72) + '…' : item.title;
-      line1.appendChild(cite);
+      titleSpan.style.cssText = 'color:#cdd6f4;font-weight:bold;';
+      titleSpan.textContent   = mainText || '(empty)';
       line1.appendChild(titleSpan);
+
+      if (item.extraText && !item.title) {
+        const badge = h('span');
+        badge.style.cssText = 'color:#a6e3a1;font-size:10px;margin-left:6px;text-transform:uppercase;';
+        badge.textContent = 'note';
+        line1.appendChild(badge);
+      }
+
+      if (item.citekey) {
+        const cite = h('span');
+        cite.style.cssText = 'color:#89b4fa;font-size:11px;margin-left:8px;';
+        cite.textContent = '@' + item.citekey;
+        line1.appendChild(cite);
+      }
 
       const meta = h('div');
       meta.style.cssText = 'color:#6c7086;font-size:11px;margin-top:1px;padding-left:2px;';
@@ -3991,10 +4086,6 @@ var ZoteroVim = {
       row.addEventListener('click', () => {
         winState._pickerSelected = i;
         this._pickerSelectItem(win, winState);
-      });
-      row.addEventListener('mouseenter', () => {
-        winState._pickerSelected = i;
-        this._renderPickerResults(winState);
       });
     });
 
