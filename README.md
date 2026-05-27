@@ -16,10 +16,13 @@ Vibe coded with Claude Sonnet 4.5.
 - [Installation](#installation)
 - [Building from source](#building-from-source)
 - [Modes](#modes)
+- [Leader key](#leader-key)
 - [Default keybindings](#default-keybindings)
-  - [Normal mode](#normal-mode)
+  - [Normal mode (PDF reader)](#normal-mode-pdf-reader)
+  - [Table of Contents fuzzy picker](#table-of-contents-fuzzy-picker)
   - [Visual mode](#visual-mode)
   - [Insert mode](#insert-mode)
+- [Main window bindings](#main-window-bindings)
 - [Annotation workflow](#annotation-workflow)
 - [Customising keybindings](#customising-keybindings)
 - [Settings](#settings)
@@ -30,13 +33,21 @@ Vibe coded with Claude Sonnet 4.5.
 ## Features
 
 - **Normal mode** — scroll, page-navigate, jump between annotations, copy
-  annotation text, delete annotations, reposition the viewport (zt/zz/zb)
+  annotation text, delete annotations, reposition the viewport (zt/zz/zb),
+  follow PDF hyperlinks, toggle read-aloud
 - **Visual mode** — build text selections by line, character, word, sentence,
   or paragraph; create coloured highlights or notes; copy selection or whole
   paragraph to clipboard
 - **Insert mode** — temporarily pass all keys through to Zotero (useful when
   typing in form fields); also focuses the annotation comment field when an
   annotation is selected
+- **Configurable leader key** — set your own prefix for chord bindings
+  (default: Space)
+- **Fuzzy pickers** — `<leader><space>` in the PDF reader jumps through the
+  Table of Contents; `<leader><space>` in the main window searches all library
+  items; `<leader>fb` searches the current collection
+- **Main window vim bindings** — navigate the library pane, open PDFs, focus
+  panels, and copy citekeys without leaving the keyboard
 - **Fully remappable** — every action can be rebound from the Preferences panel
 - **Text post-processing** — all yank operations normalise Unicode ligatures
   (`ﬁ` → `fi`, etc.) and collapse PDF line-break newlines into spaces
@@ -114,9 +125,20 @@ Normal ──i──▶ Insert ──Escape────▶ Normal
 
 ---
 
+## Leader key
+
+Many bindings are *chords*: a prefix key (the **leader**) followed by one or
+more letters.  By default the leader is **`Space`**, so `<leader>ff` means
+press `Space`, then `f`, then `f`.
+
+You can change the leader to **Space**, **Comma (,)**, **Semicolon (;)**, or
+**Backslash (\\)** in the plugin preferences.  Bindings are stored with the
+portable `<leader>` placeholder, so they automatically adapt when you switch
+leaders.
+
 ## Default keybindings
 
-### Normal mode
+### Normal mode (PDF reader)
 
 #### Scrolling
 
@@ -196,6 +218,42 @@ highlighted in the PDF and scrolled to in the sidebar.
 | `v` | Enter Visual mode |
 | `i` | Enter Insert mode |
 
+#### Leader chords (delegate to the main Zotero window)
+
+| Key | Action |
+|-----|--------|
+| `<leader><space>` | Open the **Table of Contents** fuzzy picker (see below) |
+| `<leader>ff` | Open the main-window **fuzzy picker** (all library items) |
+| `<leader>fb` | Open the main-window fuzzy picker (current collection only) |
+| `<leader>yy` | Copy the selected item's **BetterBibTeX citekey** |
+| `<leader>o` | Open the selected item's PDF |
+| `<leader>q` | Close the active PDF tab |
+
+#### Other
+
+| Key | Action |
+|-----|--------|
+| `f` | Follow a **PDF hyperlink** (shows letter hints on links) |
+| `r` | Toggle **read-aloud** (Zotero's text-to-speech) |
+
+---
+
+### Table of Contents fuzzy picker
+
+While viewing a PDF, press `<leader><space>` to open a fuzzy search over the
+PDF's outline (Table of Contents).  Start typing a heading and press `Enter` to
+jump to that section.  If the PDF has no outline, the picker shows
+"No table of contents available".  Press `Escape` or click outside the modal to
+close it.
+
+Navigation inside the picker:
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
+| `Enter` | Jump to the selected heading |
+| `Escape` | Close the picker |
+
 ---
 
 ### Visual mode
@@ -265,6 +323,48 @@ return to Normal mode.
 
 ---
 
+## Main window bindings
+
+These bindings work in the main Zotero library pane (the items/collections
+tree).  They are active only when the focus is **not** inside an input field,
+search box, or the PDF reader.
+
+### Navigation
+
+| Key | Action |
+|-----|--------|
+| `j` / `k` | Move selection down / up |
+| `gg` | Go to first item |
+| `G` | Go to last item |
+| `Enter` | Open the selected item's PDF |
+
+### Leader chords
+
+| Key | Action |
+|-----|--------|
+| `<leader><space>` | Open the **fuzzy picker** — search all library items |
+| `<leader>fb` | Open the fuzzy picker — current collection only |
+| `<leader>e` | Focus the **collection tree** (left pane) |
+| `<leader>wh` | Focus the collection tree (left pane) |
+| `<leader>wl` | Focus the **detail pane** (right pane) |
+| `<leader>ww` | Focus the **items list** (centre pane) |
+| `<leader>yy` | Copy the selected item's **BetterBibTeX citekey** |
+| `<leader>o` | Open the selected item's PDF |
+| `<leader>q` | Close the active PDF tab |
+| `<leader>/` | Focus the Zotero search bar |
+
+### Fuzzy picker (inside the picker)
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
+| `Enter` | Select the highlighted item |
+| `y` | Yank a formatted citation string |
+| `yy` | Yank the **BetterBibTeX citekey** only |
+| `Escape` | Close the picker |
+
+---
+
 ## Annotation workflow
 
 ### Creating a highlight from scratch
@@ -303,6 +403,17 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 - Click **Apply bindings** to save.  Scroll step, highlight colour, and
   mode-enable toggles save automatically on change.
 - Click **Reset to defaults** to restore all bindings to their defaults.
+
+### Leader notation
+
+In the Preferences table, leader-chord bindings are shown with the
+`<leader>` placeholder (e.g. `<leader>ff`, `<leader><space>`).  This is the
+portable form — the actual leader character is substituted at runtime based on
+your **Leader key** setting.
+
+If you edit a binding manually, you can type the literal leader character
+(e.g. an actual space followed by `ff`) and it will be normalised to
+`<leader>ff` automatically when saved.
 
 ### Action reference
 
@@ -363,6 +474,24 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 | `searchSelection` | Open find bar and search for current selection |
 | `yankParagraph` | Copy whole paragraph to clipboard |
 | `swapVisualEnds` | Swap selection anchor and focus |
+| `followLink` | Show hint badges and follow a PDF hyperlink |
+| `readAloud` | Toggle Zotero's text-to-speech |
+| `fuzzyTOC` | Open the PDF Table of Contents fuzzy picker |
+| `mainFuzzyAll` | Open the main-window fuzzy picker (all items) |
+| `mainFuzzyCollection` | Open the main-window fuzzy picker (current collection) |
+| `mainFocusTree` | Focus the collection tree |
+| `mainFocusLeft` | Focus the left pane |
+| `mainFocusRight` | Focus the detail (right) pane |
+| `mainFocusItems` | Focus the items list |
+| `mainYankCitekey` | Copy the selected item's BetterBibTeX citekey |
+| `mainOpenPDF` | Open the selected item's PDF |
+| `mainClosePDF` | Close the active PDF tab |
+| `mainFocusSearch` | Focus the Zotero search bar |
+| `mainNavDown` | Move selection down in the items list |
+| `mainNavUp` | Move selection up in the items list |
+| `mainNavFirst` | Go to first item in the list |
+| `mainNavLast` | Go to last item in the list |
+| `mainActivate` | Open the selected item's PDF (Enter) |
 
 ---
 
@@ -370,9 +499,11 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 
 | Setting | Default | Description |
 |---------|---------|-------------|
+| **Leader key** | Space | Prefix key for chord bindings (`<leader>ff`, `<leader><space>`, etc.) |
 | Enable Visual mode | on | Allow entering Visual mode with `v` |
 | Enable Insert mode | on | Allow entering Insert mode with `i` |
 | Scroll step | 60 px | Pixels scrolled per `j`/`k` keypress |
+| Hint timeout | 800 ms | Milliseconds to wait between keystrokes when typing a multi-letter hint label (e.g. `aa`) |
 | Default highlight colour | Yellow | Colour used when no explicit colour key is pressed |
 
 ---
