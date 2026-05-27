@@ -76,6 +76,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:i":       "enterInsert",
   "normal:escape":  "clearSearch",
   // Normal mode — leader-chord bindings (delegate to main window)
+  "normal:<leader><space>": "fuzzyTOC",
   "normal:<leader>ff":  "mainFuzzyAll",
   "normal:<leader>fb":  "mainFuzzyCollection",
   "normal:<leader>yy":  "mainYankCitekey",
@@ -105,7 +106,7 @@ const ZV_DEFAULT_BINDINGS = {
   "visual:escape":  "exitMode",
   "insert:escape":  "exitMode",
   // Main window — leader-chord bindings
-  "main:<leader>ff":   "mainFuzzyAll",
+  "main:<leader><space>": "mainFuzzyAll",
   "main:<leader>fb":   "mainFuzzyCollection",
   "main:<leader>e":    "mainFocusTree",
   "main:<leader>yy":   "mainYankCitekey",
@@ -181,8 +182,9 @@ const ZV_ACTION_LABELS = {
   yankAnnotation:          "Copy annotation highlighted text (y after [ / ])",
   yankAnnotationComment:   "Copy annotation comment text (yy after [ / ])",
   yankParagraph:           "Copy whole paragraph to clipboard (yy in visual)",
+  fuzzyTOC:                "PDF reader: fuzzy picker for table of contents (<leader><space>)",
   // Main window actions
-  mainFuzzyAll:        "Main window: fuzzy picker — all items (<leader>ff)",
+  mainFuzzyAll:        "Main window: fuzzy picker — all items (<leader><space>)",
   mainFuzzyCollection: "Main window: fuzzy picker — current collection (<leader>fb)",
   mainFocusTree:       "Main window: focus collection tree (<leader>e)",
   mainFocusLeft:       "Main window: focus collection tree (<leader>wh)",

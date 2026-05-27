@@ -70,6 +70,7 @@ var ZoteroVim = {
     'normal:i':       'enterInsert',
     'normal:escape':  'clearSearch',
     // Normal mode — leader-chord bindings (delegate to main window)
+    'normal:<leader><space>': 'fuzzyTOC',
     'normal:<leader>ff':  'mainFuzzyAll',
     'normal:<leader>fb':  'mainFuzzyCollection',
     'normal:<leader>yy':  'mainYankCitekey',
@@ -108,7 +109,7 @@ var ZoteroVim = {
     'insert:escape':  'exitMode',
 
     // Main window — leader-chord bindings
-    'main:<leader>ff':   'mainFuzzyAll',
+    'main:<leader><space>': 'mainFuzzyAll',
     'main:<leader>fb':   'mainFuzzyCollection',
     'main:<leader>e':    'mainFocusTree',
     'main:<leader>yy':   'mainYankCitekey',
@@ -238,7 +239,9 @@ var ZoteroVim = {
       const merged = Object.assign({}, this.DEFAULT_BINDINGS, raw ? JSON.parse(raw) : {});
       const expanded = {};
       for (const [k, v] of Object.entries(merged)) {
-        expanded[k.replace(leaderRe, leader)] = v;
+        let key = k.replace(leaderRe, leader);
+        key = key.replace(/<space>/g, ' ');
+        expanded[key] = v;
       }
       return expanded;
     } catch (_) {}
@@ -384,6 +387,14 @@ var ZoteroVim = {
       pdfWin: pdfWin,       // stored for _setMode → _clearVisualHints
       hintBuffer: '',
       hintTimeout: null,
+      tocPickerOpen: false,
+      _tocPickerOverlay: null,
+      _tocPickerInput: null,
+      _tocPickerResults: null,
+      _tocPickerSelected: 0,
+      _tocPickerFiltered: [],
+      _tocPickerItems: [],
+      _tocPickerCleanup: null,
       cleanup: () => {},
       executeAction: null,  // set below
     };
@@ -452,6 +463,7 @@ var ZoteroVim = {
     }
 
     state.cleanup = () => {
+      this._closeTOCPicker(state);
       pdfWin.removeEventListener('keydown', keyHandler, true);
       pdfWin.document.removeEventListener('selectionchange', selectionHandler);
       if (scrollEl) scrollEl.removeEventListener('scroll', scrollHandler, { passive: true });
@@ -647,6 +659,12 @@ var ZoteroVim = {
       // Still nothing → cancel
       this._clearVisualHints(state, pdfWin);
       this._setMode(state, 'normal');
+      return;
+    }
+
+    // TOC picker open: intercept navigation keys even when the input is focused.
+    if (state.tocPickerOpen) {
+      this._onTOCPickerKeyDown(event, state, pdfWin);
       return;
     }
 
@@ -848,6 +866,7 @@ var ZoteroVim = {
       case 'clearSearch':       this._clearSearch(pdfWin);                  break;
 
       case 'readAloud':         this._toggleReadAloud(state, reader);      break;
+      case 'fuzzyTOC':            this._openTOCPicker(state, reader, pdfWin); break;
 
       case 'followLink':
         this._showLinkHints(state, pdfWin);
@@ -3437,6 +3456,267 @@ var ZoteroVim = {
     } catch (e) {
       Zotero.debug('[ZoteroVim] _mainShowStatus error: ' + e);
     }
+  },
+
+  // ── TOC fuzzy picker (PDF reader) ────────────────────────────────────────
+
+  async _openTOCPicker(state, reader, pdfWin) {
+    if (state.tocPickerOpen) return;
+    state.tocPickerOpen = true;
+
+    const doc = pdfWin.document;
+    const H = 'http://www.w3.org/1999/xhtml';
+    const h = (tag) => doc.createElementNS(H, tag);
+
+    // Build overlay DOM
+    const overlay = h('div');
+    overlay.id = 'zv-toc-picker-overlay';
+    overlay.style.cssText =
+      'position:fixed;top:0;left:0;right:0;bottom:0;' +
+      'background:rgba(0,0,0,0.6);z-index:99999;' +
+      'display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;';
+
+    const modal = h('div');
+    modal.style.cssText =
+      'background:#1e1e2e;color:#cdd6f4;width:50vw;max-height:70vh;' +
+      'border-radius:8px;overflow:hidden;display:flex;flex-direction:column;' +
+      'box-shadow:0 20px 60px rgba(0,0,0,0.8);font:13px/1.4 monospace;';
+
+    const inputWrap = h('div');
+    inputWrap.style.cssText = 'padding:10px 12px;border-bottom:1px solid #313244;';
+
+    const input = h('input');
+    input.type = 'text';
+    input.placeholder = 'Search table of contents…';
+    input.style.cssText =
+      'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;' +
+      'border:none;outline:none;border-radius:4px;padding:6px 10px;font:13px/1 monospace;';
+
+    const results = h('div');
+    results.style.cssText = 'overflow-y:auto;flex:1;max-height:55vh;';
+
+    const loadingMsg = h('div');
+    loadingMsg.style.cssText = 'padding:12px;color:#6c7086';
+    loadingMsg.textContent = 'Loading…';
+    results.appendChild(loadingMsg);
+
+    const hintBar = h('div');
+    hintBar.style.cssText =
+      'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
+    hintBar.textContent = 'Ctrl+j/k navigate  ·  Enter jump  ·  Esc close';
+
+    inputWrap.appendChild(input);
+    modal.appendChild(inputWrap);
+    modal.appendChild(results);
+    modal.appendChild(hintBar);
+    overlay.appendChild(modal);
+    (doc.body || doc.documentElement).appendChild(overlay);
+
+    state._tocPickerOverlay = overlay;
+    state._tocPickerInput = input;
+    state._tocPickerResults = results;
+    state._tocPickerSelected = 0;
+    state._tocPickerFiltered = [];
+    state._tocPickerItems = [];
+
+    // Dismiss on backdrop click
+    overlay.addEventListener('mousedown', (ev) => {
+      if (ev.target === overlay) this._closeTOCPicker(state);
+    });
+
+    const onInput = () => {
+      state._tocPickerSelected = 0;
+      this._filterAndRenderTOCPicker(state, input.value);
+    };
+    input.addEventListener('input', onInput);
+
+    state._tocPickerCleanup = () => {
+      try { input.removeEventListener('input', onInput); } catch (_) {}
+    };
+
+    setTimeout(() => { try { input.focus(); } catch (_) {} }, 30);
+
+    // Load outline
+    try {
+      const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;
+      if (!pdfDoc) throw new Error('No PDF document');
+
+      const outline = await pdfDoc.getOutline();
+      if (!outline || outline.length === 0) {
+        while (results.firstChild) results.removeChild(results.firstChild);
+        const noEl = h('div');
+        noEl.style.cssText = 'padding:12px;color:#6c7086';
+        noEl.textContent = 'No table of contents available';
+        results.appendChild(noEl);
+        return;
+      }
+
+      const flatten = (items, level = 0) => {
+        const arr = [];
+        for (const item of items || []) {
+          if (item.title) {
+            arr.push({
+              title: item.title,
+              dest: item.dest,
+              level,
+              searchStr: item.title.toLowerCase(),
+            });
+          }
+          if (item.items) {
+            arr.push(...flatten(item.items, level + 1));
+          }
+        }
+        return arr;
+      };
+
+      state._tocPickerItems = flatten(outline);
+      this._filterAndRenderTOCPicker(state, '');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _openTOCPicker load error: ' + e);
+      while (results.firstChild) results.removeChild(results.firstChild);
+      const errEl = h('div');
+      errEl.style.cssText = 'padding:12px;color:#f38ba8';
+      errEl.textContent = 'No table of contents available';
+      results.appendChild(errEl);
+    }
+  },
+
+  _filterAndRenderTOCPicker(state, query) {
+    const q = query.toLowerCase().trim();
+    if (!q) {
+      state._tocPickerFiltered = state._tocPickerItems.slice(0, 200);
+    } else {
+      state._tocPickerFiltered = state._tocPickerItems.filter(it => {
+        let idx = 0;
+        for (const c of q) {
+          const found = it.searchStr.indexOf(c, idx);
+          if (found < 0) return false;
+          idx = found + 1;
+        }
+        return true;
+      }).slice(0, 200);
+    }
+    this._renderTOCPickerResults(state);
+  },
+
+  _onTOCPickerKeyDown(e, state, pdfWin) {
+    const k = e.key;
+    const maxIdx = Math.max(0, (state._tocPickerFiltered.length || 1) - 1);
+
+    if (k === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      this._closeTOCPicker(state);
+      return;
+    }
+    if (k === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      this._selectTOCPickerItem(state, pdfWin);
+      return;
+    }
+    if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+      e.preventDefault(); e.stopPropagation();
+      state._tocPickerSelected = Math.min(state._tocPickerSelected + 1, maxIdx);
+      this._renderTOCPickerResults(state);
+      return;
+    }
+    if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+      e.preventDefault(); e.stopPropagation();
+      state._tocPickerSelected = Math.max(state._tocPickerSelected - 1, 0);
+      this._renderTOCPickerResults(state);
+      return;
+    }
+    // Let other keys type into the input (stop propagation so PDF.js
+    // doesn't intercept them).
+    e.stopPropagation();
+  },
+
+  _renderTOCPickerResults(state) {
+    const container = state._tocPickerResults;
+    if (!container) return;
+    const items = state._tocPickerFiltered || [];
+    const selected = state._tocPickerSelected;
+    const doc = container.ownerDocument;
+    const H = 'http://www.w3.org/1999/xhtml';
+    const h = (tag) => doc.createElementNS(H, tag);
+
+    while (container.firstChild) container.removeChild(container.firstChild);
+
+    if (items.length === 0) {
+      const noEl = h('div');
+      noEl.style.cssText = 'padding:12px;color:#6c7086';
+      noEl.textContent = 'No results';
+      container.appendChild(noEl);
+      return;
+    }
+
+    const frag = doc.createDocumentFragment();
+    const pdfWin = state.pdfWin;
+
+    items.forEach((item, i) => {
+      const row = h('div');
+      const isSel = i === selected;
+      row.style.cssText =
+        'padding:4px 12px;cursor:pointer;border-left:3px solid ' +
+        (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
+
+      const indent = '  '.repeat(Math.min(item.level, 8));
+      row.textContent = indent + item.title;
+
+      frag.appendChild(row);
+
+      row.addEventListener('click', () => {
+        state._tocPickerSelected = i;
+        this._selectTOCPickerItem(state, pdfWin);
+      });
+      row.addEventListener('mouseenter', () => {
+        state._tocPickerSelected = i;
+        this._renderTOCPickerResults(state);
+      });
+    });
+
+    container.appendChild(frag);
+
+    if (container.children[selected]) {
+      container.children[selected].scrollIntoView({ block: 'nearest' });
+    }
+  },
+
+  _selectTOCPickerItem(state, pdfWin) {
+    const item = (state._tocPickerFiltered || [])[state._tocPickerSelected];
+    if (!item || !item.dest) {
+      this._closeTOCPicker(state);
+      return;
+    }
+    try {
+      const ls = pdfWin.PDFViewerApplication?.pdfViewer?.linkService;
+      if (ls) {
+        if (typeof ls.goToDestination === 'function') {
+          ls.goToDestination(item.dest);
+        } else if (typeof ls.navigateTo === 'function') {
+          ls.navigateTo(item.dest);
+        }
+      }
+      Zotero.debug('[ZoteroVim] TOC picker navigated to: ' + item.title);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] TOC picker navigate error: ' + e);
+    }
+    this._closeTOCPicker(state);
+  },
+
+  _closeTOCPicker(state) {
+    if (!state || !state.tocPickerOpen) return;
+    state.tocPickerOpen = false;
+    try { state._tocPickerCleanup?.(); } catch (_) {}
+    try {
+      const ov = state._tocPickerOverlay;
+      if (ov?.parentNode) ov.parentNode.removeChild(ov);
+    } catch (_) {}
+    state._tocPickerOverlay = null;
+    state._tocPickerInput = null;
+    state._tocPickerResults = null;
+    state._tocPickerFiltered = [];
+    state._tocPickerItems = [];
+    state._tocPickerCleanup = null;
   },
 
   // ── Fuzzy picker ──────────────────────────────────────────────────────────
