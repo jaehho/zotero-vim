@@ -3515,9 +3515,11 @@ var ZoteroVim = {
     state._tocPickerOverlay = overlay;
     state._tocPickerInput = input;
     state._tocPickerResults = results;
+    state._tocPickerHintBar = hintBar;
     state._tocPickerSelected = 0;
     state._tocPickerFiltered = [];
     state._tocPickerItems = [];
+    state.tocPickerMode = 'insert';
 
     // Dismiss on backdrop click
     overlay.addEventListener('mousedown', (ev) => {
@@ -3618,31 +3620,79 @@ var ZoteroVim = {
     const k = e.key;
     const maxIdx = Math.max(0, (state._tocPickerFiltered.length || 1) - 1);
 
+    // ── Escape: mode toggle or close ──
     if (k === 'Escape') {
       e.preventDefault(); e.stopPropagation();
-      this._closeTOCPicker(state);
+      if (state.tocPickerMode === 'insert') {
+        state.tocPickerMode = 'normal';
+        try { state._tocPickerInput.blur(); } catch (_) {}
+        this._updateTOCPickerHintBar(state);
+      } else {
+        this._closeTOCPicker(state);
+      }
       return;
     }
+
+    // ── INSERT mode ──
+    if (state.tocPickerMode === 'insert') {
+      if (k === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        this._selectTOCPickerItem(state, pdfWin);
+        return;
+      }
+      if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+        e.preventDefault(); e.stopPropagation();
+        state._tocPickerSelected = Math.min(state._tocPickerSelected + 1, maxIdx);
+        this._renderTOCPickerResults(state);
+        return;
+      }
+      if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+        e.preventDefault(); e.stopPropagation();
+        state._tocPickerSelected = Math.max(state._tocPickerSelected - 1, 0);
+        this._renderTOCPickerResults(state);
+        return;
+      }
+      // Let other keys type into the input
+      e.stopPropagation();
+      return;
+    }
+
+    // ── NORMAL mode ──
     if (k === 'Enter') {
       e.preventDefault(); e.stopPropagation();
       this._selectTOCPickerItem(state, pdfWin);
       return;
     }
-    if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+    if (k === 'j') {
       e.preventDefault(); e.stopPropagation();
       state._tocPickerSelected = Math.min(state._tocPickerSelected + 1, maxIdx);
       this._renderTOCPickerResults(state);
       return;
     }
-    if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+    if (k === 'k') {
       e.preventDefault(); e.stopPropagation();
       state._tocPickerSelected = Math.max(state._tocPickerSelected - 1, 0);
       this._renderTOCPickerResults(state);
       return;
     }
-    // Let other keys type into the input (stop propagation so PDF.js
-    // doesn't intercept them).
-    e.stopPropagation();
+    if (k === 'i') {
+      e.preventDefault(); e.stopPropagation();
+      state.tocPickerMode = 'insert';
+      try { state._tocPickerInput.focus(); } catch (_) {}
+      this._updateTOCPickerHintBar(state);
+      return;
+    }
+    e.preventDefault(); e.stopPropagation();
+  },
+
+  _updateTOCPickerHintBar(state) {
+    const bar = state._tocPickerHintBar;
+    if (!bar) return;
+    if (state.tocPickerMode === 'insert') {
+      bar.textContent = 'Ctrl+j/k navigate  ·  Enter jump  ·  Esc normal mode';
+    } else {
+      bar.textContent = 'j/k navigate  ·  Enter jump  ·  i insert  ·  Esc close';
+    }
   },
 
   _renderTOCPickerResults(state) {
@@ -3728,6 +3778,7 @@ var ZoteroVim = {
     state._tocPickerFiltered = [];
     state._tocPickerItems = [];
     state._tocPickerCleanup = null;
+    state.tocPickerMode = 'insert';
   },
 
   // ── Fuzzy picker ──────────────────────────────────────────────────────────
@@ -3789,10 +3840,12 @@ var ZoteroVim = {
     winState._pickerOverlay  = overlay;
     winState._pickerInput    = input;
     winState._pickerResults  = results;
+    winState._pickerHintBar  = hintBar;
     winState._pickerSelected = 0;
     winState._pickerFiltered = [];
     winState._pickerLastKey  = null;
     winState._pickerYTimer   = null;
+    winState.pickerMode      = 'insert';
 
     // Dismiss on backdrop click
     overlay.addEventListener('mousedown', (ev) => {
@@ -3950,13 +4003,55 @@ var ZoteroVim = {
     const k = e.key;
     const maxIdx = Math.max(0, (winState._pickerFiltered.length || 1) - 1);
 
+    // ── Escape: mode toggle or close ──
     if (k === 'Escape') {
       e.preventDefault(); e.stopPropagation();
       clearTimeout(winState._pickerYTimer);
       winState._pickerLastKey = null;
-      this._closeFuzzyPicker(win, winState);
+      if (winState.pickerMode === 'insert') {
+        winState.pickerMode = 'normal';
+        try { winState._pickerInput.blur(); } catch (_) {}
+        this._updatePickerHintBar(winState);
+      } else {
+        this._closeFuzzyPicker(win, winState);
+      }
       return;
     }
+
+    // ── INSERT mode ──
+    if (winState.pickerMode === 'insert') {
+      if (k === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        clearTimeout(winState._pickerYTimer);
+        winState._pickerLastKey = null;
+        this._pickerSelectItem(win, winState);
+        return;
+      }
+      if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+        e.preventDefault(); e.stopPropagation();
+        clearTimeout(winState._pickerYTimer);
+        winState._pickerLastKey = null;
+        winState._pickerSelected = Math.min(winState._pickerSelected + 1, maxIdx);
+        this._renderPickerResults(winState);
+        return;
+      }
+      if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+        e.preventDefault(); e.stopPropagation();
+        clearTimeout(winState._pickerYTimer);
+        winState._pickerLastKey = null;
+        winState._pickerSelected = Math.max(winState._pickerSelected - 1, 0);
+        this._renderPickerResults(winState);
+        return;
+      }
+      // Let all other keys type into the input (stopPropagation so Zotero
+      // doesn't intercept them).
+      e.stopPropagation();
+      winState._pickerLastKey = null;
+      clearTimeout(winState._pickerYTimer);
+      return;
+    }
+
+    // ── NORMAL mode ──
     if (k === 'Enter') {
       e.preventDefault(); e.stopPropagation();
       clearTimeout(winState._pickerYTimer);
@@ -3964,7 +4059,7 @@ var ZoteroVim = {
       this._pickerSelectItem(win, winState);
       return;
     }
-    if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+    if (k === 'j') {
       e.preventDefault(); e.stopPropagation();
       clearTimeout(winState._pickerYTimer);
       winState._pickerLastKey = null;
@@ -3972,7 +4067,7 @@ var ZoteroVim = {
       this._renderPickerResults(winState);
       return;
     }
-    if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+    if (k === 'k') {
       e.preventDefault(); e.stopPropagation();
       clearTimeout(winState._pickerYTimer);
       winState._pickerLastKey = null;
@@ -3997,11 +4092,29 @@ var ZoteroVim = {
       }
       return;
     }
-    // All other keys: stop Zotero from reacting but allow the key to type in
-    // the input element (no preventDefault).
-    e.stopPropagation();
+    if (k === 'i') {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      winState.pickerMode = 'insert';
+      try { winState._pickerInput.focus(); } catch (_) {}
+      this._updatePickerHintBar(winState);
+      return;
+    }
+    // Ignore all other keys in normal mode
+    e.preventDefault(); e.stopPropagation();
     winState._pickerLastKey = null;
     clearTimeout(winState._pickerYTimer);
+  },
+
+  _updatePickerHintBar(winState) {
+    const bar = winState._pickerHintBar;
+    if (!bar) return;
+    if (winState.pickerMode === 'insert') {
+      bar.textContent = 'Ctrl+j/k navigate  ·  Enter select  ·  Esc normal mode';
+    } else {
+      bar.textContent = 'j/k navigate  ·  Enter select  ·  y/yy yank  ·  i insert  ·  Esc close';
+    }
   },
 
   _pickerYankCitation(win, winState) {
@@ -4142,5 +4255,6 @@ var ZoteroVim = {
     winState._pickerFiltered = [];
     winState._pickerCleanup  = null;
     winState._pickerLastKey  = null;
+    winState.pickerMode      = 'insert';
   },
 };

@@ -243,16 +243,24 @@ highlighted in the PDF and scrolled to in the sidebar.
 While viewing a PDF, press `<leader><space>` to open a fuzzy search over the
 PDF's outline (Table of Contents).  Start typing a heading and press `Enter` to
 jump to that section.  If the PDF has no outline, the picker shows
-"No table of contents available".  Press `Escape` or click outside the modal to
-close it.
+"No table of contents available".  Click outside the modal to close it.
 
-Navigation inside the picker:
+The picker uses **modal editing** (like snacks.nvim):
 
-| Key | Action |
-|-----|--------|
-| `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
-| `Enter` | Jump to the selected heading |
-| `Escape` | Close the picker |
+- **INSERT mode** (default) — typing goes into the search box
+- Press `Escape` once → enters **NORMAL mode** inside the picker
+- Press `Escape` again from NORMAL mode → closes the picker
+
+| Mode | Key | Action |
+|------|-----|--------|
+| **Insert** | typing | Filter results |
+| **Insert** | `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
+| **Insert** | `Enter` | Jump to selected heading |
+| **Insert** | `Escape` | Enter **Normal** mode |
+| **Normal** | `j` / `k` | Move selection down / up |
+| **Normal** | `Enter` | Jump to selected heading |
+| **Normal** | `i` | Return to **Insert** mode |
+| **Normal** | `Escape` | Close the picker |
 
 ---
 
@@ -360,13 +368,24 @@ displayed as a small blue tag after it.  If an item has no title, the beginning
 of its note text is shown instead.  The fuzzy search looks at titles, citekeys,
 authors, years, and note text.
 
-| Key | Action |
-|-----|--------|
-| `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
-| `Enter` | Select the highlighted item |
-| `y` | Yank a formatted citation string |
-| `yy` | Yank the **BetterBibTeX citekey** only |
-| `Escape` | Close the picker |
+The picker uses **modal editing** (like snacks.nvim):
+
+- **INSERT mode** (default) — typing goes into the search box
+- Press `Escape` once → enters **NORMAL mode** inside the picker
+- Press `Escape` again from NORMAL mode → closes the picker
+
+| Mode | Key | Action |
+|------|-----|--------|
+| **Insert** | typing | Filter results |
+| **Insert** | `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
+| **Insert** | `Enter` | Select the highlighted item |
+| **Insert** | `Escape` | Enter **Normal** mode |
+| **Normal** | `j` / `k` | Move selection down / up |
+| **Normal** | `Enter` | Select the highlighted item |
+| **Normal** | `y` | Yank a formatted citation string |
+| **Normal** | `yy` | Yank the **BetterBibTeX citekey** only |
+| **Normal** | `i` | Return to **Insert** mode |
+| **Normal** | `Escape` | Close the picker |
 
 ---
 
