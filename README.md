@@ -199,8 +199,8 @@ highlighted in the PDF and scrolled to in the sidebar.
 | `]` | Jump to next annotation |
 | `Enter` | Open the selected annotation's comment field for editing |
 | `i` | Enter Insert mode **and** focus the annotation comment field |
-| `y` | Copy the annotation's **highlighted text** to the clipboard |
-| `yy` | Copy the annotation's **comment text** to the clipboard |
+| `y` | Copy the selected annotation's **highlighted text**; or if no annotation is selected, copy the parent item's **full bibliographic reference** (e.g. APA reference-list entry) |
+| `yy` | Copy the selected annotation's **comment text**; or if no annotation is selected, copy the parent item's **BetterBibTeX citekey** |
 | `dd` | Delete the selected annotation |
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
@@ -210,6 +210,8 @@ highlighted in the PDF and scrolled to in the sidebar.
 
 > **Tip:** `y` vs `yy` — the plugin waits up to 800 ms for the second `y`
 > before firing the single-`y` action. Typing `yy` quickly always wins.
+> When an annotation is active (selected via `[`/`]`), `y`/`yy` act on it.
+> Otherwise they act on the PDF's parent library item.
 
 #### Mode switches
 
@@ -228,6 +230,32 @@ highlighted in the PDF and scrolled to in the sidebar.
 | `<leader>yy` | Copy the selected item's **BetterBibTeX citekey** |
 | `<leader>o` | Open the selected item's PDF |
 | `<leader>q` | Close the active PDF tab |
+
+#### Split view
+
+| Key | Action |
+|-----|--------|
+| `<leader>wv` | Activate **vertical split** (left / right) |
+| `<leader>ws` | Activate **horizontal split** (top / bottom) |
+| `<leader>wd` | **Close** the active split |
+| `Ctrl+h` | Focus the **left** pane (vertical split only) |
+| `Ctrl+l` | Focus the **right** pane (vertical split only) |
+| `Ctrl+k` | Focus the **top** pane (horizontal split only) |
+| `Ctrl+j` | Focus the **bottom** pane (horizontal split only) |
+
+> **Note:** Vim-style window navigation using `Ctrl+h/j/k/l`. Directions that don't match the current split type show a brief status (e.g. "No view up").
+
+#### Marks
+
+| Key | Action |
+|-----|--------|
+| `m` + `a`–`z` | Set a **local** mark for the current PDF |
+| `m` + `A`–`Z` | Set a **global** mark across the library |
+| `` ` `` + `a`–`z` | Jump to a **local** mark |
+| `` ` `` + `A`–`Z` | Jump to a **global** mark |
+| `` ` `` + `` ` `` | Jump back to the previous position (back-and-forth) |
+
+> **Note:** Local marks are stored per-PDF and persist across sessions. Global marks jump across PDFs and open the target document if needed. Marks remember page, scroll offset, and zoom level.
 
 #### Other
 
@@ -345,6 +373,8 @@ search box, or the PDF reader.
 | `gg` | Go to first item |
 | `G` | Go to last item |
 | `Enter` | Open the selected item's PDF |
+| `y` | Copy the selected item's **full bibliographic reference** (e.g. APA reference-list entry) |
+| `yy` | Copy the selected item's **BetterBibTeX citekey** |
 
 ### Leader chords
 
@@ -382,7 +412,7 @@ The picker uses **modal editing** (like snacks.nvim):
 | **Insert** | `Escape` | Enter **Normal** mode |
 | **Normal** | `j` / `k` | Move selection down / up |
 | **Normal** | `Enter` | Select the highlighted item |
-| **Normal** | `y` | Yank a formatted citation string |
+| **Normal** | `y` | Yank the **full bibliographic reference** (e.g. APA reference-list entry) |
 | **Normal** | `yy` | Yank the **BetterBibTeX citekey** only |
 | **Normal** | `i` | Return to **Insert** mode |
 | **Normal** | `Escape` | Close the picker |
@@ -500,6 +530,15 @@ If you edit a binding manually, you can type the literal leader character
 | `swapVisualEnds` | Swap selection anchor and focus |
 | `followLink` | Show hint badges and follow a PDF hyperlink |
 | `readAloud` | Toggle Zotero's text-to-speech |
+| `activateVerticalSplit` | Activate vertical split (left / right) |
+| `activateHorizontalSplit` | Activate horizontal split (top / bottom) |
+| `closeSplit` | Close the active split view |
+| `focusLeft` | Focus the left split pane |
+| `focusRight` | Focus the right split pane |
+| `focusUp` | Focus the top split pane |
+| `focusDown` | Focus the bottom split pane |
+| `enterMarkSet` | Enter mark-set mode |
+| `enterMarkJump` | Enter mark-jump mode |
 | `fuzzyTOC` | Open the PDF Table of Contents fuzzy picker |
 | `mainFuzzyAll` | Open the main-window fuzzy picker (all items) |
 | `mainFuzzyCollection` | Open the main-window fuzzy picker (current collection) |

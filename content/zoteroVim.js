@@ -76,6 +76,15 @@ var ZoteroVim = {
     'normal:<leader>yy':  'mainYankCitekey',
     'normal:<leader>o':   'mainOpenPDF',
     'normal:<leader>q':   'mainClosePDF',
+    'normal:<leader>wv':  'activateVerticalSplit',
+    'normal:<leader>ws':  'activateHorizontalSplit',
+    'normal:<leader>wd':  'closeSplit',
+    'normal:ctrl+h':      'focusLeft',
+    'normal:ctrl+j':      'focusDown',
+    'normal:ctrl+k':      'focusUp',
+    'normal:ctrl+l':      'focusRight',
+    'normal:m':           'enterMarkSet',
+    'normal:`':           'enterMarkJump',
 
     // Visual mode — selection extension
     'visual:j':       'extendDown',
@@ -125,6 +134,8 @@ var ZoteroVim = {
     'main:gg':    'mainNavFirst',
     'main:G':     'mainNavLast',
     'main:return':'mainActivate',         // Enter — open PDF of selected item
+    'main:y':     'mainYankCitation',
+    'main:yy':    'mainYankCitekey',
   },
 
   // ── State ─────────────────────────────────────────────────────────────────
@@ -144,6 +155,9 @@ var ZoteroVim = {
   // reader fired them.  Used when per-reader state lookup fails.
   _lastSelectionParams: null,
   _lastSelectionTS: 0,
+  _globalMarks: new Map(),
+  _pendingGlobalMark: null,
+  _lastJumpPosition: null,
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -151,6 +165,7 @@ var ZoteroVim = {
     this.id = id;
     this.version = version;
     this.rootURI = rootURI;
+    this._globalMarks = this._loadGlobalMarks();
     this._registerPrefsPane();
     this._registerReaderListeners();
     this._injectIntoExistingReaders();
@@ -374,6 +389,8 @@ var ZoteroVim = {
 
     const state = {
       mode: 'normal',
+      markMode: null,
+      marks: new Map(),
       keyBuffer: '',
       countBuffer: '',      // digit prefix typed before a command (e.g. "10" in "10G")
       keyTimeout: null,
@@ -399,9 +416,20 @@ var ZoteroVim = {
       executeAction: null,  // set below
     };
     this._readerState.set(instanceID, state);
-    state.executeAction = (action, count) => this._executeAction(action, reader, state, pdfWin, count);
+    state.executeAction = (action, count) => this._executeAction(action, reader, state, state._currentPdfWin || pdfWin, count);
     if (reader.itemID) {
       this._readerStateByItemID.set(reader.itemID, state);
+      state.marks = this._loadMarks(reader.itemID);
+    }
+
+    // Check pending global mark (from cross-PDF jump or back-and-forth)
+    if (this._pendingGlobalMark && reader.itemID === this._pendingGlobalMark.itemID) {
+      const pendingMark = this._pendingGlobalMark.mark;
+      this._pendingGlobalMark = null;
+      setTimeout(() => {
+        this._restorePosition(reader, pdfWin, pendingMark);
+        this._showStatus(state, '→ back', 800);
+      }, 400);
     }
 
     const outerDoc = reader._iframeWindow?.document;
@@ -471,7 +499,14 @@ var ZoteroVim = {
       state.indicatorEl?.remove();
       try { for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove(); } catch (_) {}
       clearTimeout(state.keyTimeout);
-      if (reader.itemID) this._readerStateByItemID.delete(reader.itemID);
+      if (reader.itemID) {
+        this._saveMarks(reader.itemID, state.marks);
+        this._readerStateByItemID.delete(reader.itemID);
+      }
+      if (state._secCleanup) {
+        try { state._secCleanup(); } catch (_) {}
+        state._secCleanup = null;
+      }
     };
   },
 
@@ -578,7 +613,17 @@ var ZoteroVim = {
 
   /** Refresh the mode indicator text (mode + any pending key buffer). */
   _updateIndicator(state, bufferOverride) {
-    if (!state.indicatorEl) return;
+    if (!state.indicatorEl) {
+      Zotero.debug('[ZoteroVim] _updateIndicator: no indicatorEl');
+      return;
+    }
+    if (state.markMode) {
+      state.indicatorEl.style.display = 'block';
+      state.indicatorEl.textContent = state.markMode === 'set' ? '-- SET MARK --' : '-- JUMP MARK --';
+      state.indicatorEl.style.background = 'rgba(255, 180, 0, 0.85)';
+      Zotero.debug('[ZoteroVim] _updateIndicator: markMode=' + state.markMode);
+      return;
+    }
     const mode   = state.mode;
     const buffer = bufferOverride !== undefined ? bufferOverride : state.keyBuffer;
     if (mode === 'normal' && !buffer && !state.countBuffer) {
@@ -597,6 +642,59 @@ var ZoteroVim = {
   // ── Key handling ──────────────────────────────────────────────────────────
 
   _onKeyDown(event, reader, state, pdfWin) {
+    // Track which PDF iframe (primary or secondary) fired the key event so that
+    // executeAction always targets the currently focused pane.
+    state._currentPdfWin = pdfWin;
+
+    // Mark mode: user is setting or jumping to a mark.
+    if (state.markMode) {
+      const keyStr = this._keyString(event);
+      Zotero.debug('[ZoteroVim] markMode keyStr=' + keyStr + ' markMode=' + state.markMode);
+      // Modifier keys (Shift, Ctrl, Alt, Meta) are pressed and released separately
+      // from the main key. An empty keyStr means a modifier keydown event — ignore it
+      // and stay in mark mode so the subsequent letter key is processed.
+      if (!keyStr) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (keyStr === 'escape') {
+        state.markMode = null;
+        this._updateIndicator(state);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (state.markMode === 'jump' && keyStr === '`') {
+        state.markMode = null;
+        this._jumpBackAndForth(state, reader, pdfWin);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (/^[a-zA-Z]$/.test(keyStr)) {
+        const isGlobal = keyStr === keyStr.toUpperCase();
+        const letter = keyStr.toLowerCase();
+        Zotero.debug('[ZoteroVim] markMode letter=' + letter + ' isGlobal=' + isGlobal);
+        if (state.markMode === 'set') {
+          this._setMark(state, reader, pdfWin, letter, isGlobal);
+        } else {
+          this._jumpToMark(state, reader, pdfWin, letter, isGlobal);
+        }
+        state.markMode = null;
+        this._updateIndicator(state);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      // Any other key cancels mark mode without action
+      state.markMode = null;
+      this._updateIndicator(state);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
     // Hint mode: user is picking a selection starting point.
     if (state.hintMode) {
       event.preventDefault();
@@ -696,6 +794,7 @@ var ZoteroVim = {
     )) return;
 
     const keyStr = this._keyString(event);
+    Zotero.debug('[ZoteroVim] _onKeyDown keyStr=' + keyStr + ' mode=' + state.mode);
     if (!keyStr) return;
 
     // Accumulate a count prefix (1–9 to start, 0 to extend) in normal mode.
@@ -715,6 +814,7 @@ var ZoteroVim = {
 
     const possible = Object.keys(bindings).filter(k => k.startsWith(modePrefix + newBuffer));
     const exact    = bindings[modePrefix + newBuffer];
+    Zotero.debug('[ZoteroVim] _onKeyDown newBuffer=' + newBuffer + ' exact=' + exact + ' possible=' + possible.length);
 
     if (possible.length === 0 && !exact) {
       state.keyBuffer = '';
@@ -737,6 +837,7 @@ var ZoteroVim = {
     clearTimeout(state.keyTimeout);
     state.keyTimeout = null;
     const longerPossible = possible.filter(k => k.length > modePrefix.length + buffer.length);
+    Zotero.debug('[ZoteroVim] _processBuffer: buffer=' + buffer + ' exact=' + exact + ' longerPossible=' + longerPossible.length);
 
     if (exact && longerPossible.length === 0) {
       state.keyBuffer = '';
@@ -910,6 +1011,17 @@ var ZoteroVim = {
       case 'copySelection':    this._copySelection(state, pdfWin);                           break;
       case 'searchSelection':  this._searchSelection(state, reader, pdfWin);                 break;
       case 'swapVisualEnds':   this._swapVisualEnds(state, pdfWin);                          break;
+
+      case 'activateVerticalSplit':   this._activateVerticalSplit(state, reader);     break;
+      case 'activateHorizontalSplit': this._activateHorizontalSplit(state, reader);   break;
+      case 'closeSplit':              this._closeSplit(state, reader);                 break;
+      case 'focusLeft':               this._focusSplit(state, reader, 'left');         break;
+      case 'focusRight':              this._focusSplit(state, reader, 'right');        break;
+      case 'focusUp':                 this._focusSplit(state, reader, 'up');           break;
+      case 'focusDown':               this._focusSplit(state, reader, 'down');         break;
+
+      case 'enterMarkSet':            state.markMode = 'set';  this._updateIndicator(state); Zotero.debug('[ZoteroVim] enterMarkSet set markMode=' + state.markMode); break;
+      case 'enterMarkJump':           state.markMode = 'jump'; this._updateIndicator(state); Zotero.debug('[ZoteroVim] enterMarkJump set markMode=' + state.markMode); break;
 
       // Delegate main-window actions from reader context
       case 'mainFuzzyAll':
@@ -2054,6 +2166,352 @@ var ZoteroVim = {
     }
   },
 
+  // ── Split view helpers ────────────────────────────────────────────────────
+
+  _activateVerticalSplit(state, reader) {
+    try {
+      const splitType = reader.splitType;
+      if (splitType === 'vertical') {
+        this._showStatus(state, 'Already vertical', 1000);
+        return;
+      }
+      if (splitType === 'horizontal') {
+        reader.toggleHorizontalSplit();
+      }
+      reader.toggleVerticalSplit();
+      this._showStatus(state, 'Vertical split', 1500);
+      setTimeout(() => this._injectSecondaryView(reader, state), 200);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] activateVerticalSplit error: ' + e);
+      this._showStatus(state, '✗ split failed', 2000);
+    }
+  },
+
+  _activateHorizontalSplit(state, reader) {
+    try {
+      const splitType = reader.splitType;
+      if (splitType === 'horizontal') {
+        this._showStatus(state, 'Already horizontal', 1000);
+        return;
+      }
+      if (splitType === 'vertical') {
+        reader.toggleVerticalSplit();
+      }
+      reader.toggleHorizontalSplit();
+      this._showStatus(state, 'Horizontal split', 1500);
+      setTimeout(() => this._injectSecondaryView(reader, state), 200);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] activateHorizontalSplit error: ' + e);
+      this._showStatus(state, '✗ split failed', 2000);
+    }
+  },
+
+  _closeSplit(state, reader) {
+    try {
+      const splitType = reader.splitType;
+      if (!splitType) {
+        this._showStatus(state, 'No split to close', 1500);
+        return;
+      }
+      if (splitType === 'vertical') {
+        reader.toggleVerticalSplit();
+      } else if (splitType === 'horizontal') {
+        reader.toggleHorizontalSplit();
+      }
+      this._showStatus(state, 'Split closed', 1500);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] closeSplit error: ' + e);
+      this._showStatus(state, '✗ close failed', 2000);
+    }
+  },
+
+  _focusSplit(state, reader, direction) {
+    const splitType = reader.splitType;
+    if (!splitType) {
+      this._showStatus(state, 'No split', 1000);
+      return;
+    }
+    const ir = reader._internalReader;
+    let targetView = null;
+    if (splitType === 'vertical') {
+      if (direction === 'left') targetView = ir._primaryView;
+      else if (direction === 'right') targetView = ir._secondaryView;
+    } else if (splitType === 'horizontal') {
+      if (direction === 'up') targetView = ir._primaryView;
+      else if (direction === 'down') targetView = ir._secondaryView;
+    }
+    if (targetView) {
+      const targetWin = targetView._iframeWindow;
+      try {
+        // 1. Focus the iframe's content window directly
+        targetWin.focus();
+        // 2. Focus the scrollable container inside the PDF viewer
+        const viewerContainer = targetWin.document?.getElementById('viewerContainer');
+        if (viewerContainer) {
+          viewerContainer.focus();
+        }
+        // 3. Focus the iframe element via frameElement
+        if (targetWin.frameElement) {
+          targetWin.frameElement.focus();
+        }
+        // 4. Use Services.focus (Gecko focus manager) as backup
+        if (targetWin.frameElement && Services.focus) {
+          Services.focus.setFocus(targetWin.frameElement, 0);
+        }
+        // 5. Fallback: find the iframe by querying the parent document
+        if (reader._iframeWindow?.document) {
+          const iframes = reader._iframeWindow.document.querySelectorAll('iframe');
+          for (const iframe of iframes) {
+            if (iframe.contentWindow === targetWin) {
+              iframe.focus();
+              if (Services.focus) {
+                Services.focus.setFocus(iframe, 0);
+              }
+              break;
+            }
+          }
+        }
+        // 6. Focus body / documentElement as final fallback
+        try { targetWin.document.body?.focus(); } catch (_) {}
+        try { targetWin.document.documentElement?.focus(); } catch (_) {}
+        // 7. Ensure the state tracks the newly focused window
+        state._currentPdfWin = targetWin;
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] _focusSplit error: ' + e);
+      }
+      this._showStatus(state, '→ ' + direction, 800);
+    } else {
+      this._showStatus(state, 'No view ' + direction, 1000);
+    }
+  },
+
+  _injectSecondaryView(reader, state, attempts = 0) {
+    if (attempts > 100) return;
+    const secondaryView = reader._internalReader?._secondaryView;
+    if (!secondaryView?._iframeWindow) {
+      setTimeout(() => this._injectSecondaryView(reader, state, attempts + 1), 100);
+      return;
+    }
+    const secWin = secondaryView._iframeWindow;
+    if (secWin._zvInjected) return;
+    secWin._zvInjected = true;
+
+    const keyHandler = (e) => this._onKeyDown(e, reader, state, secWin);
+    secWin.addEventListener('keydown', keyHandler, true);
+    this._injectSelectionCSS(secWin);
+
+    state._secCleanup = () => {
+      try { secWin.removeEventListener('keydown', keyHandler, true); } catch (_) {}
+      try { secWin._zvInjected = false; } catch (_) {}
+    };
+  },
+
+  // ── Mark helpers ─────────────────────────────────────────────────────────
+
+  _capturePosition(pdfWin) {
+    try {
+      const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+      const container = pdfWin.PDFViewerApplication?.pdfViewer?.container;
+      return {
+        pageIndex: (pdfViewer?.currentPageNumber || 1) - 1,
+        scrollTop: container?.scrollTop || 0,
+        scale: pdfViewer?.currentScale || 1,
+        timestamp: Date.now()
+      };
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _capturePosition error: ' + e);
+      return { pageIndex: 0, scrollTop: 0, scale: 1, timestamp: Date.now() };
+    }
+  },
+
+  _restorePosition(reader, pdfWin, mark) {
+    try {
+      const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+      const container = pdfWin.PDFViewerApplication?.pdfViewer?.container;
+      if (pdfViewer) {
+        pdfViewer.currentPageNumber = mark.pageIndex + 1;
+      }
+      if (container) {
+        container.scrollTop = mark.scrollTop;
+      }
+      if (mark.scale && pdfViewer) {
+        pdfViewer.currentScale = mark.scale;
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _restorePosition error: ' + e);
+    }
+  },
+
+  _setMark(state, reader, pdfWin, letter, isGlobal) {
+    const pos = this._capturePosition(pdfWin);
+    Zotero.debug('[ZoteroVim] _setMark: letter=' + letter + ' isGlobal=' + isGlobal + ' pos=' + JSON.stringify(pos));
+    if (isGlobal) {
+      const itemID = reader.itemID;
+      if (!itemID) {
+        this._showStatus(state, '✗ no item ID', 2000);
+        return;
+      }
+      const libraryID = (() => {
+        try {
+          const attachment = Zotero.Items.get(itemID);
+          return attachment?.libraryID;
+        } catch (_) { return null; }
+      })();
+      const mark = { ...pos, itemID, libraryID };
+      this._globalMarks.set(letter, mark);
+      this._saveGlobalMarks();
+      this._showStatus(state, '✓ global mark ' + letter.toUpperCase(), 1200);
+    } else {
+      state.marks.set(letter, pos);
+      Zotero.debug('[ZoteroVim] _setMark: stored local mark. marks.size=' + state.marks.size);
+      if (reader.itemID) {
+        this._saveMarks(reader.itemID, state.marks);
+      }
+      this._showStatus(state, '✓ mark ' + letter, 1200);
+    }
+  },
+
+  _jumpToMark(state, reader, pdfWin, letter, isGlobal) {
+    let mark;
+    Zotero.debug('[ZoteroVim] _jumpToMark: letter=' + letter + ' isGlobal=' + isGlobal + ' reader.itemID=' + reader.itemID);
+    if (isGlobal) {
+      mark = this._globalMarks.get(letter);
+      Zotero.debug('[ZoteroVim] _jumpToMark: global mark=' + JSON.stringify(mark));
+      if (!mark) {
+        this._showStatus(state, '✗ no mark ' + letter.toUpperCase(), 2000);
+        return;
+      }
+      if (reader.itemID && mark.itemID !== reader.itemID) {
+        // Save current position (with itemID) as the jump-back target
+        this._lastJumpPosition = { ...this._capturePosition(pdfWin), itemID: reader.itemID };
+        this._pendingGlobalMark = { itemID: mark.itemID, mark };
+        try {
+          const attachment = Zotero.Items.get(mark.itemID);
+          if (attachment) {
+            const mainWin = [...this._windows][0];
+            if (mainWin) {
+              mainWin.ZoteroPane.viewAttachment(mark.itemID);
+              this._showStatus(state, '→ opening ' + (attachment.getDisplayTitle() || ''), 2000);
+              return;
+            }
+          }
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] _jumpToMark open error: ' + e);
+        }
+        this._showStatus(state, '✗ cannot open', 2000);
+        return;
+      }
+    } else {
+      mark = state.marks.get(letter);
+      Zotero.debug('[ZoteroVim] _jumpToMark: local mark=' + JSON.stringify(mark) + ' marks.size=' + state.marks.size);
+      if (!mark) {
+        this._showStatus(state, '✗ no mark ' + letter, 2000);
+        return;
+      }
+    }
+    // Save current position (with itemID) as the jump-back target
+    this._lastJumpPosition = { ...this._capturePosition(pdfWin), itemID: reader.itemID };
+    this._restorePosition(reader, pdfWin, mark);
+    this._showStatus(state, '→ mark ' + (isGlobal ? letter.toUpperCase() : letter), 800);
+  },
+
+  _jumpBackAndForth(state, reader, pdfWin) {
+    Zotero.debug('[ZoteroVim] _jumpBackAndForth: lastJumpPosition=' + JSON.stringify(this._lastJumpPosition) + ' current.itemID=' + reader.itemID);
+    if (!this._lastJumpPosition) {
+      this._showStatus(state, '✗ no previous position', 2000);
+      return;
+    }
+    const currentPos = { ...this._capturePosition(pdfWin), itemID: reader.itemID };
+    const target = this._lastJumpPosition;
+
+    // If the target is in a different PDF, open it and save current position
+    if (target.itemID && target.itemID !== reader.itemID) {
+      this._lastJumpPosition = currentPos;
+      this._pendingGlobalMark = { itemID: target.itemID, mark: target };
+      try {
+        const attachment = Zotero.Items.get(target.itemID);
+        if (attachment) {
+          const mainWin = [...this._windows][0];
+          if (mainWin) {
+            mainWin.ZoteroPane.viewAttachment(target.itemID);
+            this._showStatus(state, '→ back to ' + (attachment.getDisplayTitle() || ''), 2000);
+            return;
+          }
+        }
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] _jumpBackAndForth open error: ' + e);
+      }
+      this._showStatus(state, '✗ cannot open', 2000);
+      return;
+    }
+
+    // Same PDF: swap positions
+    this._restorePosition(reader, pdfWin, target);
+    this._lastJumpPosition = currentPos;
+    this._showStatus(state, '→ back', 800);
+  },
+
+  _loadMarks(itemID) {
+    try {
+      const raw = this.getPref('marks.local.' + itemID, '');
+      Zotero.debug('[ZoteroVim] _loadMarks: itemID=' + itemID + ' raw=' + (raw ? 'present' : 'empty'));
+      if (!raw) return new Map();
+      const obj = JSON.parse(raw);
+      const map = new Map();
+      for (const [k, v] of Object.entries(obj)) {
+        map.set(k, v);
+      }
+      Zotero.debug('[ZoteroVim] _loadMarks: loaded ' + map.size + ' marks');
+      return map;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _loadMarks error: ' + e);
+      return new Map();
+    }
+  },
+
+  _saveMarks(itemID, marks) {
+    try {
+      const obj = {};
+      for (const [k, v] of marks.entries()) {
+        obj[k] = v;
+      }
+      this.setPref('marks.local.' + itemID, JSON.stringify(obj));
+      Zotero.debug('[ZoteroVim] _saveMarks: saved ' + marks.size + ' marks for itemID=' + itemID);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _saveMarks error: ' + e);
+    }
+  },
+
+  _loadGlobalMarks() {
+    try {
+      const raw = this.getPref('marks.global', '');
+      if (!raw) return new Map();
+      const obj = JSON.parse(raw);
+      const map = new Map();
+      for (const [k, v] of Object.entries(obj)) {
+        map.set(k, v);
+      }
+      Zotero.debug('[ZoteroVim] _loadGlobalMarks: loaded ' + map.size + ' marks');
+      return map;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _loadGlobalMarks error: ' + e);
+      return new Map();
+    }
+  },
+
+  _saveGlobalMarks() {
+    try {
+      const obj = {};
+      for (const [k, v] of this._globalMarks.entries()) {
+        obj[k] = v;
+      }
+      this.setPref('marks.global', JSON.stringify(obj));
+      Zotero.debug('[ZoteroVim] _saveGlobalMarks: saved ' + this._globalMarks.size + ' marks');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _saveGlobalMarks error: ' + e);
+    }
+  },
+
   /**
    * Collect client rects for exactly the selected text in `range`, avoiding
    * the spurious full-element rects that range.getClientRects() produces when
@@ -2936,7 +3394,8 @@ var ZoteroVim = {
   _yankAnnotation(state, reader) {
     const key = state.lastAnnotationKey;
     if (!key) {
-      this._showStatus(state, '✗ navigate first with [ / ]', 2000);
+      // No annotation selected → yank full citation for the parent item
+      this._yankParentCitation(state, reader);
       return;
     }
     try {
@@ -2964,12 +3423,82 @@ var ZoteroVim = {
     }
   },
 
+  _yankParentCitation(state, reader) {
+    try {
+      const attachment = Zotero.Items.get(reader.itemID);
+      if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
+      const parent = attachment.parentID ? Zotero.Items.get(attachment.parentID) : null;
+      if (!parent) { this._showStatus(state, '✗ no parent item', 2000); return; }
+
+      let text = this._quickCopy([parent]);
+      if (!text) {
+        // Fallback to manual format if QuickCopy is unavailable
+        const citekey = Zotero.BetterBibTeX?.KeyManager?.get(parent.id)?.citationKey || '';
+        const title   = parent.getField('title') || '';
+        const year    = parent.getField('year')  || '';
+        const creators = parent.getCreators?.() || [];
+        const author  = creators.length > 0
+          ? (creators[0].lastName || creators[0].name || '') : '';
+        const parts = [];
+        if (citekey) parts.push('@' + citekey);
+        if (title)   parts.push(title);
+        const meta = [author, year].filter(Boolean).join(', ');
+        if (meta) parts.push('(' + meta + ')');
+        text = parts.join('  ');
+      }
+
+      Components.classes['@mozilla.org/widget/clipboardhelper;1']
+        .getService(Components.interfaces.nsIClipboardHelper)
+        .copyString(text);
+
+      const display = text.length > 60 ? text.slice(0, 60) + '…' : text;
+      this._showStatus(state, '✓ ' + display, 3000);
+      Zotero.debug('[ZoteroVim] _yankParentCitation id=' + parent.id);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _yankParentCitation error: ' + e);
+      this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
+    }
+  },
+
+  /**
+   * Format one or more items using Zotero's QuickCopy (bibliography mode).
+   * Returns the full bibliographic reference (e.g. APA reference list entry)
+   * as plain text, or null on failure.
+   */
+  _quickCopy(items) {
+    try {
+      let format = Zotero.Prefs.get('export.quickCopy.setting');
+      if (!format) return null;
+
+      // export.quickCopy.setting is stored as a JSON string.
+      // Parse it so we can switch mode from citation → bibliography.
+      if (typeof format === 'string') {
+        try { format = JSON.parse(format); } catch (_) {}
+      }
+
+      if (format && typeof format === 'object') {
+        format = Object.assign({}, format);
+        if (format.mode === 'citation') format.mode = 'bibliography';
+      }
+
+      const content = Zotero.QuickCopy.getContentFromItems(items, format, null, true);
+      return content?.text || null;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _quickCopy error: ' + e);
+      return null;
+    }
+  },
+
   /**
    * yy in normal mode — copy the comment text of the selected annotation.
    */
   _yankAnnotationComment(state, reader) {
     const key = state.lastAnnotationKey;
-    if (!key) { this._showStatus(state, '✗ navigate first with [ / ]', 2000); return; }
+    if (!key) {
+      // No annotation selected → yank BetterBibTeX citekey for the parent item
+      this._yankParentCitekey(state, reader);
+      return;
+    }
     try {
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
@@ -2988,6 +3517,27 @@ var ZoteroVim = {
       Zotero.debug('[ZoteroVim] yankAnnotationComment key=' + key + ' len=' + text.length);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _yankAnnotationComment error: ' + e);
+      this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
+    }
+  },
+
+  _yankParentCitekey(state, reader) {
+    try {
+      const attachment = Zotero.Items.get(reader.itemID);
+      if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
+      const parent = attachment.parentID ? Zotero.Items.get(attachment.parentID) : null;
+      if (!parent) { this._showStatus(state, '✗ no parent item', 2000); return; }
+
+      const citekey = Zotero.BetterBibTeX?.KeyManager?.get(parent.id)?.citationKey;
+      if (!citekey) { this._showStatus(state, '✗ no citekey (BBT not ready?)', 2000); return; }
+
+      Components.classes['@mozilla.org/widget/clipboardhelper;1']
+        .getService(Components.interfaces.nsIClipboardHelper)
+        .copyString(citekey);
+      this._showStatus(state, '✓ @' + citekey, 2000);
+      Zotero.debug('[ZoteroVim] _yankParentCitekey: @' + citekey);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _yankParentCitekey error: ' + e);
       this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
     }
   },
@@ -3313,6 +3863,7 @@ var ZoteroVim = {
       case 'mainFocusLeft':        this._mainFocusPanel(win, winState, 'collections');  break;
       case 'mainFocusItems':
       case 'mainFocusRight':       this._mainFocusPanel(win, winState, 'items');        break;
+      case 'mainYankCitation':     this._mainYankCitation(win);                        break;
       case 'mainYankCitekey':      this._mainYankCitekey(win, winState);               break;
       case 'mainOpenPDF':
       case 'mainActivate':         this._mainOpenPDF(win, winState);                   break;
@@ -3435,6 +3986,41 @@ var ZoteroVim = {
       Zotero.debug('[ZoteroVim] _mainYankCitekey: @' + citekey);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _mainYankCitekey error: ' + e);
+      this._mainShowStatus(win, '✗ ' + String(e).slice(0, 40));
+    }
+  },
+
+  _mainYankCitation(win) {
+    try {
+      const items = win.ZoteroPane.getSelectedItems();
+      if (!items.length) { this._mainShowStatus(win, '✗ No item selected'); return; }
+
+      let text = this._quickCopy(items);
+      if (!text) {
+        // Fallback to manual format
+        const item    = items[0];
+        const citekey = Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey || '';
+        const title   = item.getField('title') || '';
+        const year    = item.getField('year')  || '';
+        const creators = item.getCreators?.() || [];
+        const author  = creators.length > 0
+          ? (creators[0].lastName || creators[0].name || '') : '';
+        const parts = [];
+        if (citekey) parts.push('@' + citekey);
+        if (title)   parts.push(title);
+        const meta = [author, year].filter(Boolean).join(', ');
+        if (meta) parts.push('(' + meta + ')');
+        text = parts.join('  ');
+      }
+
+      Components.classes['@mozilla.org/widget/clipboardhelper;1']
+        .getService(Components.interfaces.nsIClipboardHelper)
+        .copyString(text);
+      const status = text.length > 60 ? text.slice(0, 60) + '…' : text;
+      this._mainShowStatus(win, '✓ ' + status);
+      Zotero.debug('[ZoteroVim] _mainYankCitation');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _mainYankCitation error: ' + e);
       this._mainShowStatus(win, '✗ ' + String(e).slice(0, 40));
     }
   },
@@ -4120,18 +4706,27 @@ var ZoteroVim = {
   _pickerYankCitation(win, winState) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
-    const display = item.title || (item.extraText ? item.extraText.slice(0, 80) : '');
-    const parts = [];
-    if (item.citekey) parts.push('@' + item.citekey);
-    if (display)      parts.push(display);
-    const meta = [item.author, item.year].filter(Boolean).join(', ');
-    if (meta) parts.push('(' + meta + ')');
-    const text = parts.join('  ');
+
+    const zoteroItem = Zotero.Items.get(item.id);
+    let text = zoteroItem ? this._quickCopy([zoteroItem]) : null;
+
+    if (!text) {
+      // Fallback to manual format
+      const display = item.title || (item.extraText ? item.extraText.slice(0, 80) : '');
+      const parts = [];
+      if (item.citekey) parts.push('@' + item.citekey);
+      if (display)      parts.push(display);
+      const meta = [item.author, item.year].filter(Boolean).join(', ');
+      if (meta) parts.push('(' + meta + ')');
+      text = parts.join('  ');
+    }
+
     try {
       Components.classes['@mozilla.org/widget/clipboardhelper;1']
         .getService(Components.interfaces.nsIClipboardHelper)
         .copyString(text);
-      this._mainShowStatus(win, '✓ ' + (item.citekey ? '@' + item.citekey : display));
+      const status = text.length > 60 ? text.slice(0, 60) + '…' : text;
+      this._mainShowStatus(win, '✓ ' + status);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _pickerYankCitation error: ' + e);
     }
