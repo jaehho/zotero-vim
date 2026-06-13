@@ -3822,8 +3822,12 @@ var ZoteroVim = {
     const keyStr = this._keyString(e);
     if (!keyStr) return;
 
-    // Count prefix digits
-    if (/^\d$/.test(keyStr) && (keyStr !== '0' || winState.countBuffer)) {
+    // Count prefix digits.  When the mainCountPrefix pref is disabled, digits
+    // are not consumed here and fall through to Zotero's native handling — in
+    // particular its number-key tagging (1–9 toggle assigned tags on the
+    // selected items).  Defaults to true to preserve count prefixes (5j etc.).
+    if (/^\d$/.test(keyStr) && (keyStr !== '0' || winState.countBuffer)
+        && this.getPref('mainCountPrefix', true)) {
       winState.countBuffer = (winState.countBuffer || '') + keyStr;
       e.preventDefault(); e.stopPropagation();
       return;

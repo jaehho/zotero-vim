@@ -255,6 +255,17 @@ function _zvInit() {
     insertCb.addEventListener("change", () => _zvSet("mode.insert.enabled", insertCb.checked));
   }
 
+  // ── Library pane ─────────────────────────────────────────────────────────────
+  const countPrefixCb = document.getElementById("zv-main-count-prefix");
+  if (countPrefixCb) {
+    countPrefixCb.checked = _zvGet("mainCountPrefix", true);
+    // XUL <checkbox> fires `command` on click; plain HTML would fire `change`.
+    // Listen for both so the pref persists regardless of element type.
+    const saveCountPrefix = () => _zvSet("mainCountPrefix", countPrefixCb.checked);
+    countPrefixCb.addEventListener("command", saveCountPrefix);
+    countPrefixCb.addEventListener("change", saveCountPrefix);
+  }
+
   // ── Leader key ─────────────────────────────────────────────────────────────
   const leaderSelect = document.getElementById("zv-leader-key");
   const leaderMap = { '<space>': ' ', ',': ',', ';': ';', '\\': '\\' };
