@@ -57,6 +57,9 @@ var ZoteroVim = {
     'normal:zt':      'scrollTop',
     'normal:zz':      'scrollCenter',
     'normal:zb':      'scrollBottom',
+    'normal:zo':      'zoomOut',
+    'normal:zi':      'zoomIn',
+    'normal:z0':      'zoomReset',
     // Normal mode — filter sidebar by annotation colour
     'normal:Zy':      'filterYellow',
     'normal:Zr':      'filterRed',
@@ -911,6 +914,9 @@ var ZoteroVim = {
       case 'scrollTop':    clearAnnotation(); this._scrollToPagePosition(pdfWin, 'top');    break;
       case 'scrollCenter': clearAnnotation(); this._scrollToPagePosition(pdfWin, 'center'); break;
       case 'scrollBottom': clearAnnotation(); this._scrollToPagePosition(pdfWin, 'bottom'); break;
+      case 'zoomIn':       clearAnnotation(); this._zoomIn(pdfWin);      break;
+      case 'zoomOut':      clearAnnotation(); this._zoomOut(pdfWin);     break;
+      case 'zoomReset':    clearAnnotation(); this._zoomReset(pdfWin);   break;
 
       case 'prevPage':
         clearAnnotation();
@@ -2108,6 +2114,43 @@ var ZoteroVim = {
       container.scrollTop = Math.max(0, newTop);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _scrollToPagePosition error: ' + e);
+    }
+  },
+
+  // ── Zoom helpers ──────────────────────────────────────────────────────────
+
+  _zoomIn(pdfWin) {
+    try {
+      const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+      if (!pdfViewer) return;
+      const current = pdfViewer.currentScale;
+      pdfViewer.currentScale = Math.min(current * 1.2, 5);
+      Zotero.debug('[ZoteroVim] zoomIn: ' + current + ' → ' + pdfViewer.currentScale);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] zoomIn error: ' + e);
+    }
+  },
+
+  _zoomOut(pdfWin) {
+    try {
+      const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+      if (!pdfViewer) return;
+      const current = pdfViewer.currentScale;
+      pdfViewer.currentScale = Math.max(current / 1.2, 0.1);
+      Zotero.debug('[ZoteroVim] zoomOut: ' + current + ' → ' + pdfViewer.currentScale);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] zoomOut error: ' + e);
+    }
+  },
+
+  _zoomReset(pdfWin) {
+    try {
+      const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+      if (!pdfViewer) return;
+      pdfViewer.currentScale = 1;
+      Zotero.debug('[ZoteroVim] zoomReset → 1');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] zoomReset error: ' + e);
     }
   },
 

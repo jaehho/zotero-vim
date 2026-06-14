@@ -168,6 +168,14 @@ leaders.
 | `zz` | Scroll so the current page is at the **centre** of the view |
 | `zb` | Scroll so the current page is at the **bottom** of the view |
 
+#### Zoom
+
+| Key | Action |
+|-----|--------|
+| `zi` | **Zoom in** |
+| `zo` | **Zoom out** |
+| `z0` | **Reset zoom** to normal level |
+
 #### Search
 
 | Key | Action |
@@ -489,6 +497,9 @@ If you edit a binding manually, you can type the literal leader character
 | `scrollTop` | Reposition view so current page is at top |
 | `scrollCenter` | Reposition view so current page is centred |
 | `scrollBottom` | Reposition view so current page is at bottom |
+| `zoomIn` | Zoom in |
+| `zoomOut` | Zoom out |
+| `zoomReset` | Reset zoom to normal level |
 | `prevPage` | Previous page |
 | `nextPage` | Next page |
 | `firstPage` | First page |
