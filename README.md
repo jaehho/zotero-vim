@@ -375,6 +375,13 @@ search box, or the PDF reader.
 | `Enter` | Open the selected item's PDF |
 | `y` | Copy the selected item's **full bibliographic reference** (e.g. APA reference-list entry) |
 | `yy` | Copy the selected item's **BetterBibTeX citekey** |
+| `<count>j` / `<count>k` | Move selection down / up `<count>` rows (e.g. `5j`) |
+
+> **Number keys & native tagging:** by default the number keys `1`–`9` are
+> consumed as count prefixes for the motions above. If you'd rather use Zotero's
+> built-in number-key tagging (which toggles assigned tags on the selected
+> items), turn off **Count prefixes in library pane** in Preferences — the
+> number keys will then pass straight through to Zotero.
 
 ### Leader chords
 
@@ -568,6 +575,7 @@ If you edit a binding manually, you can type the literal leader character
 | Scroll step | 60 px | Pixels scrolled per `j`/`k` keypress |
 | Hint timeout | 800 ms | Milliseconds to wait between keystrokes when typing a multi-letter hint label (e.g. `aa`) |
 | Default highlight colour | Yellow | Colour used when no explicit colour key is pressed |
+| Count prefixes in library pane | on | When on, a number typed before a motion repeats it (`5j` moves down 5 items). Turn **off** to free number keys `1`–`9` for Zotero's native tagging (toggle assigned tags on the selected items) |
 
 ---
 
