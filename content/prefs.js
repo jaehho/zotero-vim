@@ -76,6 +76,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:f":       "followLink",
   "normal:r":       "readAloud",
   "normal:v":       "enterVisual",
+  "normal:V":       "enterCursorMode",
   "normal:i":       "enterInsert",
   "normal:escape":  "clearSearch",
   // Normal mode — leader-chord bindings (delegate to main window)
@@ -114,9 +115,30 @@ const ZV_DEFAULT_BINDINGS = {
   "visual:yy":      "yankParagraph",
   "visual:#":       "searchSelection",
   "visual:o":       "swapVisualEnds",
-  "visual:v":       "exitMode",
+  "visual:v":       "toggleCursorMode",
   "visual:escape":  "exitMode",
   "insert:escape":  "exitMode",
+  // Cursor mode
+  "cursor:j":       "cursorMoveDown",
+  "cursor:k":       "cursorMoveUp",
+  "cursor:h":       "cursorMoveLeft",
+  "cursor:l":       "cursorMoveRight",
+  "cursor:w":       "cursorMoveWordForward",
+  "cursor:b":       "cursorMoveWordBackward",
+  "cursor:)":        "cursorMoveSentenceForward",
+  "cursor:(":        "cursorMoveSentenceBackward",
+  "cursor:}":        "cursorMoveParagraphForward",
+  "cursor:{":        "cursorMoveParagraphBackward",
+  "cursor:y":       "copyWord",
+  "cursor:yy":      "yankLine",
+  "cursor:zy":      "highlightWordYellow",
+  "cursor:zr":      "highlightWordRed",
+  "cursor:zg":      "highlightWordGreen",
+  "cursor:zl":      "highlightWordBlue",
+  "cursor:zp":      "highlightWordPurple",
+  "cursor:za":      "addNote",
+  "cursor:v":       "toggleVisualMode",
+  "cursor:escape":  "exitMode",
   // Main window — leader-chord bindings
   "main:<leader><space>": "mainFuzzyAll",
   "main:<leader>fb":   "mainFuzzyCollection",
@@ -162,6 +184,9 @@ const ZV_ACTION_LABELS = {
   enterVisual:             "Enter Visual mode",
   enterInsert:             "Enter Insert mode (focuses annotation comment if selected)",
   exitMode:                "Exit to Normal mode",
+  enterCursorMode:         "Enter Cursor mode",
+  toggleVisualMode:        "Toggle between Cursor and Visual mode",
+  toggleCursorMode:        "Toggle between Visual and Cursor mode",
   followLink:              "Follow link (hint mode)",
   readAloud:               "Read Aloud (toggle)",
   extendDown:              "Extend selection — down (line)",
@@ -183,7 +208,23 @@ const ZV_ACTION_LABELS = {
   copySelection:           "Copy selection to clipboard",
   searchSelection:         "Open find bar and search for selection (#)",
   swapVisualEnds:          "Swap selection anchor/focus — jump to other end (o)",
-  editAnnotation:          "Open annotation comment for editing (after [ / ])",
+  cursorMoveDown:          "Cursor — move down (j)",
+  cursorMoveUp:            "Cursor — move up (k)",
+  cursorMoveLeft:          "Cursor — move left (h)",
+  cursorMoveRight:         "Cursor — move right (l)",
+  cursorMoveWordForward:   "Cursor — move to next word (w)",
+  cursorMoveWordBackward:  "Cursor — move to previous word (b)",
+  cursorMoveSentenceForward:  "Cursor — move to next sentence ())",
+  cursorMoveSentenceBackward: "Cursor — move to previous sentence (()",
+  cursorMoveParagraphForward: "Cursor — move to next paragraph (})",
+  cursorMoveParagraphBackward: "Cursor — move to previous paragraph ({",
+  copyWord:                "Cursor — copy word under cursor (y)",
+  yankLine:                "Cursor — copy current line (yy)",
+  highlightWordYellow:     "Cursor — highlight word under cursor — Yellow (zy)",
+  highlightWordRed:        "Cursor — highlight word under cursor — Red (zr)",
+  highlightWordGreen:      "Cursor — highlight word under cursor — Green (zg)",
+  highlightWordBlue:       "Cursor — highlight word under cursor — Blue (zl)",
+  highlightWordPurple:     "Cursor — highlight word under cursor — Purple (zp)",
   deleteAnnotation:        "Delete selected annotation (dd)",
   filterYellow:            "Filter sidebar → Yellow annotations (Zy)",
   filterRed:               "Filter sidebar → Red annotations (Zr)",
@@ -250,11 +291,16 @@ function _zvInit() {
 
   // ── Modes ──────────────────────────────────────────────────────────────────
   const visualCb = document.getElementById("zv-visual-enabled");
+  const cursorCb = document.getElementById("zv-cursor-enabled");
   const insertCb = document.getElementById("zv-insert-enabled");
 
   if (visualCb) {
     visualCb.checked = _zvGet("mode.visual.enabled", true);
     visualCb.addEventListener("change", () => _zvSet("mode.visual.enabled", visualCb.checked));
+  }
+  if (cursorCb) {
+    cursorCb.checked = _zvGet("mode.cursor.enabled", true);
+    cursorCb.addEventListener("change", () => _zvSet("mode.cursor.enabled", cursorCb.checked));
   }
   if (insertCb) {
     insertCb.checked = _zvGet("mode.insert.enabled", true);
@@ -310,6 +356,28 @@ function _zvInit() {
     });
   }
 
+  // ── Visual hint granularity ────────────────────────────────────────────────
+  const granularitySelect = document.getElementById("zv-visual-hint-granularity");
+  if (granularitySelect) {
+    const saved = _zvGet("visualHintGranularity", "sentence");
+    for (const opt of granularitySelect.options) {
+      if (opt.value === saved) { opt.selected = true; break; }
+    }
+    granularitySelect.addEventListener("change", () => {
+      _zvSet("visualHintGranularity", granularitySelect.value);
+    });
+  }
+
+  // ── Max visual hints ─────────────────────────────────────────────────────────
+  const maxHintsInput = document.getElementById("zv-max-visual-hints");
+  if (maxHintsInput) {
+    maxHintsInput.value = _zvGet("maxVisualHints", 100);
+    maxHintsInput.addEventListener("change", () => {
+      const v = parseInt(maxHintsInput.value, 10);
+      if (v >= 10 && v <= 500) _zvSet("maxVisualHints", v);
+    });
+  }
+
   // ── Default highlight colour ───────────────────────────────────────────────
   const colorSelect = document.getElementById("zv-default-color");
   if (colorSelect) {
@@ -361,7 +429,7 @@ function _zvInit() {
 // ── Table helpers ─────────────────────────────────────────────────────────────
 
 function _zvBindingsToRows(bindings) {
-  const modeOrder = { normal: 0, visual: 1, insert: 2, main: 3 };
+  const modeOrder = { normal: 0, cursor: 1, visual: 2, insert: 3, main: 4 };
   return Object.entries(bindings)
     .map(([full, action]) => {
       const colon = full.indexOf(":");
@@ -406,7 +474,7 @@ function _zvMakeRow(mode, key, action, isNew) {
   if (isNew) {
     const modeSel = document.createElement("select");
     modeSel.style.cssText = "padding:2px 4px;font-family:monospace;";
-    for (const m of ["normal", "visual", "insert", "main"]) {
+    for (const m of ["normal", "cursor", "visual", "insert", "main"]) {
       const o = document.createElement("option");
       o.value = m; o.textContent = m;
       if (m === mode) o.selected = true;

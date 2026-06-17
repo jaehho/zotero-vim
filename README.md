@@ -107,12 +107,13 @@ zotero-vim/
 
 ## Modes
 
-The plugin operates in three modes, displayed in a small overlay in the
+The plugin operates in four modes, displayed in a small overlay in the
 bottom-right corner of the PDF viewer:
 
 | Mode | Indicator | Purpose |
 |------|-----------|---------|
 | **Normal** | *(hidden)* | Default — navigation and annotation commands |
+| **Cursor** | `-- CURSOR --` | Move cursor through text without selection |
 | **Visual** | `-- VISUAL --` | Text selection and annotation creation |
 | **Insert** | `-- INSERT --` | Passthrough — all keys go to Zotero |
 
@@ -120,8 +121,16 @@ Mode transitions:
 
 ```
 Normal ──v──▶ Visual ──v/Escape──▶ Normal
+Normal ──V──▶ Cursor ──v──▶ Visual ──v/Escape──▶ Normal
 Normal ──i──▶ Insert ──Escape────▶ Normal
 ```
+
+**Cursor mode** (`Shift+V`) places a blinking cursor in the document text. You
+can move the cursor with `j/k/h/l/w/b/)/(/}/{` without creating a selection.
+Press `v` to toggle between Cursor mode and Visual mode (where text is
+selected from the cursor position). In Cursor mode, `y` copies the word under
+the cursor, `yy` copies the current line, and `zy`/`zr`/`zg`/`zl`/`zp` create
+highlights of the current word.
 
 ---
 
@@ -226,6 +235,7 @@ highlighted in the PDF and scrolled to in the sidebar.
 | Key | Action |
 |-----|--------|
 | `v` | Enter Visual mode |
+| `V` | Enter Cursor mode |
 | `i` | Enter Insert mode |
 
 #### Leader chords (delegate to the main Zotero window)
@@ -308,6 +318,13 @@ starts across the visible page.  Press the corresponding letter to anchor the
 selection at that position.  The selection then grows as you press movement
 keys.
 
+> **Hint strategies:** The default `Sentence` strategy places badges at sentence
+> starts. It handles per-character spans and missing whitespace by joining
+> fragmented text into visual lines and detecting boundaries across span edges.
+> For papers with extremely poor formatting, switch to `Paragraph` or `Word` in
+> the plugin preferences. When the sentence strategy finds very few hints, a
+> brief status message suggests switching.
+
 #### Selection movement
 
 | Key | Action |
@@ -345,8 +362,46 @@ as `ﬁ` → `fi`) and collapse PDF line-break newlines into spaces.
 
 | Key | Action |
 |-----|--------|
-| `v` | Exit to Normal mode (clears selection) |
+| `v` | Toggle to **Cursor mode** (keeps cursor position, clears selection) |
 | `Escape` | Exit to Normal mode (clears selection) |
+
+---
+
+### Cursor mode
+
+Enter Cursor mode with `Shift+V` (or `V`) from Normal mode.  Like Visual mode,
+it shows hint badges for placement, but after pressing a letter the cursor
+appears **without any text selection**.
+
+#### Cursor movement
+
+| Key | Action |
+|-----|--------|
+| `j` / `k` | Move cursor down / up by one line |
+| `h` / `l` | Move cursor left / right by one character |
+| `w` / `b` | Move cursor to next / previous word |
+| `)` / `(` | Move cursor to next / previous sentence start |
+| `}` / `{` | Move cursor to next / previous paragraph |
+
+#### Cursor mode actions
+
+| Key | Action |
+|-----|--------|
+| `y` | Copy the **word under the cursor** |
+| `yy` | Copy the **current line** |
+| `zy` | Highlight the **word under the cursor** — Yellow |
+| `zr` | Highlight the **word under the cursor** — Red |
+| `zg` | Highlight the **word under the cursor** — Green |
+| `zl` | Highlight the **word under the cursor** — Blue |
+| `zp` | Highlight the **word under the cursor** — Purple |
+| `za` | Add a **note** at the cursor position |
+
+#### Toggling between Cursor and Visual
+
+| Key | Action |
+|-----|--------|
+| `v` | Toggle to **Visual mode** (creates selection from cursor) |
+| `Escape` | Exit to Normal mode |
 
 ---
 
@@ -438,14 +493,19 @@ The picker uses **modal editing** (like snacks.nvim):
 
 ### Creating a highlight from scratch
 
-1. Press `v` to enter Visual mode.
-2. Press the hint letter shown at the desired sentence start (or `j`/`k` to
-   begin from the current position).
-3. Extend the selection with `j`/`k`/`w`/`b`/`)`/`}`/`h`/`l`.
+1. Press `v` to enter Visual mode, or `V` to enter Cursor mode.
+2. Press the hint letter shown at the desired sentence start.
+3. In **Visual mode**, extend the selection with `j`/`k`/`w`/`b`/`)`/`}`/`h`/`l`.
+   In **Cursor mode**, move the cursor with the same keys (no selection), then
+   press `v` to toggle to Visual mode.
 4. Use `o` to jump to the other end of the selection if you need to trim the
    start rather than extend the end.
 5. Press `zy`/`zr`/`zg`/`zb`/`zp` to create a coloured highlight, or `za` to
    add a note.
+
+> **Tip:** Cursor mode (`V`) is great for quickly navigating the document text
+> without selecting. Once you reach the target position, press `v` to enter
+> Visual mode and highlight.
 
 ### Navigating and editing existing annotations
 
@@ -582,11 +642,14 @@ If you edit a binding manually, you can type the literal leader character
 |---------|---------|-------------|
 | **Leader key** | Space | Prefix key for chord bindings (`<leader>ff`, `<leader><space>`, etc.) |
 | Enable Visual mode | on | Allow entering Visual mode with `v` |
+| Enable Cursor mode | on | Allow entering Cursor mode with `V` (Shift+V) |
 | Enable Insert mode | on | Allow entering Insert mode with `i` |
 | Scroll step | 60 px | Pixels scrolled per `j`/`k` keypress |
 | Hint timeout | 800 ms | Milliseconds to wait between keystrokes when typing a multi-letter hint label (e.g. `aa`) |
 | Default highlight colour | Yellow | Colour used when no explicit colour key is pressed |
 | Count prefixes in library pane | on | When on, a number typed before a motion repeats it (`5j` moves down 5 items). Turn **off** to free number keys `1`–`9` for Zotero's native tagging (toggle assigned tags on the selected items) |
+| **Visual hint granularity** | Sentence | Controls how many hint badges are shown when entering Visual mode (`v`) or Cursor mode (`V`): `Sentence` (default) — sentence starts; handles per-character spans and missing whitespace by joining fragmented text into visual lines; `Paragraph` — paragraph/line-block starts, better for lists, bullet points, and heading-heavy papers; `Word` — first word of each line, for heavily fragmented or poorly OCR'd text |
+| **Max visual hints** | 100 | Maximum number of hint badges per page. Lower values reduce visual clutter. |
 
 ---
 

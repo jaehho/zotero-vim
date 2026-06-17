@@ -8,6 +8,7 @@
   <html:style>
     /* ── Keybinding table mode-row colours ─── */
     #zv-bindings-table tbody tr[data-mode="normal"] { background-color: #e8f0fe; }
+    #zv-bindings-table tbody tr[data-mode="cursor"] { background-color: #f0e8ff; }
     #zv-bindings-table tbody tr[data-mode="visual"] { background-color: #e8f5e9; }
     #zv-bindings-table tbody tr[data-mode="insert"] { background-color: #fff8e1; }
     #zv-bindings-table tbody tr[data-mode="main"]   { background-color: #f0e8ff; }
@@ -23,6 +24,10 @@
       #zv-bindings-table tbody tr[data-mode="normal"] {
         background-color: #1e2d50 !important;
         color: #c8d8ff;
+      }
+      #zv-bindings-table tbody tr[data-mode="cursor"] {
+        background-color: #2a1a50 !important;
+        color: #c4b8ff;
       }
       #zv-bindings-table tbody tr[data-mode="visual"] {
         background-color: #1a3020 !important;
@@ -55,6 +60,10 @@
     <hbox align="center" style="margin-top: 8px;">
       <checkbox id="zv-visual-enabled"
         label="Enable Visual mode (v — select text and annotate)" />
+    </hbox>
+    <hbox align="center" style="margin-top: 4px;">
+      <checkbox id="zv-cursor-enabled"
+        label="Enable Cursor mode (Shift+V — place cursor, move without selection)" />
     </hbox>
     <hbox align="center" style="margin-top: 4px;">
       <checkbox id="zv-insert-enabled"
@@ -120,6 +129,33 @@
         style="min-width: 180px; font-weight: 600;">Hint timeout (ms)</html:label>
       <html:input type="number" id="zv-hint-timeout"
         min="200" max="5000" step="100"
+        style="width: 80px; padding: 3px 6px;" />
+    </hbox>
+  </groupbox>
+
+  <!-- ── Visual hints ─────────────────────────────────────────────────── -->
+  <groupbox>
+    <label value="Visual hints" style="font-weight: bold;" />
+    <html:p style="margin: 4px 0 10px; font-size: 0.9em; color: #666;">
+      Controls how many hint badges are shown when entering Visual mode (v).
+      Sentence-level works best for well-formatted prose. Paragraph-level is better
+      for lists, bullet points, and heading-heavy papers. Word-level is for
+      heavily fragmented or poorly OCR'd text.
+    </html:p>
+    <hbox align="center">
+      <html:label for="zv-visual-hint-granularity"
+        style="min-width: 180px; font-weight: 600;">Granularity</html:label>
+      <html:select id="zv-visual-hint-granularity" style="padding: 2px 6px;">
+        <html:option value="sentence">Sentence (default)</html:option>
+        <html:option value="paragraph">Paragraph / line block</html:option>
+        <html:option value="word">Word (first word of each line)</html:option>
+      </html:select>
+    </hbox>
+    <hbox align="center" style="margin-top: 8px;">
+      <html:label for="zv-max-visual-hints"
+        style="min-width: 180px; font-weight: 600;">Max hints per page</html:label>
+      <html:input type="number" id="zv-max-visual-hints"
+        min="10" max="500" step="10"
         style="width: 80px; padding: 3px 6px;" />
     </hbox>
   </groupbox>
