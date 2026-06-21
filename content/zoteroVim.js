@@ -2026,8 +2026,12 @@ var ZoteroVim = {
             } catch (_) { return; }
           } else { return; }
         }
-        // Always keep visualCursor in sync with the ANCHOR (not focus).
-        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
+        // Keep visualCursor as the fixed anchor (only set it if missing).
+        // Do NOT overwrite with sel.anchorNode — for backward selections (k)
+        // sel.anchorNode flips to the target, breaking subsequent extensions.
+        if (!state.visualCursor) {
+          state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
+        }
 
         // ── Locate current focus element for geometry ───────────────────────
         const focusNode = sel.focusNode;
@@ -2102,39 +2106,48 @@ var ZoteroVim = {
           return;
         }
 
-        // ── Build range from saved anchor to new target ────────────────────
-        // We use createRange + addRange instead of sel.extend() because
-        // sel.extend() silently fails in PDF.js's non-editable text layer.
+        // ── Build selection from saved anchor to new target ────────────────
+        // Use sel.collapse() + sel.extend() to keep anchor fixed and move focus
+        // to target. This preserves anchor/focus semantics for backward
+        // selections (k/up) so the cursor appears at the moving end.
         const anchorNode   = state.visualCursor.textNode;
         const anchorOffset = state.visualCursor.offset;
         try {
-          const range = doc.createRange();
-          // Determine DOM order: is anchor before target?
-          // Use the numeric constant (4) — Node is not in scope in the chrome sandbox.
-          let anchorFirst = true;
-          if (anchorNode !== targetNode) {
-            const cmp = anchorNode.compareDocumentPosition(targetNode);
-            anchorFirst = !!(cmp & 4);  // 4 = Node.DOCUMENT_POSITION_FOLLOWING
-          } else {
-            anchorFirst = anchorOffset <= targetOffset;
-          }
-          if (anchorFirst) {
-            range.setStart(anchorNode, anchorOffset);
-            range.setEnd(targetNode, targetOffset);
-          } else {
-            range.setStart(targetNode, targetOffset);
-            range.setEnd(anchorNode, anchorOffset);
-          }
           sel.removeAllRanges();
-          sel.addRange(range);
+          sel.collapse(anchorNode, anchorOffset);
+          sel.extend(targetNode, targetOffset);
           const selLen = sel.toString().length;
-          Zotero.debug('[ZoteroVim] _extendByLine: range set, len=' + selLen);
-          // Show selection length so user can verify j/k is working visually.
+          Zotero.debug('[ZoteroVim] _extendByLine: extend ok, len=' + selLen);
           this._showStatus(state, '▶ ' + selLen + ' chars', 600);
           this._updateVisualCursor(state, pdfWin);
-        } catch (e) {
-          Zotero.debug('[ZoteroVim] _extendByLine range error: ' + e);
-          this._showStatus(state, '✗ range err: ' + String(e).slice(0, 25), 3000);
+        } catch (extendErr) {
+          // Fallback: use range if extend() fails.
+          Zotero.debug('[ZoteroVim] _extendByLine: extend failed, using range fallback: ' + extendErr);
+          try {
+            const range = doc.createRange();
+            let anchorFirst = true;
+            if (anchorNode !== targetNode) {
+              const cmp = anchorNode.compareDocumentPosition(targetNode);
+              anchorFirst = !!(cmp & 4);
+            } else {
+              anchorFirst = anchorOffset <= targetOffset;
+            }
+            if (anchorFirst) {
+              range.setStart(anchorNode, anchorOffset);
+              range.setEnd(targetNode, targetOffset);
+            } else {
+              range.setStart(targetNode, targetOffset);
+              range.setEnd(anchorNode, anchorOffset);
+            }
+            sel.removeAllRanges();
+            sel.addRange(range);
+            const selLen = sel.toString().length;
+            this._showStatus(state, '▶ ' + selLen + ' chars', 600);
+            this._updateVisualCursor(state, pdfWin);
+          } catch (rangeErr) {
+            Zotero.debug('[ZoteroVim] _extendByLine range fallback error: ' + rangeErr);
+            this._showStatus(state, '✗ range err: ' + String(rangeErr).slice(0, 25), 3000);
+          }
         }
       } catch (e) {
         Zotero.debug('[ZoteroVim] _extendByLine error: ' + e);
