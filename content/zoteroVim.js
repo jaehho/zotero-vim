@@ -437,6 +437,7 @@ var ZoteroVim = {
       hintMode: false,
       hintMap: {},
       visualCursor: null,   // { textNode, offset } — restored if selection lost
+      desiredColumnX: null, // x-coordinate the cursor wants to be at (for j/k)
       filterColor: null,    // active colour filter hex string, or null for all
       reader: reader,       // reference for direct annotation creation
       pdfWin: pdfWin,       // stored for _setMode → _clearVisualHints
@@ -652,6 +653,10 @@ var ZoteroVim = {
       try {
         state.pdfWin.getSelection()?.removeAllRanges();
       } catch (_) {}
+    }
+    // Reset desired column when leaving visual or cursor mode
+    if ((oldMode === 'visual' || oldMode === 'cursor') && mode !== 'visual' && mode !== 'cursor') {
+      state.desiredColumnX = null;
     }
     this._updateIndicator(state);
   },
@@ -1054,8 +1059,8 @@ var ZoteroVim = {
       case 'extendUp':                this._extendByLine(state, pdfWin, -1, count);  break;
       case 'extendRight':             this._extendByChar(state, pdfWin, +1, count);               break;
       case 'extendLeft':              this._extendByChar(state, pdfWin, -1, count);               break;
-      case 'extendWordForward':        this._selModify(pdfWin, 'extend', 'forward',  'word', count); this._updateVisualCursor(state, pdfWin); break;
-      case 'extendWordBackward':       this._selModify(pdfWin, 'extend', 'backward', 'word', count); this._updateVisualCursor(state, pdfWin); break;
+      case 'extendWordForward':        this._selModify(pdfWin, 'extend', 'forward',  'word', count); this._updateVisualCursor(state, pdfWin); this._updateDesiredColumn(state, pdfWin); break;
+      case 'extendWordBackward':       this._selModify(pdfWin, 'extend', 'backward', 'word', count); this._updateVisualCursor(state, pdfWin); this._updateDesiredColumn(state, pdfWin); break;
       case 'extendSentenceForward':    this._extendBySentence(state, pdfWin, +1, count);             break;
       case 'extendSentenceBackward':   this._extendBySentence(state, pdfWin, -1, count);             break;
       case 'extendParagraphForward':   this._extendByParagraph(state, pdfWin, +1, count);            break;
@@ -1909,6 +1914,33 @@ var ZoteroVim = {
     doc.body.appendChild(cursor);
   },
 
+  /** Compute and store the current cursor's x-coordinate for j/k desired column tracking. */
+  _updateDesiredColumn(state, pdfWin) {
+    try {
+      let focusNode = null, focusOffset = 0;
+      if (state.mode === 'visual') {
+        const sel = pdfWin.getSelection();
+        if (sel?.focusNode) { focusNode = sel.focusNode; focusOffset = sel.focusOffset; }
+      } else if (state.mode === 'cursor' && state.visualCursor) {
+        focusNode = state.visualCursor.textNode;
+        focusOffset = state.visualCursor.offset;
+      }
+      if (!focusNode || focusNode.nodeType !== 3) return;
+      const doc = pdfWin.document;
+      const r = doc.createRange();
+      const off = Math.min(focusOffset, Math.max(0, focusNode.length - 1));
+      r.setStart(focusNode, off);
+      r.setEnd(focusNode, off + 1);
+      const rects = r.getClientRects();
+      if (rects.length > 0) {
+        state.desiredColumnX = (rects[0].left + rects[0].right) / 2;
+        Zotero.debug('[ZoteroVim] desiredColumnX updated: ' + state.desiredColumnX);
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _updateDesiredColumn error: ' + e);
+    }
+  },
+
   _selectHint(state, pdfWin, letter) {
     const hint = state.hintMap?.[letter];
     this._clearVisualHints(state, pdfWin);
@@ -1967,6 +1999,7 @@ var ZoteroVim = {
         pdfWin.focus();
         this._updateVisualCursor(state, pdfWin);
       }
+      this._updateDesiredColumn(state, pdfWin);
       Zotero.debug('[ZoteroVim] Hint selected: ' + letter);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _selectHint error: ' + e);
@@ -1988,6 +2021,7 @@ var ZoteroVim = {
       state.visualCursor = { textNode, offset: 0 };
       pdfWin.focus();
       this._updateVisualCursor(state, pdfWin);
+      this._updateDesiredColumn(state, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _placeCursorAtFirstText error: ' + e);
     }
@@ -2003,7 +2037,7 @@ var ZoteroVim = {
    * preserves the anchor, so the selection grows/shrinks correctly across
    * multiple j/k presses.
    */
-  _extendByLine(state, pdfWin, direction, count = 1) {
+   _extendByLine(state, pdfWin, direction, count = 1) {
     const times = Math.max(1, count);
     for (let i = 0; i < times; i++) {
       try {
@@ -2013,8 +2047,6 @@ var ZoteroVim = {
         if (!sel) return;
 
         // ── Ensure we have a selection anchor ──────────────────────────────
-        // If the selection was lost (e.g. PDF.js cleared it), restore from the
-        // saved visualCursor.  Otherwise save the current anchor.
         if (sel.rangeCount === 0 || sel.isCollapsed) {
           if (state.visualCursor) {
             try {
@@ -2026,91 +2058,105 @@ var ZoteroVim = {
             } catch (_) { return; }
           } else { return; }
         }
-        // Keep visualCursor as the fixed anchor (only set it if missing).
-        // Do NOT overwrite with sel.anchorNode — for backward selections (k)
-        // sel.anchorNode flips to the target, breaking subsequent extensions.
         if (!state.visualCursor) {
           state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
+        }
+
+        // ── Ensure desired column is set ───────────────────────────────────
+        if (!state.desiredColumnX) {
+          this._updateDesiredColumn(state, pdfWin);
         }
 
         // ── Locate current focus element for geometry ───────────────────────
         const focusNode = sel.focusNode;
         if (!focusNode) return;
-        const focusEl   = focusNode.nodeType === 3 ? focusNode.parentElement : focusNode;
+        const focusEl = focusNode.nodeType === 3 ? focusNode.parentElement : focusNode;
         const focusElRect = focusEl?.getBoundingClientRect?.();
         if (!focusElRect || focusElRect.height < 1) return;
+        const lineH = Math.max(focusElRect.height, 8);
 
-        // Use the bounding rect of the actual focus *character* for x-position
-        // rather than the span midpoint — PDF.js spans can be very wide (entire
-        // line), so using the span midpoint causes large horizontal jumps when
-        // caretPositionFromPoint picks a character far from the cursor.
-        let focusMidX = (focusElRect.left + focusElRect.right) / 2;
-        try {
-          const focusOff = sel.focusOffset;
-          const charRange = doc.createRange();
-          charRange.setStart(focusNode, focusOff);
-          charRange.setEnd(focusNode, Math.min(focusOff + 1, focusNode.length || 0));
-          const charRects = charRange.getClientRects();
-          if (charRects.length > 0) {
-            focusMidX = (charRects[0].left + charRects[0].right) / 2;
+        // ── Group spans into visual lines ───────────────────────────────────
+        const allSpans = Array.from(doc.querySelectorAll('.textLayer span')).filter(s => {
+          const r = s.getBoundingClientRect();
+          return r.width > 2 && r.height > 2 && s.textContent.trim() && s.firstChild?.nodeType === 3;
+        });
+        allSpans.sort((a, b) => {
+          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          const dy = ra.top - rb.top;
+          return Math.abs(dy) > 5 ? dy : ra.left - rb.left;
+        });
+
+        const lines = [];
+        let currentLine = [];
+        let currentLineTop = null;
+        for (const span of allSpans) {
+          const r = span.getBoundingClientRect();
+          const h = Math.max(r.height, 8);
+          if (currentLine.length === 0) {
+            currentLine = [span];
+            currentLineTop = r.top;
+          } else if (Math.abs(r.top - currentLineTop) < h * 0.6) {
+            currentLine.push(span);
+          } else {
+            lines.push(currentLine);
+            currentLine = [span];
+            currentLineTop = r.top;
           }
-        } catch (_) {}
+        }
+        if (currentLine.length > 0) lines.push(currentLine);
 
-        const focusMidY = (focusElRect.top  + focusElRect.bottom) / 2;
-        const lineH     = Math.max(focusElRect.height, 8);
-
-        // ── Find target node / offset ──────────────────────────────────────
-        let targetNode = null, targetOffset = 0;
-
-        // Strategy 1: caretPositionFromPoint — native Gecko API.
-        const targetY = focusMidY + direction * lineH * 1.5;
-        const caret = doc.caretPositionFromPoint?.(focusMidX, targetY);
-        if (caret?.offsetNode && caret.offsetNode !== focusNode) {
-          targetNode   = caret.offsetNode;
-          targetOffset = caret.offset;
-          Zotero.debug('[ZoteroVim] _extendByLine: caretFromPoint → ' +
-                       caret.offsetNode.textContent?.slice(0, 20));
+        // Find which line contains the focus.
+        let focusLineIdx = -1;
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].some(s => s === focusEl || s.contains(focusEl))) {
+            focusLineIdx = i; break;
+          }
         }
 
-        // Strategy 2: scan .textLayer spans for nearest line.
-        if (!targetNode) {
-          const minDelta = lineH * 0.4;
-          let bestSpan = null, bestAbsDy = Infinity, bestDist = Infinity;
-          for (const span of doc.querySelectorAll('.textLayer span')) {
-            const tn = span.firstChild;
-            if (!tn || tn.nodeType !== 3 || !span.textContent.trim()) continue;
-            const r = span.getBoundingClientRect();
-            if (r.height < 2 || r.width < 2) continue;
-            const midY = (r.top + r.bottom) / 2;
-            const dy   = midY - focusMidY;
-            if (direction > 0 && dy < minDelta)  continue;
-            if (direction < 0 && dy > -minDelta) continue;
-            const absDy = Math.abs(dy);
-            const distX = Math.abs((r.left + r.right) / 2 - focusMidX);
-            if (absDy < bestAbsDy - lineH * 0.4 ||
-                (absDy < bestAbsDy + lineH * 0.4 && distX < bestDist)) {
-              bestSpan = span; bestAbsDy = absDy; bestDist = distX;
+        // ── Find target on adjacent line at desired column ─────────────────
+        let targetNode = null, targetOffset = 0;
+        const targetLineIdx = focusLineIdx + direction;
+
+        if (targetLineIdx >= 0 && targetLineIdx < lines.length) {
+          const targetLine = lines[targetLineIdx];
+          const lineTop = targetLine[0].getBoundingClientRect().top;
+          const lineBottom = targetLine[targetLine.length - 1].getBoundingClientRect().bottom;
+          const lineMidY = (lineTop + lineBottom) / 2;
+
+          // Try caretPositionFromPoint at desired x on target line
+          const caret = doc.caretPositionFromPoint?.(state.desiredColumnX, lineMidY);
+          if (caret?.offsetNode) {
+            const caretEl = caret.offsetNode.nodeType === 3
+              ? caret.offsetNode.parentElement
+              : caret.offsetNode;
+            if (targetLine.some(s => s === caretEl || s.contains(caretEl))) {
+              targetNode = caret.offsetNode;
+              targetOffset = caret.offset;
             }
           }
-          if (bestSpan?.firstChild?.nodeType === 3) {
-            targetNode   = bestSpan.firstChild;
-            targetOffset = 0;
-            Zotero.debug('[ZoteroVim] _extendByLine: span fallback → ' +
-                         targetNode.data?.slice(0, 20));
+
+          // If caret didn't land on target line, clamp to end/start
+          if (!targetNode) {
+            if (direction > 0) {
+              const lastSpan = targetLine[targetLine.length - 1];
+              targetNode = lastSpan.firstChild;
+              targetOffset = targetNode.data.length;
+            } else {
+              const firstSpan = targetLine[0];
+              targetNode = firstSpan.firstChild;
+              targetOffset = Math.max(0, targetNode.data.search(/\S/));
+            }
           }
         }
 
         if (!targetNode) {
-          this._showStatus(state, '✗ j/k: no target node', 2000);
-          Zotero.debug('[ZoteroVim] _extendByLine: could not find target node');
+          // No adjacent line — do nothing (stay at current position)
+          Zotero.debug('[ZoteroVim] _extendByLine: no target line');
           return;
         }
 
         // ── Build selection from saved anchor to new target ────────────────
-        // Use sel.collapse() + sel.extend() to keep anchor fixed and move focus
-        // to target. This preserves anchor/focus semantics for backward
-        // selections (k/up) so the cursor appears at the moving end.
-        const anchorNode   = state.visualCursor.textNode;
+        const anchorNode = state.visualCursor.textNode;
         const anchorOffset = state.visualCursor.offset;
         try {
           sel.removeAllRanges();
@@ -2121,7 +2167,6 @@ var ZoteroVim = {
           this._showStatus(state, '▶ ' + selLen + ' chars', 600);
           this._updateVisualCursor(state, pdfWin);
         } catch (extendErr) {
-          // Fallback: use range if extend() fails.
           Zotero.debug('[ZoteroVim] _extendByLine: extend failed, using range fallback: ' + extendErr);
           try {
             const range = doc.createRange();
@@ -2180,6 +2225,7 @@ var ZoteroVim = {
       sel.modify('extend', direction > 0 ? 'forward' : 'backward', 'character');
     }
     this._updateVisualCursor(state, pdfWin);
+    this._updateDesiredColumn(state, pdfWin);
   },
 
   /**
@@ -2299,6 +2345,7 @@ var ZoteroVim = {
           const selLen = sel.toString().length;
           this._showStatus(state, '▶ ' + selLen + ' chars', 600);
           this._updateVisualCursor(state, pdfWin);
+          this._updateDesiredColumn(state, pdfWin);
           Zotero.debug('[ZoteroVim] _extendByParagraph dir=' + direction + ' len=' + selLen);
         } catch (e) {
           Zotero.debug('[ZoteroVim] _extendByParagraph range error: ' + e);
@@ -2480,6 +2527,7 @@ var ZoteroVim = {
           const selLen = sel.toString().length;
           this._showStatus(state, '▶ ' + selLen + ' chars', 600);
           this._updateVisualCursor(state, pdfWin);
+          this._updateDesiredColumn(state, pdfWin);
           Zotero.debug('[ZoteroVim] _extendBySentence dir=' + direction +
                        ' focusIdx=' + focusIdx + ' len=' + selLen);
         } catch (e) {
@@ -2516,6 +2564,7 @@ var ZoteroVim = {
       }
       sel.removeAllRanges();
       this._updateVisualCursor(state, pdfWin);
+      this._updateDesiredColumn(state, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _moveCursorByChar error: ' + e);
     }
@@ -2542,6 +2591,7 @@ var ZoteroVim = {
       }
       sel.removeAllRanges();
       this._updateVisualCursor(state, pdfWin);
+      this._updateDesiredColumn(state, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _moveCursorByWord error: ' + e);
     }
@@ -2560,81 +2610,112 @@ var ZoteroVim = {
         const cursorEl = cursorNode.nodeType === 3 ? cursorNode.parentElement : cursorNode;
         const cursorRect = cursorEl?.getBoundingClientRect?.();
         if (!cursorRect || cursorRect.height < 1) return;
-
-        // Get the bounding rect of the actual character for precise X-position
-        let cursorMidX = (cursorRect.left + cursorRect.right) / 2;
-        try {
-          const charRange = doc.createRange();
-          charRange.setStart(cursorNode, cursorOffset);
-          charRange.setEnd(cursorNode, Math.min(cursorOffset + 1, cursorNode.length || 0));
-          const charRects = charRange.getClientRects();
-          if (charRects.length > 0) {
-            cursorMidX = (charRects[0].left + charRects[0].right) / 2;
-          }
-        } catch (_) {}
-        const cursorMidY = (cursorRect.top + cursorRect.bottom) / 2;
         const lineH = Math.max(cursorRect.height, 8);
 
+        // ── Ensure desired column is set ───────────────────────────────────
+        if (!state.desiredColumnX) {
+          this._updateDesiredColumn(state, pdfWin);
+        }
+
+        // ── Group spans into visual lines ───────────────────────────────────
+        const allSpans = Array.from(doc.querySelectorAll('.textLayer span')).filter(s => {
+          const r = s.getBoundingClientRect();
+          return r.width > 2 && r.height > 2 && s.textContent.trim() && s.firstChild?.nodeType === 3;
+        });
+        allSpans.sort((a, b) => {
+          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          const dy = ra.top - rb.top;
+          return Math.abs(dy) > 5 ? dy : ra.left - rb.left;
+        });
+
+        const lines = [];
+        let currentLine = [];
+        let currentLineTop = null;
+        for (const span of allSpans) {
+          const r = span.getBoundingClientRect();
+          const h = Math.max(r.height, 8);
+          if (currentLine.length === 0) {
+            currentLine = [span];
+            currentLineTop = r.top;
+          } else if (Math.abs(r.top - currentLineTop) < h * 0.6) {
+            currentLine.push(span);
+          } else {
+            lines.push(currentLine);
+            currentLine = [span];
+            currentLineTop = r.top;
+          }
+        }
+        if (currentLine.length > 0) lines.push(currentLine);
+
+        let cursorLineIdx = -1;
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].some(s => s === cursorEl || s.contains(cursorEl))) {
+            cursorLineIdx = i; break;
+          }
+        }
+
+        // ── Find target on adjacent line at desired column ─────────────────
         let targetNode = null, targetOffset = 0;
+        const targetLineIdx = cursorLineIdx + direction;
 
-        // Strategy 1: caretPositionFromPoint
-        const targetY = cursorMidY + direction * lineH * 1.5;
-        const caret = doc.caretPositionFromPoint?.(cursorMidX, targetY);
-        if (caret?.offsetNode) {
-          targetNode = caret.offsetNode;
-          targetOffset = caret.offset;
+        if (targetLineIdx >= 0 && targetLineIdx < lines.length) {
+          const targetLine = lines[targetLineIdx];
+          const lineTop = targetLine[0].getBoundingClientRect().top;
+          const lineBottom = targetLine[targetLine.length - 1].getBoundingClientRect().bottom;
+          const lineMidY = (lineTop + lineBottom) / 2;
+
+          // Try caretPositionFromPoint at desired x on target line
+          const caret = doc.caretPositionFromPoint?.(state.desiredColumnX, lineMidY);
+          if (caret?.offsetNode) {
+            const caretEl = caret.offsetNode.nodeType === 3
+              ? caret.offsetNode.parentElement
+              : caret.offsetNode;
+            if (targetLine.some(s => s === caretEl || s.contains(caretEl))) {
+              targetNode = caret.offsetNode;
+              targetOffset = caret.offset;
+            }
+          }
+
+          // If caret didn't land on target line, clamp to end/start
+          if (!targetNode) {
+            if (direction > 0) {
+              const lastSpan = targetLine[targetLine.length - 1];
+              targetNode = lastSpan.firstChild;
+              targetOffset = targetNode.data.length;
+            } else {
+              const firstSpan = targetLine[0];
+              targetNode = firstSpan.firstChild;
+              targetOffset = Math.max(0, targetNode.data.search(/\S/));
+            }
+          }
         }
 
-        // Strategy 2: scan .textLayer spans for nearest line
         if (!targetNode) {
-          const minDelta = lineH * 0.4;
-          let bestSpan = null, bestAbsDy = Infinity, bestDist = Infinity;
-          for (const span of doc.querySelectorAll('.textLayer span')) {
-            const tn = span.firstChild;
-            if (!tn || tn.nodeType !== 3 || !span.textContent.trim()) continue;
-            const r = span.getBoundingClientRect();
-            if (r.height < 2 || r.width < 2) continue;
-            const midY = (r.top + r.bottom) / 2;
-            const dy = midY - cursorMidY;
-            if (direction > 0 && dy < minDelta) continue;
-            if (direction < 0 && dy > -minDelta) continue;
-          const absDy = Math.abs(dy);
-          const distX = Math.abs((r.left + r.right) / 2 - cursorMidX);
-          if (absDy < bestAbsDy - lineH * 0.4 ||
-              (absDy < bestAbsDy + lineH * 0.4 && distX < bestDist)) {
-            bestSpan = span; bestAbsDy = absDy; bestDist = distX;
+          // No adjacent line — try to scroll to next page
+          const container = pdfWin.PDFViewerApplication?.pdfViewer?.container ||
+                            doc.getElementById('viewerContainer');
+          if (container) {
+            const currentScroll = container.scrollTop;
+            const scrollAmount = direction * lineH * 3;
+            container.scrollTop = currentScroll + scrollAmount;
+            // After scrolling, try again to find a target
+            const cursorMidX = state.desiredColumnX;
+            const cursorMidY = (cursorRect.top + cursorRect.bottom) / 2;
+            const afterCaret = doc.caretPositionFromPoint?.(cursorMidX, cursorMidY + direction * lineH);
+            if (afterCaret?.offsetNode) {
+              targetNode = afterCaret.offsetNode;
+              targetOffset = afterCaret.offset;
+            }
           }
         }
-        if (bestSpan?.firstChild?.nodeType === 3) {
-          targetNode = bestSpan.firstChild;
-          targetOffset = 0;
-        }
-      }
 
-      if (!targetNode) {
-        // No target found in this direction — try to scroll to next page
-        const container = pdfWin.PDFViewerApplication?.pdfViewer?.container ||
-                          doc.getElementById('viewerContainer');
-        if (container) {
-          const currentScroll = container.scrollTop;
-          const scrollAmount = direction * lineH * 3;
-          container.scrollTop = currentScroll + scrollAmount;
-          // After scrolling, try again to find a target
-          const afterCaret = doc.caretPositionFromPoint?.(cursorMidX, cursorMidY + direction * lineH);
-          if (afterCaret?.offsetNode) {
-            targetNode = afterCaret.offsetNode;
-            targetOffset = afterCaret.offset;
-          }
+        if (targetNode) {
+          state.visualCursor = { textNode: targetNode, offset: targetOffset };
+          this._updateVisualCursor(state, pdfWin);
         }
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] _moveCursorByLine error: ' + e);
       }
-
-      if (targetNode) {
-        state.visualCursor = { textNode: targetNode, offset: targetOffset };
-        this._updateVisualCursor(state, pdfWin);
-      }
-    } catch (e) {
-      Zotero.debug('[ZoteroVim] _moveCursorByLine error: ' + e);
-    }
     }
   },
 
@@ -2739,6 +2820,7 @@ var ZoteroVim = {
         if (targetNode) {
           state.visualCursor = { textNode: targetNode, offset: targetOffset };
           this._updateVisualCursor(state, pdfWin);
+          this._updateDesiredColumn(state, pdfWin);
         }
       } catch (e) {
         Zotero.debug('[ZoteroVim] _moveCursorBySentence error: ' + e);
@@ -2807,6 +2889,7 @@ var ZoteroVim = {
         if (targetNode) {
           state.visualCursor = { textNode: targetNode, offset: targetOffset };
           this._updateVisualCursor(state, pdfWin);
+          this._updateDesiredColumn(state, pdfWin);
         }
       } catch (e) {
         Zotero.debug('[ZoteroVim] _moveCursorByParagraph error: ' + e);
@@ -3053,6 +3136,7 @@ var ZoteroVim = {
         }
       }
       this._updateVisualCursor(state, pdfWin);
+      this._updateDesiredColumn(state, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _swapVisualEnds error: ' + e);
     }
