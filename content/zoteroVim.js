@@ -697,6 +697,10 @@ var ZoteroVim = {
     // executeAction always targets the currently focused pane.
     state._currentPdfWin = pdfWin;
 
+    // Let system shortcuts pass through (e.g. ⌘H hide window, ⌘Q quit, ⌘Tab switch app).
+    // These are handled by the OS/window manager, not by the plugin.
+    if (event.metaKey) return;
+
     // Mark mode: user is setting or jumping to a mark.
     if (state.markMode) {
       const keyStr = this._keyString(event);
@@ -930,8 +934,10 @@ var ZoteroVim = {
     const key = event.key;
     if (!key || key === 'Dead' || key === 'Unidentified') return '';
     if (['Control', 'Alt', 'Meta', 'Shift', 'CapsLock'].includes(key)) return '';
+    // System shortcuts (⌘ on Mac) should never match vim bindings.
+    if (event.metaKey) return '';
     const parts = [];
-    if (event.ctrlKey || event.metaKey) parts.push('ctrl');
+    if (event.ctrlKey) parts.push('ctrl');
     if (event.altKey) parts.push('alt');
     parts.push(key.length === 1 ? key : key.toLowerCase());
     return parts.join('+');
@@ -4757,6 +4763,9 @@ var ZoteroVim = {
   },
 
   _onMainKeyDown(e, win, winState) {
+    // Let system shortcuts pass through (e.g. ⌘H hide window, ⌘Q quit, ⌘Tab switch app).
+    if (e.metaKey) return;
+
     // When picker is open, delegate to _onPickerKeyDown.  Nav keys get full
     // preventDefault+stopPropagation; regular keys only get stopPropagation
     // so they still reach the input element and filter results.
