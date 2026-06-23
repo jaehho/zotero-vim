@@ -5515,7 +5515,8 @@ var ZoteroVim = {
         const year     = item.getField('year')  || '';
         const creators = item.getCreators?.() || [];
         const author   = creators.length > 0
-          ? (creators[0].lastName || creators[0].name || '') : '';
+          ? creators.map(c => c.lastName || c.name || '').filter(Boolean).join(' ')
+          : '';
 
         // Fallback text for items without a title (notes, annotations)
         let extraText = '';
@@ -5591,22 +5592,159 @@ var ZoteroVim = {
     this._filterAndRenderPicker(winState, '');
   },
 
-  _filterAndRenderPicker(winState, query) {
-    const q = query.toLowerCase().trim();
-    if (!q) {
-      winState._pickerFiltered = winState._pickerItems.slice(0, 100);
-    } else {
-      // Sequential fuzzy: each character of the query must appear in order
-      winState._pickerFiltered = winState._pickerItems.filter(it => {
-        let idx = 0;
-        for (const c of q) {
-          const found = it.searchStr.indexOf(c, idx);
-          if (found < 0) return false;
-          idx = found + 1;
-        }
-        return true;
-      }).slice(0, 100);
+  /**
+   * Score how well a single search term matches a single field.
+   * Higher score = better match. Returns 0 if term doesn't match.
+   */
+  _scoreTermInField(term, field, weight) {
+    const tLen = term.length;
+    const fLen = field.length;
+
+    if (tLen === 0 || fLen === 0) return 0;
+    if (tLen > fLen) return 0;
+
+    // Exact match of entire field
+    if (field === term) return 10000 * weight;
+
+    // Exact word match (term is a complete word in field)
+    const wordMatch = new RegExp('(?:^|\\s|[-_])' + term + '(?:$|\\s|[-_])');
+    if (wordMatch.test(field)) {
+      return 5000 * weight;
     }
+
+    // Substring match
+    const subIdx = field.indexOf(term);
+    if (subIdx >= 0) {
+      let bonus = 0;
+      if (subIdx === 0) bonus = 200;                 // Starts field
+      else if (field[subIdx - 1] === ' ') bonus = 100; // Starts word
+
+      return (2000 + bonus - subIdx * 0.3) * weight;
+    }
+
+    // Fuzzy match: each char of term must appear in order in field
+    let idx = 0;
+    let score = 0;
+    let lastMatchIdx = -1;
+    let consecutiveCount = 0;
+    let firstMatchIdx = -1;
+
+    for (let i = 0; i < tLen; i++) {
+      const c = term[i];
+      const found = field.indexOf(c, idx);
+
+      if (found < 0) return 0; // Character not found — no match
+
+      if (firstMatchIdx < 0) firstMatchIdx = found;
+
+      // Word boundary bonus (start of field, after space, or after hyphen/underscore)
+      if (found === 0 ||
+          field[found - 1] === ' ' ||
+          field[found - 1] === '-' ||
+          field[found - 1] === '_') {
+        score += 30;
+      }
+
+      // Consecutive character bonus
+      if (lastMatchIdx >= 0 && found === lastMatchIdx + 1) {
+        consecutiveCount++;
+        score += consecutiveCount * 20;
+      } else {
+        consecutiveCount = 0;
+        // Penalty for gap between matches
+        if (lastMatchIdx >= 0) {
+          score -= (found - lastMatchIdx - 1) * 3;
+        }
+      }
+
+      idx = found + 1;
+      lastMatchIdx = found;
+    }
+
+    // Start position bonus
+    if (firstMatchIdx === 0) score += 100;
+    else if (firstMatchIdx < 3) score += 50;
+    else if (firstMatchIdx < 10) score += 20;
+
+    // Completeness bonus (all chars matched)
+    score += 50;
+
+    // Length ratio bonus (longer term relative to field = more specific)
+    score += (tLen / fLen) * 30;
+
+    return Math.max(0, score) * weight;
+  },
+
+  /**
+   * Score an item against all query terms.
+   * All terms must match (AND logic). Returns 0 if any term fails.
+   */
+  _scoreItem(item, terms) {
+    const weights = {
+      title:   1.0,
+      author:  0.8,
+      citekey: 0.7,
+      year:    0.5,
+      extra:   0.3
+    };
+
+    const fields = {
+      title:   (item.title    || '').toLowerCase(),
+      author:  (item.author   || '').toLowerCase(),
+      citekey: (item.citekey  || '').toLowerCase(),
+      year:    String(item.year || '').toLowerCase(),
+      extra:   (item.extraText || '').toLowerCase()
+    };
+
+    let totalScore = 0;
+
+    for (const term of terms) {
+      let termBestScore = 0;
+
+      for (const [fieldName, fieldValue] of Object.entries(fields)) {
+        if (!fieldValue) continue;
+        const score = this._scoreTermInField(term, fieldValue, weights[fieldName]);
+        if (score > termBestScore) termBestScore = score;
+      }
+
+      if (termBestScore === 0) return 0; // Term didn't match any field
+      totalScore += termBestScore;
+    }
+
+    return totalScore;
+  },
+
+  _filterAndRenderPicker(winState, query) {
+    const raw = query.toLowerCase().trim();
+
+    if (!raw) {
+      winState._pickerFiltered = winState._pickerItems.slice(0, 100);
+      this._renderPickerResults(winState);
+      return;
+    }
+
+    // Split query into terms (multi-word AND search)
+    const terms = raw.split(/\s+/).filter(t => t.length > 0);
+    if (terms.length === 0) {
+      winState._pickerFiltered = winState._pickerItems.slice(0, 100);
+      this._renderPickerResults(winState);
+      return;
+    }
+
+    // Score all items and keep matches
+    const scored = [];
+    for (const item of winState._pickerItems) {
+      const score = this._scoreItem(item, terms);
+      if (score > 0) {
+        scored.push({ item, score });
+      }
+    }
+
+    // Sort by score descending
+    scored.sort((a, b) => b.score - a.score);
+
+    // Take top 100
+    winState._pickerFiltered = scored.slice(0, 100).map(s => s.item);
     this._renderPickerResults(winState);
   },
 
