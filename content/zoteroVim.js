@@ -654,9 +654,10 @@ var ZoteroVim = {
         state.pdfWin.getSelection()?.removeAllRanges();
       } catch (_) {}
     }
-    // Reset desired column when leaving visual or cursor mode
+    // Reset desired column and clear tracked cursor position when leaving visual/cursor mode
     if ((oldMode === 'visual' || oldMode === 'cursor') && mode !== 'visual' && mode !== 'cursor') {
       state.desiredColumnX = null;
+      state._cursorPos = null;
     }
     this._updateIndicator(state);
   },
@@ -1131,6 +1132,7 @@ var ZoteroVim = {
 
   _enterVisualMode(state, pdfWin) {
     state.visualCursor = null;   // always start fresh — old textNode may be stale
+    state._cursorPos = null;     // clear tracked cursor position
     this._setMode(state, 'visual');
     try {
       const sel = pdfWin.getSelection();
@@ -1875,11 +1877,17 @@ var ZoteroVim = {
     for (const el of doc.querySelectorAll('[data-zv-cursor]')) el.remove();
     if (state.mode !== 'visual' && state.mode !== 'cursor') return;
 
-    // Prefer the selection's focus end; fall back to the saved anchor.
+    // Use explicitly tracked cursor position (_cursorPos) when available;
+    // fall back to selection focus for backward compatibility.
     let focusNode = null, focusOffset = 0;
     try {
-      const sel = pdfWin.getSelection();
-      if (sel?.focusNode) { focusNode = sel.focusNode; focusOffset = sel.focusOffset; }
+      if (state._cursorPos) {
+        focusNode = state._cursorPos.textNode;
+        focusOffset = state._cursorPos.offset;
+      } else {
+        const sel = pdfWin.getSelection();
+        if (sel?.focusNode) { focusNode = sel.focusNode; focusOffset = sel.focusOffset; }
+      }
     } catch (_) {}
     if (!focusNode && state.visualCursor) {
       focusNode   = state.visualCursor.textNode;
@@ -1925,8 +1933,13 @@ var ZoteroVim = {
     try {
       let focusNode = null, focusOffset = 0;
       if (state.mode === 'visual') {
-        const sel = pdfWin.getSelection();
-        if (sel?.focusNode) { focusNode = sel.focusNode; focusOffset = sel.focusOffset; }
+        if (state._cursorPos) {
+          focusNode = state._cursorPos.textNode;
+          focusOffset = state._cursorPos.offset;
+        } else {
+          const sel = pdfWin.getSelection();
+          if (sel?.focusNode) { focusNode = sel.focusNode; focusOffset = sel.focusOffset; }
+        }
       } else if (state.mode === 'cursor' && state.visualCursor) {
         focusNode = state.visualCursor.textNode;
         focusOffset = state.visualCursor.offset;
@@ -2002,6 +2015,7 @@ var ZoteroVim = {
         sel.removeAllRanges();
         sel.addRange(range);
         state.visualCursor = { textNode: hint.textNode, offset: hint.offset };
+        state._cursorPos = null;  // fresh collapsed selection — no tracked cursor yet
         pdfWin.focus();
         this._updateVisualCursor(state, pdfWin);
       }
@@ -2423,11 +2437,24 @@ var ZoteroVim = {
           return;
         }
 
-        const focusNode   = sel.focusNode;
-        const focusOffset = sel.focusOffset;
+        // Determine cursor position for searching.
+        // _cursorPos explicitly tracks the moving cursor end of the selection.
+        // After addRange() normalizes a backward selection to forward, the DOM
+        // focus is at the original position — not the new cursor — so we must
+        // track the cursor ourselves.
+        let cursorNode, cursorOffset;
+        if (state._cursorPos) {
+          cursorNode = state._cursorPos.textNode;
+          cursorOffset = state._cursorPos.offset;
+        } else {
+          cursorNode = sel.focusNode;
+          cursorOffset = sel.focusOffset;
+        }
+        Zotero.debug('[ZoteroVim] _extendBySentence: cursor node="' +
+                     (cursorNode?.data?.slice(0, 20) || '??') + '" offset=' + cursorOffset);
 
-        // Find focusNode in our sorted list.
-        let focusIdx = textNodes.indexOf(focusNode.nodeType === 3 ? focusNode : null);
+        // Find cursorNode in our sorted list.
+        let focusIdx = textNodes.indexOf(cursorNode.nodeType === 3 ? cursorNode : null);
         if (focusIdx < 0) {
           // focusNode might be an element wrapper — find the text node inside it.
           for (let i = 0; i < textNodes.length; i++) {
@@ -2454,7 +2481,7 @@ var ZoteroVim = {
           for (let i = focusIdx; i < textNodes.length; i++) {
             const tn       = textNodes[i];
             const text     = tn.data;
-            const startPos = (i === focusIdx) ? focusOffset : 0;
+            const startPos = (i === focusIdx) ? cursorOffset : 0;
             const sub      = text.slice(startPos);
             const m        = SENT_END.exec(sub);
             if (m) {
@@ -2479,7 +2506,7 @@ var ZoteroVim = {
           for (let i = focusIdx; i >= 0; i--) {
             const tn     = textNodes[i];
             const text   = tn.data;
-            const endPos = (i === focusIdx) ? focusOffset : text.length;
+            const endPos = (i === focusIdx) ? cursorOffset : text.length;
             const sub    = text.slice(0, endPos);
 
             const matches = [];
@@ -2490,14 +2517,14 @@ var ZoteroVim = {
             if (matches.length > 0) {
               const last      = matches[matches.length - 1];
               const sentStart = last.index + last[0].length;
-              if (i < focusIdx || sentStart < focusOffset - 1) {
+              if (i < focusIdx || sentStart < cursorOffset - 1) {
                 targetNode = tn; targetOffset = sentStart; found = true; break;
               }
             }
             // If previous node ended with sentence punctuation, this node starts a sentence.
             if (i > 0 && /[.!?]['"\)\]]*\s*$/.test(textNodes[i - 1].data)) {
               const off = text.search(/\S/);
-              if (i < focusIdx || (off >= 0 && off < focusOffset - 1)) {
+              if (i < focusIdx || (off >= 0 && off < cursorOffset - 1)) {
                 targetNode = tn; targetOffset = Math.max(0, off); found = true; break;
               }
             }
@@ -2530,6 +2557,10 @@ var ZoteroVim = {
           }
           sel.removeAllRanges();
           sel.addRange(range);
+
+          // Track the new cursor position (the target we just extended to).
+          state._cursorPos = { textNode: targetNode, offset: targetOffset };
+
           const selLen = sel.toString().length;
           this._showStatus(state, '▶ ' + selLen + ' chars', 600);
           this._updateVisualCursor(state, pdfWin);
@@ -3141,6 +3172,8 @@ var ZoteroVim = {
           Zotero.debug('[ZoteroVim] _swapVisualEnds: fallback also failed: ' + e2);
         }
       }
+      // After swapping, the cursor is at the old anchor (now the focus).
+      state._cursorPos = { textNode: oldAnchorNode, offset: oldAnchorOff };
       this._updateVisualCursor(state, pdfWin);
       this._updateDesiredColumn(state, pdfWin);
     } catch (e) {
