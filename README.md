@@ -1,9 +1,9 @@
 # Zotero Vim
 
-Vim-style keybindings for the Zotero 7/8 PDF reader. Navigate, scroll,
+Vim-style keybindings for the Zotero PDF reader. Navigate, scroll,
 annotate, and copy text without touching the mouse.
 
-Vibe coded with Claude Sonnet 4.5.
+Vibe coded with Claude Sonnet 4.5 and Kimi-K2.6 (via OpenCode)
 
 ![Brief Demo Video (no audio)](BriefDemoVideo.gif)
 
