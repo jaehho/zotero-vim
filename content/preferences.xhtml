@@ -80,12 +80,14 @@
     <hbox align="center">
       <html:label for="zv-leader-key"
         style="min-width: 180px; font-weight: 600;">Leader key</html:label>
-      <html:select id="zv-leader-key" style="padding: 2px 6px;">
-        <html:option value="&lt;space&gt;">Space</html:option>
-        <html:option value=",">Comma (,)</html:option>
-        <html:option value=";">Semicolon (;)</html:option>
-        <html:option value="\">Backslash (\)</html:option>
-      </html:select>
+      <menulist id="zv-leader-key" native="true" style="padding: 2px 6px;">
+        <menupopup>
+          <menuitem value="&lt;space&gt;" label="Space" />
+          <menuitem value="," label="Comma (,)" />
+          <menuitem value=";" label="Semicolon (;)" />
+          <menuitem value="\" label="Backslash (\)" />
+        </menupopup>
+      </menulist>
     </hbox>
   </groupbox>
 
@@ -145,11 +147,13 @@
     <hbox align="center">
       <html:label for="zv-visual-hint-granularity"
         style="min-width: 180px; font-weight: 600;">Granularity</html:label>
-      <html:select id="zv-visual-hint-granularity" style="padding: 2px 6px;">
-        <html:option value="sentence">Sentence (default)</html:option>
-        <html:option value="paragraph">Paragraph / line block</html:option>
-        <html:option value="word">Word (first word of each line)</html:option>
-      </html:select>
+      <menulist id="zv-visual-hint-granularity" native="true" style="padding: 2px 6px;">
+        <menupopup>
+          <menuitem value="sentence" label="Sentence (default)" />
+          <menuitem value="paragraph" label="Paragraph / line block" />
+          <menuitem value="word" label="Word (first word of each line)" />
+        </menupopup>
+      </menulist>
     </hbox>
     <hbox align="center" style="margin-top: 8px;">
       <html:label for="zv-max-visual-hints"
@@ -169,13 +173,15 @@
     <hbox align="center">
       <html:label for="zv-default-color"
         style="min-width: 180px; font-weight: 600;">Default colour</html:label>
-      <html:select id="zv-default-color" style="padding: 2px 6px;">
-        <html:option value="yellow">Yellow  (#FFD400)</html:option>
-        <html:option value="red">Red     (#FF6666)</html:option>
-        <html:option value="green">Green   (#5FB236)</html:option>
-        <html:option value="blue">Blue    (#2EA8E5)</html:option>
-        <html:option value="purple">Purple  (#A28AE5)</html:option>
-      </html:select>
+      <menulist id="zv-default-color" native="true" style="padding: 2px 6px;">
+        <menupopup>
+          <menuitem value="yellow" label="Yellow  (#FFD400)" />
+          <menuitem value="red" label="Red     (#FF6666)" />
+          <menuitem value="green" label="Green   (#5FB236)" />
+          <menuitem value="blue" label="Blue    (#2EA8E5)" />
+          <menuitem value="purple" label="Purple  (#A28AE5)" />
+        </menupopup>
+      </menulist>
     </hbox>
   </groupbox>
 

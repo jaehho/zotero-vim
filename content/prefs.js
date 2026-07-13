@@ -325,16 +325,19 @@ function _zvInit() {
     const saved = _zvGet("leaderKey", " ");
     const allowed = { ' ': '<space>', ',': ',', ';': ';', '\\': '\\' };
     const display = allowed[saved] || '<space>';
-    for (const opt of leaderSelect.options) {
-      if (opt.value === display) { opt.selected = true; break; }
-    }
-    leaderSelect.addEventListener("change", () => {
+    // XUL <menulist> selects by setting .value; this also works for <select>.
+    leaderSelect.value = display;
+    // XUL <menulist> fires `command` on selection; HTML <select> fires `change`.
+    // Listen for both so the pref persists regardless of element type.
+    const saveLeader = () => {
       const v = leaderSelect.value;
       _zvLeader = leaderMap[v] || ' ';
       _zvSet("leaderKey", _zvLeader);
       // Re-render table so existing bindings reflect the new leader symbol
       _zvRenderTable(_zvReadTable());
-    });
+    };
+    leaderSelect.addEventListener("command", saveLeader);
+    leaderSelect.addEventListener("change", saveLeader);
     // Set initial _zvLeader from saved value
     _zvLeader = leaderMap[display] || ' ';
   }
@@ -360,12 +363,10 @@ function _zvInit() {
   const granularitySelect = document.getElementById("zv-visual-hint-granularity");
   if (granularitySelect) {
     const saved = _zvGet("visualHintGranularity", "sentence");
-    for (const opt of granularitySelect.options) {
-      if (opt.value === saved) { opt.selected = true; break; }
-    }
-    granularitySelect.addEventListener("change", () => {
-      _zvSet("visualHintGranularity", granularitySelect.value);
-    });
+    granularitySelect.value = saved;
+    const saveGranularity = () => _zvSet("visualHintGranularity", granularitySelect.value);
+    granularitySelect.addEventListener("command", saveGranularity);
+    granularitySelect.addEventListener("change", saveGranularity);
   }
 
   // ── Max visual hints ─────────────────────────────────────────────────────────
@@ -382,12 +383,10 @@ function _zvInit() {
   const colorSelect = document.getElementById("zv-default-color");
   if (colorSelect) {
     const saved = _zvGet("defaultHighlightColor", "yellow");
-    for (const opt of colorSelect.options) {
-      if (opt.value === saved) { opt.selected = true; break; }
-    }
-    colorSelect.addEventListener("change", () => {
-      _zvSet("defaultHighlightColor", colorSelect.value);
-    });
+    colorSelect.value = saved;
+    const saveColor = () => _zvSet("defaultHighlightColor", colorSelect.value);
+    colorSelect.addEventListener("command", saveColor);
+    colorSelect.addEventListener("change", saveColor);
   }
 
   // ── Keybindings table ──────────────────────────────────────────────────────
