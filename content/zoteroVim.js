@@ -822,7 +822,7 @@ var ZoteroVim = {
       return;
     }
 
-    // Block 'i' in normal mode — Zotero 9 used this for read-aloud in some
+    // Block 'i' in normal mode — Zotero 9+ used this for read-aloud in some
     // versions. The plugin binds it to enterInsert, so we stop propagation
     // before Zotero's handler (if any) can fire.
     if (state.mode === 'normal' && event.key === 'i' && !event.ctrlKey && !event.altKey && !event.metaKey) {

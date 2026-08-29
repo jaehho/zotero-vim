@@ -3,12 +3,12 @@
     "zotero-vim@zotero-vim": {
       "updates": [
         {
-          "version": "1.0.0",
-          "update_link": "https://codeberg.org/alexfink/zotero-vim/releases/download/v1.0.0/zotero-vim.xpi",
+          "version": "1.0.1",
+          "update_link": "https://codeberg.org/alexfink/zotero-vim/releases/download/v1.0.1/zotero-vim.xpi",
           "applications": {
             "zotero": {
               "strict_min_version": "7.999",
-              "strict_max_version": "9.*"
+              "strict_max_version": "10.*"
             }
           }
         }

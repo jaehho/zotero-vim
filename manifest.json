@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zotero Vim",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Vim-like keybindings for the Zotero PDF reader. Navigate, scroll, and annotate with keyboard shortcuts inspired by Tridactyl/Vim.",
   "author": "Alex Fink",
   "homepage_url": "https://codeberg.org/alexfink/zotero-vim",
@@ -20,7 +20,7 @@
       "id": "zotero-vim@zotero-vim",
       "update_url": "https://codeberg.org/alexfink/zotero-vim/raw/branch/main/updates.json",
       "strict_min_version": "7.999",
-      "strict_max_version": "9.*"
+      "strict_max_version": "10.*"
     }
   }
 }

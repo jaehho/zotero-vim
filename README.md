@@ -56,7 +56,7 @@ Vibe coded with Claude Sonnet 4.5 and Kimi-K2.6 (via OpenCode)
 
 ## Requirements
 
-- Zotero 7 or 8 (the plugin uses the Zotero 7+ bootstrap API)
+- Zotero 7, 8, 9, or 10 (the plugin uses the Zotero 7+ bootstrap API)
 - macOS, Linux, or Windows
 
 ---
