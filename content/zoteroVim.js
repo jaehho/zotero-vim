@@ -93,6 +93,8 @@ var ZoteroVim = {
     'normal:ctrl+j':      'focusDown',
     'normal:ctrl+k':      'focusUp',
     'normal:ctrl+l':      'focusRight',
+    'normal:J':           'mainPrevTab',
+    'normal:K':           'mainNextTab',
     'normal:m':           'enterMarkSet',
     'normal:`':           'enterMarkJump',
 
@@ -107,6 +109,8 @@ var ZoteroVim = {
     'visual:{':       'extendParagraphBackward',
     'visual:w':       'extendWordForward',
     'visual:b':       'extendWordBackward',
+    'visual:0':       'extendLineStart',
+    'visual:$':       'extendLineEnd',
     // Visual mode — annotation
     'visual:zy':      'highlightYellow',
     'visual:zr':      'highlightRed',
@@ -131,6 +135,8 @@ var ZoteroVim = {
     'cursor:l':       'cursorMoveRight',
     'cursor:w':       'cursorMoveWordForward',
     'cursor:b':       'cursorMoveWordBackward',
+    'cursor:W':       'cursorBigWordForward',
+    'cursor:B':       'cursorBigWordBackward',
     'cursor:)':        'cursorMoveSentenceForward',
     'cursor:(':        'cursorMoveSentenceBackward',
     'cursor:}':        'cursorMoveParagraphForward',
@@ -168,6 +174,8 @@ var ZoteroVim = {
     'main:k':     'mainNavUp',
     'main:gg':    'mainNavFirst',
     'main:G':     'mainNavLast',
+    'main:J':     'mainPrevTab',
+    'main:K':     'mainNextTab',
     'main:return':'mainActivate',         // Enter — open PDF of selected item
     'main:y':     'mainYankCitation',
     'main:yy':    'mainYankCitekey',
@@ -808,7 +816,26 @@ var ZoteroVim = {
     this._updateIndicator(state);
   },
 
-  /** Refresh the mode indicator text (mode + any pending key buffer). */
+  /**
+   * Return a short page/progress string for the current PDF reader, e.g.
+   * "12/34 · 35%".  Empty string if the data is not available.
+   */
+  _getReaderProgressText(state) {
+    try {
+      const pdfWin = state._currentPdfWin || state.pdfWin;
+      const pdfViewer = pdfWin?.PDFViewerApplication?.pdfViewer;
+      if (!pdfViewer) return '';
+      const current = pdfViewer.currentPageNumber || 1;
+      const total = pdfViewer.pdfDocument?.numPages || pdfViewer.pagesCount || 0;
+      if (!total) return '';
+      const pct = Math.round((current / total) * 100);
+      return current + '/' + total + ' · ' + pct + '%';
+    } catch (_) {
+      return '';
+    }
+  },
+
+  /** Refresh the mode indicator text (mode + any pending key buffer + page/progress). */
   _updateIndicator(state, bufferOverride) {
     if (!state.indicatorEl) {
       (void 0);
@@ -823,14 +850,17 @@ var ZoteroVim = {
     }
     const mode   = state.mode;
     const buffer = bufferOverride !== undefined ? bufferOverride : state.keyBuffer;
-    if (mode === 'normal' && !buffer && !state.countBuffer) {
+    const progress = (mode === 'normal' && !buffer && !state.countBuffer) ? this._getReaderProgressText(state) : '';
+    if (mode === 'normal' && !buffer && !state.countBuffer && !progress) {
       state.indicatorEl.style.display = 'none';
       return;
     }
     state.indicatorEl.style.display = 'block';
     const prefix = (state.countBuffer && (mode === 'normal' || mode === 'visual' || mode === 'cursor')) ? state.countBuffer : '';
-    state.indicatorEl.textContent =
-      '-- ' + mode.toUpperCase() + ' --' + (prefix || buffer ? '  ' + prefix + buffer : '');
+    const parts = ['-- ' + mode.toUpperCase() + ' --'];
+    if (prefix || buffer) parts.push(prefix + buffer);
+    if (progress) parts.push(progress);
+    state.indicatorEl.textContent = parts.join('  ');
     state.indicatorEl.style.background =
       mode === 'visual' ? 'rgba(80,120,200,0.85)' :
       mode === 'cursor' ? 'rgba(100,80,180,0.85)' :
@@ -1456,6 +1486,8 @@ var ZoteroVim = {
       case 'extendLeft':              this._extendByChar(state, pdfWin, -1, count);               break;
       case 'extendWordForward':        this._selModify(pdfWin, 'extend', 'forward',  'word', count); this._updateVisualCursor(state, pdfWin); this._updateDesiredColumn(state, pdfWin); break;
       case 'extendWordBackward':       this._selModify(pdfWin, 'extend', 'backward', 'word', count); this._updateVisualCursor(state, pdfWin); this._updateDesiredColumn(state, pdfWin); break;
+      case 'extendLineStart':          this._extendToLineBoundary(state, pdfWin, false);             break;
+      case 'extendLineEnd':            this._extendToLineBoundary(state, pdfWin, true);              break;
       case 'extendSentenceForward':    this._extendBySentence(state, pdfWin, +1, count);             break;
       case 'extendSentenceBackward':   this._extendBySentence(state, pdfWin, -1, count);             break;
       case 'extendParagraphForward':   this._extendByParagraph(state, pdfWin, +1, count);            break;
@@ -1468,6 +1500,8 @@ var ZoteroVim = {
       case 'cursorMoveRight':     this._moveCursorByChar(state, pdfWin, +1, count);      break;
       case 'cursorMoveWordForward': this._moveCursorByWord(state, pdfWin, +1, count);      break;
       case 'cursorMoveWordBackward': this._moveCursorByWord(state, pdfWin, -1, count);     break;
+      case 'cursorBigWordForward':  this._moveCursorByBigWord(state, pdfWin, +1, count);   break;
+      case 'cursorBigWordBackward': this._moveCursorByBigWord(state, pdfWin, -1, count);   break;
       case 'cursorMoveSentenceForward': this._moveCursorBySentence(state, pdfWin, +1, count); break;
       case 'cursorMoveSentenceBackward': this._moveCursorBySentence(state, pdfWin, -1, count); break;
       case 'cursorMoveParagraphForward': this._moveCursorByParagraph(state, pdfWin, +1, count); break;
@@ -1513,6 +1547,8 @@ var ZoteroVim = {
       case 'mainYankCitekey':
       case 'mainOpenPDF':
       case 'mainClosePDF':
+      case 'mainPrevTab':
+      case 'mainNextTab':
         this._delegateToMainWindow(action, count); break;
 
       default: (void 0);
@@ -2783,6 +2819,123 @@ var ZoteroVim = {
   },
 
   /**
+   * Group .textLayer span elements into visual lines based on vertical position.
+   * Returns an array of lines, each line is an array of span elements sorted
+   * left-to-right.
+   */
+  _getVisualLines(doc) {
+    const allSpans = Array.from(doc.querySelectorAll('.textLayer span')).filter(s => {
+      const r = s.getBoundingClientRect();
+      return r.width > 2 && r.height > 2 && s.textContent.trim() && s.firstChild?.nodeType === 3;
+    });
+    allSpans.sort((a, b) => {
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      const dy = ra.top - rb.top;
+      return Math.abs(dy) > 5 ? dy : ra.left - rb.left;
+    });
+
+    const lines = [];
+    let currentLine = [];
+    let currentLineTop = null;
+    for (const span of allSpans) {
+      const r = span.getBoundingClientRect();
+      const h = Math.max(r.height, 8);
+      if (currentLine.length === 0) {
+        currentLine = [span];
+        currentLineTop = r.top;
+      } else if (Math.abs(r.top - currentLineTop) < h * 0.6) {
+        currentLine.push(span);
+      } else {
+        lines.push(currentLine);
+        currentLine = [span];
+        currentLineTop = r.top;
+      }
+    }
+    if (currentLine.length > 0) lines.push(currentLine);
+    return lines;
+  },
+
+  /**
+   * Extend selection to the start (toEnd=false) or end (toEnd=true) of the
+   * current visual line.
+   */
+  _extendToLineBoundary(state, pdfWin, toEnd) {
+    try {
+      pdfWin.focus();
+      const doc = pdfWin.document;
+      const sel = pdfWin.getSelection();
+      if (!sel) return;
+
+      if ((sel.rangeCount === 0 || sel.isCollapsed) && state.visualCursor?.textNode?.isConnected) {
+        const r = doc.createRange();
+        r.setStart(state.visualCursor.textNode, state.visualCursor.offset);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      if (sel.rangeCount === 0) return;
+
+      if (!state.visualCursor || !state.visualCursor.textNode?.isConnected) {
+        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
+      }
+
+      const focusNode = sel.focusNode;
+      if (!focusNode) return;
+      const focusEl = focusNode.nodeType === 3 ? focusNode.parentElement : focusNode;
+      if (!focusEl) return;
+
+      const lines = this._getVisualLines(doc);
+      let focusLine = null;
+      for (const line of lines) {
+        if (line.some(s => s === focusEl || s.contains(focusEl))) {
+          focusLine = line;
+          break;
+        }
+      }
+      if (!focusLine || !focusLine.length) return;
+
+      const targetSpan = toEnd ? focusLine[focusLine.length - 1] : focusLine[0];
+      const targetNode = targetSpan.firstChild;
+      if (!targetNode) return;
+      const targetOffset = toEnd ? targetNode.length : 0;
+
+      const anchorNode = state.visualCursor.textNode;
+      const anchorOffset = state.visualCursor.offset;
+      try {
+        sel.removeAllRanges();
+        sel.collapse(anchorNode, anchorOffset);
+        sel.extend(targetNode, targetOffset);
+      } catch (extendErr) {
+        try {
+          const range = doc.createRange();
+          let anchorFirst = true;
+          if (anchorNode !== targetNode) {
+            const cmp = anchorNode.compareDocumentPosition(targetNode);
+            anchorFirst = !!(cmp & 4);
+          } else {
+            anchorFirst = anchorOffset <= targetOffset;
+          }
+          if (anchorFirst) {
+            range.setStart(anchorNode, anchorOffset);
+            range.setEnd(targetNode, targetOffset);
+          } else {
+            range.setStart(targetNode, targetOffset);
+            range.setEnd(anchorNode, anchorOffset);
+          }
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch (_) {}
+      }
+      this._updateVisualCursor(state, pdfWin);
+      this._updateDesiredColumn(state, pdfWin);
+      const selLen = sel.toString().length;
+      if (selLen > 0) this._showStatus(state, '▶ ' + selLen + ' chars', 600);
+    } catch (e) {
+      (void 0);
+    }
+  },
+
+  /**
    * Extend selection to the end (direction>0) or start (direction<0) of the
    * current paragraph.  Paragraph boundaries are detected as vertical gaps
    * between .textLayer spans that exceed 0.5× the local line height.
@@ -3156,6 +3309,99 @@ var ZoteroVim = {
       if (sel.focusNode) {
         state.visualCursor = { textNode: sel.focusNode, offset: sel.focusOffset };
       }
+      sel.removeAllRanges();
+      this._updateVisualCursor(state, pdfWin);
+      this._updateDesiredColumn(state, pdfWin);
+    } catch (e) {
+      (void 0);
+    }
+  },
+
+  /**
+   * Collect all text nodes inside .textLayer spans in document order.
+   * Used for deterministic cursor motions (big-word) over the reading-ordered text.
+   */
+  _getCursorTextNodes(doc) {
+    const nodes = [];
+    try {
+      const spans = doc.querySelectorAll('.textLayer span');
+      for (const span of spans) {
+        if (!span.firstChild || span.firstChild.nodeType !== 3) continue;
+        const rect = span.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && span.textContent.length > 0) {
+          nodes.push(span.firstChild);
+        }
+      }
+    } catch (_) {}
+    return nodes;
+  },
+
+  _nodeOffsetToGlobal(nodes, node, offset) {
+    let global = 0;
+    for (const n of nodes) {
+      if (n === node) return global + Math.max(0, Math.min(offset, n.length));
+      global += n.length;
+    }
+    return -1;
+  },
+
+  _globalToNodeOffset(nodes, globalOffset) {
+    let global = 0;
+    for (const n of nodes) {
+      if (global + n.length >= globalOffset) {
+        return { node: n, offset: Math.max(0, Math.min(globalOffset - global, n.length)) };
+      }
+      global += n.length;
+    }
+    if (!nodes.length) return null;
+    const last = nodes[nodes.length - 1];
+    return { node: last, offset: last.length };
+  },
+
+  _nextBigWordPosition(text, pos, direction) {
+    const isSpace = (c) => /\s/.test(c);
+    if (direction > 0) {
+      // W: finish current WORD, skip whitespace, land at start of next WORD.
+      while (pos < text.length && !isSpace(text[pos])) pos++;
+      while (pos < text.length && isSpace(text[pos])) pos++;
+      return Math.min(pos, text.length);
+    } else {
+      // B: step back, skip whitespace backward, then skip WORD backward.
+      pos = Math.min(pos, text.length);
+      if (pos > 0) pos--;
+      while (pos > 0 && isSpace(text[pos])) pos--;
+      while (pos > 0 && !isSpace(text[pos - 1])) pos--;
+      return Math.max(0, pos);
+    }
+  },
+
+  _moveCursorByBigWord(state, pdfWin, direction, count = 1) {
+    try {
+      pdfWin.focus();
+      if (!state.visualCursor) return;
+      const doc = pdfWin.document;
+      const nodes = this._getCursorTextNodes(doc);
+      if (!nodes.length) return;
+
+      let globalOff = this._nodeOffsetToGlobal(nodes, state.visualCursor.textNode, state.visualCursor.offset);
+      if (globalOff < 0) globalOff = 0;
+
+      const fullText = nodes.map(n => n.data).join('');
+      const times = Math.max(1, count);
+      for (let i = 0; i < times; i++) {
+        globalOff = this._nextBigWordPosition(fullText, globalOff, direction);
+      }
+
+      const target = this._globalToNodeOffset(nodes, globalOff);
+      if (!target) return;
+
+      const r = doc.createRange();
+      r.setStart(target.node, target.offset);
+      r.collapse(true);
+      const sel = pdfWin.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      state.visualCursor = { textNode: target.node, offset: target.offset };
       sel.removeAllRanges();
       this._updateVisualCursor(state, pdfWin);
       this._updateDesiredColumn(state, pdfWin);
@@ -5537,6 +5783,8 @@ var ZoteroVim = {
       case 'mainNavUp':            this._mainNavigate(win, winState, -1, count);       break;
       case 'mainNavFirst':         this._mainNavigate(win, winState, 'first', 0);      break;
       case 'mainNavLast':          this._mainNavigate(win, winState, 'last',  count);  break;
+      case 'mainPrevTab':          this._mainCycleTab(win, -1);                        break;
+      case 'mainNextTab':          this._mainCycleTab(win, +1);                        break;
       default: (void 0);
     }
   },
@@ -5693,6 +5941,51 @@ var ZoteroVim = {
     try {
       const tabs = win.Zotero_Tabs;
       if (tabs) tabs.close(tabs.selectedID);
+    } catch (e) {
+      (void 0);
+    }
+  },
+
+  _mainCycleTab(win, dir) {
+    try {
+      const tabs = win.Zotero_Tabs;
+      if (!tabs) return;
+
+      const directFns = dir < 0
+        ? ['selectPrev', 'selectPrevious', 'prev']
+        : ['selectNext', 'next'];
+      for (const fn of directFns) {
+        if (typeof tabs[fn] === 'function') {
+          tabs[fn]();
+          return;
+        }
+      }
+
+      const list = Array.isArray(tabs._tabs)
+        ? tabs._tabs
+        : (Array.isArray(tabs.tabs) ? tabs.tabs : null);
+      const selectedID = tabs.selectedID || tabs._selectedID;
+      if (!list || list.length < 2 || !selectedID) return;
+
+      const ids = list
+        .map(t => t?.id || t?.tabID || t?.dataset?.id)
+        .filter(Boolean);
+      const curIdx = ids.indexOf(selectedID);
+      if (curIdx < 0) return;
+
+      const nextIdx = (curIdx + dir + ids.length) % ids.length;
+      const nextID = ids[nextIdx];
+      if (!nextID) return;
+
+      const selectFns = ['select', 'selectTab', 'showTab'];
+      for (const fn of selectFns) {
+        if (typeof tabs[fn] === 'function') {
+          tabs[fn](nextID);
+          return;
+        }
+      }
+
+      tabs.selectedID = nextID;
     } catch (e) {
       (void 0);
     }
