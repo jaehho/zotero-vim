@@ -106,6 +106,58 @@
     </hbox>
   </groupbox>
 
+  <!-- ── Smooth scroll ──────────────────────────────────────────────── -->
+  <groupbox>
+    <label value="Smooth scroll (hold j / k)" style="font-weight: bold;" />
+    <html:p style="margin: 4px 0 10px; font-size: 0.9em; color: #666;">
+      When you hold j or k the viewer smoothly scrolls instead of stepping.
+    </html:p>
+    <hbox align="center">
+      <html:label for="zv-scroll-mode"
+        style="min-width: 180px; font-weight: 600;">Scroll mode</html:label>
+      <menulist id="zv-scroll-mode" native="true" style="padding: 2px 6px;">
+        <menupopup>
+          <menuitem value="step" label="Step (classic j/k — no smooth scroll)" />
+          <menuitem value="constant" label="Constant speed (hold = steady scroll)" />
+          <menuitem value="accelerating" label="Accelerating (hold = speeds up)" />
+          <menuitem value="follow" label="Follow cursor (scroll keeps pace with key repeat)" />
+        </menupopup>
+      </menulist>
+    </hbox>
+    <hbox align="center" style="margin-top: 8px;">
+      <html:label for="zv-smooth-initial-speed"
+        style="min-width: 180px; font-weight: 600;">Initial speed (px/s)</html:label>
+      <html:input type="number" id="zv-smooth-initial-speed"
+        min="100" max="10000" step="100"
+        style="width: 80px; padding: 3px 6px;" />
+    </hbox>
+    <hbox align="center" style="margin-top: 8px;">
+      <html:label for="zv-smooth-max-speed"
+        style="min-width: 180px; font-weight: 600;">Max speed (px/s)</html:label>
+      <html:input type="number" id="zv-smooth-max-speed"
+        min="100" max="20000" step="100"
+        style="width: 80px; padding: 3px 6px;" />
+    </hbox>
+    <hbox align="center" style="margin-top: 8px;">
+      <html:label for="zv-smooth-acceleration"
+        style="min-width: 180px; font-weight: 600;">Acceleration (px/s²)</html:label>
+      <html:input type="number" id="zv-smooth-acceleration"
+        min="0" max="10000" step="100"
+        style="width: 80px; padding: 3px 6px;" />
+    </hbox>
+    <hbox align="center" style="margin-top: 8px;">
+      <html:label for="zv-smooth-deceleration"
+        style="min-width: 180px; font-weight: 600;">Deceleration (px/s²)</html:label>
+      <html:input type="number" id="zv-smooth-deceleration"
+        min="0" max="10000" step="100"
+        style="width: 80px; padding: 3px 6px;" />
+    </hbox>
+    <hbox align="center" style="margin-top: 8px;">
+      <checkbox id="zv-smooth-stop-on-release"
+        label="Stop scrolling immediately when key is released" />
+    </hbox>
+  </groupbox>
+
   <!-- ── Library pane ───────────────────────────────────────────────── -->
   <groupbox>
     <label value="Library pane" style="font-weight: bold;" />

@@ -83,6 +83,8 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:<leader><space>": "fuzzyTOC",
   "normal:<leader>ff":  "mainFuzzyAll",
   "normal:<leader>fb":  "mainFuzzyCollection",
+  "normal:<leader>bj":  "mainTabPick",
+  "normal:<leader>e":   "toggleReaderSidebarOutline",
   "normal:<leader>yy":  "mainYankCitekey",
   "normal:<leader>o":   "mainOpenPDF",
   "normal:<leader>q":   "mainClosePDF",
@@ -253,6 +255,8 @@ const ZV_ACTION_LABELS = {
   // Main window actions
   mainFuzzyAll:        "Main window: fuzzy picker — all items (<leader><space>)",
   mainFuzzyCollection: "Main window: fuzzy picker — current collection (<leader>fb)",
+  mainTabPick:         "Main window: fuzzy tab picker (<leader>bj)",
+  toggleReaderSidebarOutline: "Reader: toggle outline explorer sidebar (<leader>e)",
   mainFocusTree:       "Main window: focus collection tree (<leader>e)",
   mainFocusLeft:       "Main window: focus collection tree (<leader>wh)",
   mainFocusRight:      "Main window: focus detail pane (<leader>wl)",
@@ -348,6 +352,54 @@ function _zvInit() {
     const v = parseInt(scrollInput.value, 10);
     if (v >= 10 && v <= 500) _zvSet("scrollStep", v);
   });
+
+  // ── Smooth scroll ──────────────────────────────────────────────────────────
+  const scrollModeSelect = document.getElementById("zv-scroll-mode");
+  if (scrollModeSelect) {
+    scrollModeSelect.value = _zvGet("scroll.mode", "constant");
+    const saveScrollMode = () => _zvSet("scroll.mode", scrollModeSelect.value);
+    scrollModeSelect.addEventListener("command", saveScrollMode);
+    scrollModeSelect.addEventListener("change", saveScrollMode);
+  }
+  const smoothInitialInput = document.getElementById("zv-smooth-initial-speed");
+  if (smoothInitialInput) {
+    smoothInitialInput.value = _zvGet("smoothScroll.initialSpeed", 800);
+    smoothInitialInput.addEventListener("change", () => {
+      const v = parseInt(smoothInitialInput.value, 10);
+      if (v >= 100 && v <= 10000) _zvSet("smoothScroll.initialSpeed", v);
+    });
+  }
+  const smoothMaxInput = document.getElementById("zv-smooth-max-speed");
+  if (smoothMaxInput) {
+    smoothMaxInput.value = _zvGet("smoothScroll.maxSpeed", 1600);
+    smoothMaxInput.addEventListener("change", () => {
+      const v = parseInt(smoothMaxInput.value, 10);
+      if (v >= 100 && v <= 20000) _zvSet("smoothScroll.maxSpeed", v);
+    });
+  }
+  const smoothAccelInput = document.getElementById("zv-smooth-acceleration");
+  if (smoothAccelInput) {
+    smoothAccelInput.value = _zvGet("smoothScroll.acceleration", 1200);
+    smoothAccelInput.addEventListener("change", () => {
+      const v = parseInt(smoothAccelInput.value, 10);
+      if (v >= 0 && v <= 10000) _zvSet("smoothScroll.acceleration", v);
+    });
+  }
+  const smoothDecelInput = document.getElementById("zv-smooth-deceleration");
+  if (smoothDecelInput) {
+    smoothDecelInput.value = _zvGet("smoothScroll.deceleration", 2400);
+    smoothDecelInput.addEventListener("change", () => {
+      const v = parseInt(smoothDecelInput.value, 10);
+      if (v >= 0 && v <= 10000) _zvSet("smoothScroll.deceleration", v);
+    });
+  }
+  const smoothStopCb = document.getElementById("zv-smooth-stop-on-release");
+  if (smoothStopCb) {
+    smoothStopCb.checked = _zvGet("smoothScroll.stopOnRelease", true);
+    const saveStop = () => _zvSet("smoothScroll.stopOnRelease", smoothStopCb.checked);
+    smoothStopCb.addEventListener("command", saveStop);
+    smoothStopCb.addEventListener("change", saveStop);
+  }
 
   // ── Hint timeout ───────────────────────────────────────────────────────────
   const hintTimeoutInput = document.getElementById("zv-hint-timeout");
