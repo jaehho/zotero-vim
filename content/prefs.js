@@ -90,6 +90,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:Za":      "filterClear",
   "normal:v":       "enterVisual",
   "normal:c":       "enterCursor",
+  "normal:V":       "enterCursor",
   "normal:i":       "enterInsert",
   "normal:J":       "mainPrevTab",
   "normal:K":       "mainNextTab",
@@ -516,6 +517,7 @@ function _zvInit() {
     const insertCb = document.getElementById("zv-insert-enabled");
     const noteEditorCb = document.getElementById("zv-note-editor-enabled");
     const noteNumbersCb = document.getElementById("zv-note-line-numbers");
+    const mainCountCb = document.getElementById("zv-main-count-prefix");
     const readerProgressSelect = document.getElementById("zv-reader-progress");
     const modesStatus = document.getElementById("zv-modes-status");
 
@@ -538,6 +540,10 @@ function _zvInit() {
     if (noteNumbersCb) {
       noteNumbersCb.checked = _zvGet("noteEditor.lineNumbers", true);
       _zvSaveCheckbox(noteNumbersCb, "noteEditor.lineNumbers", modesStatus);
+    }
+    if (mainCountCb) {
+      mainCountCb.checked = _zvGet("mainCountPrefix", true);
+      _zvSaveCheckbox(mainCountCb, "mainCountPrefix", modesStatus);
     }
     if (readerProgressSelect) {
       const progress = _zvGet("reader.progress", "transient");

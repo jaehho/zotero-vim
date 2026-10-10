@@ -82,6 +82,7 @@ var ZoteroVim = {
     'normal:Za':      'filterClear',
     'normal:v':       'enterVisual',
     'normal:c':       'enterCursor',
+    'normal:V':       'enterCursor',   // original zotero-vim alias (Shift+V)
     'normal:i':       'enterInsert',
     'normal:J':       'mainPrevTab',
     'normal:K':       'mainNextTab',

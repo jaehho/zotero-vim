@@ -256,6 +256,7 @@ Object.assign(ZoteroVim, {
     // Count prefix digits — only when no chord prefix is pending, so that
     // bindings like `main:t1` can extend `t` with a digit (issue #3).
     if (
+      this.getPref('mainCountPrefix', true) &&
       !winState.keyBuffer &&
       /^\d$/.test(keyStr) &&
       (keyStr !== '0' || winState.countBuffer)
