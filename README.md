@@ -1,15 +1,14 @@
-# Zotero Vim Plus
+# Zotero Vim
 
 > **Languages:** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
-
-> Original repository: https://codeberg.org/finktank/zotero-vim
->
-> This repository is forked from the original Zotero Vim project.
 
 Vim-style keybindings for the Zotero 7–10 PDF reader and note editors. Navigate,
 annotate, search and edit rich-text notes without touching the mouse.
 
-Vibe coded with Claude Sonnet 4.5.
+> This version is built on the modular [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus)
+> codebase by ZorroStardust, plus the zoom, configurable leader-key, library
+> count-prefix toggle, `Shift+V` cursor alias and reader `y`/`yy` fallback from
+> the original Zotero Vim.
 
 ![Brief Demo Video (no audio)](BriefDemoVideo.gif)
 
@@ -556,6 +555,14 @@ whatever has focus:
 | `zz` | Scroll so the current page is at the **centre** of the view |
 | `zb` | Scroll so the current page is at the **bottom** of the view |
 
+#### Zoom
+
+| Key | Action |
+|-----|--------|
+| `zi` | Zoom in |
+| `zo` | Zoom out |
+| `z0` | Reset zoom to 100% |
+
 #### Search
 
 | Key | Action |
@@ -603,8 +610,8 @@ highlighted in the PDF and scrolled to in the sidebar.
 | `]` | Jump to next annotation |
 | `Enter` | Open the selected annotation's comment field for editing |
 | `i` | Enter Insert mode **and** focus the annotation comment field |
-| `y` | Copy the annotation's **highlighted text** to the clipboard |
-| `yy` | Copy the annotation's **comment text** to the clipboard |
+| `y` | Copy the annotation's **highlighted text** to the clipboard, or — if no annotation is selected — the parent item's **full bibliographic reference** |
+| `yy` | Copy the annotation's **comment text** to the clipboard, or — if no annotation is selected — the parent item's **BetterBibTeX citekey** |
 | `dd` | Delete the selected annotation |
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
@@ -824,6 +831,9 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 - Keys are case-sensitive (`g` and `G` differ). Prefix with `ctrl+` for Ctrl
   (or Cmd on macOS); use the uppercase character instead of `shift+`.
 - Multi-key sequences such as `gg`, `zy`, or `yy` are supported.
+- Chord bindings are shown with the portable `<leader>` placeholder; pick the
+  actual **Leader key** under Keybindings. It defaults to Space (`<leader>ff`),
+  and can be set to Comma, Semicolon or Backslash.
 - Click **+ Add binding** to add a new row; click **×** and then **Apply
   bindings** to truly unbind it, including a default key.
 - Click **Apply bindings** to save keybinding changes.
@@ -982,6 +992,8 @@ failures are reported to `zv-startup.log` in the profile directory with
 | Enable Visual mode | on | Allow entering Visual mode with `v` |
 | Enable Cursor mode | on | Allow entering Cursor mode with `c` |
 | Enable Insert mode | on | Allow entering Insert mode with `i` |
+| Leader key | Space | Prefix character for chord bindings (`<leader>ff`, `<leader>n`, …). Choose Space, Comma (`,`), Semicolon (`;`) or Backslash (`\`) |
+| Count prefixes in library pane | on | When on, a number typed before a motion repeats it (`5j` moves 5 rows). Turn off to free `1`–`9` for Zotero's native tagging |
 | Note editor Vim mode | on | Enable Vim-style editing in library notes, reader-side notes and note tabs |
 | Note editor line numbers | on | Absolute logical line numbers with the current number highlighted; requires note Vim mode |
 | Reader page progress | Briefly after navigation | `12/34 · 35%` in the mode indicator; can be Off, transient, or always visible |

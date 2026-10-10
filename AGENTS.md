@@ -13,11 +13,11 @@ no framework, no npm, no build pipeline beyond a simple zip script.
 ./build.sh
 ```
 On Windows (no bash needed): `powershell -ExecutionPolicy Bypass -File tools\build.ps1`
-Creates `zoetero-vim-plus.xpi` — a zip of `manifest.json`, `bootstrap.js`, `content/`, and `icons/`.
+Creates `zotero-vim.xpi` — a zip of `manifest.json`, `bootstrap.js`, `content/`, and `icons/`.
 
 ### Installing
 1. Open Zotero → Tools → Add-ons → Gear icon → "Install Add-on From File..."
-2. Select `zoetero-vim-plus.xpi`
+2. Select `zotero-vim.xpi`
 3. Restart Zotero
 
 ### Debugging

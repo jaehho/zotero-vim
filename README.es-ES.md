@@ -1,10 +1,10 @@
-# Zotero Vim Plus
+# Zotero Vim
 
 > **Idiomas:** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
 
-> Repositorio original: https://codeberg.org/finktank/zotero-vim
->
-> Este repositorio es una bifurcación del proyecto original Zotero Vim.
+> Esta versión se basa en el código modular de [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus)
+> más las funciones de zoom, tecla leader, prefijo de recuento en la biblioteca,
+> alias de cursor `Shift+V` y respaldo `y`/`yy` del Zotero Vim original.
 
 Atajos de teclado al estilo Vim para el lector de PDF y los editores de notas de
 Zotero 7–10. Navega, anota, busca y edita notas con formato sin usar el ratón.

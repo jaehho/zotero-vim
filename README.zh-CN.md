@@ -1,10 +1,10 @@
-# Zotero Vim Plus
+# Zotero Vim
 
 > **语言：** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
 
-> 原始仓库：https://codeberg.org/finktank/zotero-vim
->
-> 本仓库是从原始 Zotero Vim 项目复刻（fork）而来。
+> 本版本基于 [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus) 的模块化代码，
+> 并加入原 Zotero Vim 的缩放、可配置 leader 键、文献库计数前缀开关、
+> `Shift+V` 光标别名以及阅读器 `y`/`yy` 回退功能。
 
 为 Zotero 7–10 PDF 阅读器和笔记编辑器提供 Vim 风格按键绑定。
 无需鼠标即可导航、标注、搜索和编辑富文本笔记。
