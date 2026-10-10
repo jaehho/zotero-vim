@@ -301,7 +301,7 @@ var ZoteroVim = {
       src:      this.rootURI + 'content/preferences.xhtml',
       scripts:  [this.rootURI + 'content/i18n.js', this.rootURI + 'content/prefs.js'],
       label:    'Vim Mode',
-      image:    this.rootURI + 'icons/icon-64x64.png',
+      image:    this.rootURI + 'icons/vim.svg',
     });
   },
 

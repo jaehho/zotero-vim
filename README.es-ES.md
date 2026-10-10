@@ -98,9 +98,7 @@ zotero-vim-plus/
 ├── tools/
 │   └── check-sync.js      Verifica que las tablas de atajos sigan sincronizadas
 └── icons/
-    ├── icon-64x64.png     Icono del plugin (panel de preferencias, manifest)
-    ├── icon-128x128.png   Icono del plugin (manifest)
-    ├── zotero vim plus.svg  Fuente vectorial del logotipo
+    ├── vim.svg            Fuente vectorial (panel de preferencias)
     ├── vim.svg            Icono heredado (conservado por compatibilidad)
     ├── vim-48.png
     └── vim-96.png

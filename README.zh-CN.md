@@ -114,9 +114,7 @@ zotero-vim-plus/
 ├── tools/
 │   └── check-sync.js      校验按键绑定表保持同步
 └── icons/
-    ├── icon-64x64.png     插件图标（偏好设置面板、清单）
-    ├── icon-128x128.png   插件图标（清单）
-    ├── zotero vim plus.svg 标志的矢量源文件
+    ├── vim.svg            矢量源文件（偏好设置面板）
     ├── vim.svg            旧版图标（为兼容保留）
     ├── vim-48.png
     └── vim-96.png

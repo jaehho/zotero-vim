@@ -133,12 +133,9 @@ zotero-vim-plus/
 ├── tools/
 │   └── check-sync.js      Verifies the keybinding tables stay in sync
 └── icons/
-    ├── icon-64x64.png     Plugin icon (preferences pane, manifest)
-    ├── icon-128x128.png   Plugin icon (manifest)
-    ├── zotero vim plus.svg  Vector source of the logo
-    ├── vim.svg            Legacy icon (kept for compatibility)
-    ├── vim-48.png
-    └── vim-96.png
+    ├── vim.svg            Vector source (preferences pane)
+    ├── vim-48.png         Plugin icon (manifest)
+    └── vim-96.png         Plugin icon (manifest)
 ```
 
 ---
