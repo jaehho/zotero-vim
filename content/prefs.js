@@ -7,7 +7,7 @@
 // sandbox without imports or external globals.
 
 // Legacy preference branch, kept for migration/compatibility with the
-// original zotero-vim add-on (the current add-on ID is zotero-vim-plus@zotero-vim).
+// original zotero-vim add-on (add-on ID: zotero-vim@zotero-vim).
 const ZV_PREFIX = "extensions.zotero-vim@zotero-vim.";
 
 function _zvPrefs() {

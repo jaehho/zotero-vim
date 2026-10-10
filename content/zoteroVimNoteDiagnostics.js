@@ -339,7 +339,7 @@ Object.assign(ZoteroVim, {
       recordCount: data.records.length,
       privacy: 'No note text, titles, URLs, item IDs, selection offsets or clipboard contents.',
     };
-    return 'Zotero Vim Plus — issue #6 diagnostic report\n'
+    return 'Zotero Vim — issue #6 diagnostic report\n'
       + JSON.stringify(metadata, null, 2) + '\n\n'
       + data.records.map(record => JSON.stringify(record)).join('\n');
   },

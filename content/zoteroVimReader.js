@@ -2,7 +2,7 @@
 /* eslint-disable no-unused-vars */
 
 /**
- * Zotero Vim Plus — reader-side methods: outline explorer, visual /
+ * Zotero Vim — reader-side methods: outline explorer, visual /
  * cursor mode, annotations. Loaded by bootstrap.js after zoteroVim.js;
  * every method here is merged onto the ZoteroVim object.
  */

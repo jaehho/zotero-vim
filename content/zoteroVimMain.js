@@ -2,7 +2,7 @@
 /* eslint-disable no-unused-vars */
 
 /**
- * Zotero Vim Plus — main-window methods: window injection, note
+ * Zotero Vim — main-window methods: window injection, note
  * editor, split views, fuzzy picker, notes layout. Loaded by
  * bootstrap.js after zoteroVim.js and zoteroVimReader.js.
  */
