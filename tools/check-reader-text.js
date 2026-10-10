@@ -113,7 +113,9 @@ check('Cursor find takes priority while start-position hints are still open', ()
   z._onKeyDown({ key: 't', preventDefault() {}, stopImmediatePropagation() {} }, {}, state, {});
   assert.equal(state.hintMode, false);
   assert.equal(state.cursorFindPending.motion, 't');
-  assert.equal(z._hintLabelList(40, null, 'FT').some(label => /[FT]/.test(label)), false);
+  assert.equal(z._hintLabelList(40, null, 'ft').some(label => /[ft]/.test(label)), false);
+  assert.ok(z._hintLabelList(40, null, '').every(l => l === l.toLowerCase()),
+    'hint labels must be lowercase');
 });
 
 check('character find falls back to the caret text node outside the visible-line index', () => {
@@ -141,7 +143,7 @@ check('viw leaves hint picking and resolves as a Visual text object', () => {
   assert.equal(state.keyBuffer, 'i');
   key('w');
   assert.deepEqual(actions, ['visualInnerWord']);
-  assert.equal(z._hintLabelList(40, null, 'I').some(label => label.includes('I')), false);
+  assert.equal(z._hintLabelList(40, null, 'i').some(label => label.includes('i')), false);
 });
 
 check('dot repeats only the last annotation-changing reader action', () => {

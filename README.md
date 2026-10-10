@@ -686,7 +686,7 @@ sentence start, and every other label places the caret at that word.
 
 #### Hint picking
 
-- Labels are uppercase; you type lowercase keys (matched case-insensitively).
+- Labels are lowercase; typing is case-insensitive.
 - With more candidates than letters, labels grow to two characters.
 - As you type, the consumed letters dim and non-matching badges disappear;
   a complete label — or input that uniquely matches one badge — activates
@@ -740,7 +740,7 @@ pressing the same label again anchors the selection exactly at the sentence
 start, while any other label anchors it at that word.  The selection then
 grows as you press movement keys.
 
-Hint picking works like Cursor mode: uppercase labels (type lowercase),
+Hint picking works like Cursor mode: lowercase labels,
 two-character labels when needed, typed letters dim while non-matching badges
 disappear, `Backspace` steps back, and `Escape` returns from word hints to
 sentence hints (then to Normal mode).

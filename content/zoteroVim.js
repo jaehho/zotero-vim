@@ -625,7 +625,7 @@ var ZoteroVim = {
       indicatorEl: null,
       hintMode: false,
       hintStage: null,      // 'coarse' (sentence starts) → 'fine' (word starts)
-      hintBuffer: '',       // typed uppercase label prefix
+      hintBuffer: '',       // typed lowercase label prefix
       hintBadges: [],
       hintStarts: [],       // coarse-stage sentence starts (for fine range + Esc back)
       hintSelected: null,
@@ -1523,7 +1523,7 @@ var ZoteroVim = {
           state.hintBuffer = state.hintBuffer.slice(0, -1);
           this._refreshHintBadges(state, pdfWin);
         } else if (/^[a-zA-Z]$/.test(key)) {
-          const next = state.hintBuffer + key.toUpperCase();
+          const next = state.hintBuffer + key.toLowerCase();
           const matches = state.hintBadges.filter(b => b.label.startsWith(next));
           if (!matches.length) {
             state.hintBuffer = '';
