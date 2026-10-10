@@ -245,4 +245,16 @@ check('main-window y / yy bindings are restored', () => {
   assert.equal(z.getBindings()['main:yy'], 'mainYankCitekey');
 });
 
+check('restored original reader bindings: f, zb, zl', () => {
+  const b = z.DEFAULT_BINDINGS;
+  assert.equal(b['normal:f'],  'followLink');
+  assert.equal(b['normal:zb'], 'scrollBottom');
+  assert.equal(b['normal:zl'], 'recolorBlue');
+  assert.equal(b['visual:zl'], 'highlightBlue');
+  assert.equal(b['visual:zb'], undefined);
+  assert.equal(typeof z._showLinkHints, 'function');
+  assert.equal(typeof z._onLinkHintKeyDown, 'function');
+  assert.equal(typeof z._clearLinkHints, 'function');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

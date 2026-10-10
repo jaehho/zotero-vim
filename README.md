@@ -615,6 +615,19 @@ where no caret is visible, they use the word nearest the centre of the PDF
 viewport. The command returns to Normal mode so `n` / `N` can continue the
 search.
 
+#### Follow links
+
+| Key | Action |
+|-----|--------|
+| `f` | Show hint badges on the visible PDF links; press a label to follow it |
+| `Backspace` | Step back a typed label character |
+| `Escape` | Cancel link hints |
+
+Press `f` to overlay yellow hint labels on every visible hyperlink (internal
+PDF destinations and external URLs). Type the label to follow it — internal
+links jump within the PDF, external URLs open in your browser. Works on the
+current page and, as a fallback, on any clickable element in snapshots/EPUBs.
+
 #### Sidebar filter by colour
 
 | Key | Action |
@@ -645,7 +658,7 @@ highlighted in the PDF and scrolled to in the sidebar.
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
 | `zg` | Change annotation colour → Green |
-| `zb` | Change annotation colour → Blue |
+| `zl` | Change annotation colour → Blue |
 | `zp` | Change annotation colour → Purple |
 | `.` | Repeat the last annotation change (highlight/note, delete or recolour) |
 
@@ -754,7 +767,7 @@ sentence hints (then to Normal mode).
 | `zy` | Create a **yellow** highlight |
 | `zr` | Create a **red** highlight |
 | `zg` | Create a **green** highlight |
-| `zb` | Create a **blue** highlight |
+| `zl` | Create a **blue** highlight |
 | `zp` | Create a **purple** highlight |
 | `za` | Add a **note** annotation (creates highlight + opens comment editor) |
 | `i` | Same as `za` (quick note + enter Insert on comment) |
@@ -823,7 +836,7 @@ editors keeps its Zotero behavior).
 3. Extend the selection with `j`/`k`/`w`/`b`/`)`/`}`/`h`/`l`.
 4. Use `o` to jump to the other end of the selection if you need to trim the
    start rather than extend the end.
-5. Press `zy`/`zr`/`zg`/`zb`/`zp` to create a coloured highlight, or `za` to
+5. Press `zy`/`zr`/`zg`/`zl`/`zp` to create a coloured highlight, or `za` to
    add a note.
 
 ### Navigating and editing existing annotations

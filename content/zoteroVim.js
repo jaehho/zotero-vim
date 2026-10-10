@@ -55,6 +55,7 @@ var ZoteroVim = {
     'normal:#':       'searchWordBackward',
     'normal:n':       'findNext',
     'normal:N':       'findPrevious',
+    'normal:f':       'followLink',
     'normal:.':       'repeatLastChange',
     'normal:[':       'prevAnnotation',
     'normal:]':       'nextAnnotation',
@@ -66,10 +67,11 @@ var ZoteroVim = {
     'normal:zy':      'recolorYellow',
     'normal:zr':      'recolorRed',
     'normal:zg':      'recolorGreen',
-    'normal:zb':      'recolorBlue',
+    'normal:zl':      'recolorBlue',
     'normal:zp':      'recolorPurple',
     'normal:zt':      'scrollTop',
     'normal:zz':      'scrollCenter',
+    'normal:zb':      'scrollBottom',
     'normal:zo':      'zoomOut',
     'normal:zi':      'zoomIn',
     'normal:z0':      'zoomReset',
@@ -129,7 +131,7 @@ var ZoteroVim = {
     'visual:zy':      'highlightYellow',
     'visual:zr':      'highlightRed',
     'visual:zg':      'highlightGreen',
-    'visual:zb':      'highlightBlue',
+    'visual:zl':      'highlightBlue',
     'visual:zp':      'highlightPurple',
     'visual:za':      'addNote',
     'visual:i':       'addNote',
@@ -683,6 +685,11 @@ var ZoteroVim = {
       _tocPickerItems: [],
       _tocPickerPdfWin: null,
       _tocPickerCleanup: null,
+      // Link-hint mode (f — follow PDF hyperlink); restored from the original.
+      linkHintMode: false,
+      linkHintBuffer: '',
+      linkHintBadges: [],
+      linkHints: null,
       activePdfWin: pdfWin,
       _pdfViewHandlers: new Map(),
       _pdfViewSyncTimer: null,
@@ -787,6 +794,7 @@ var ZoteroVim = {
       state._insertSessionID = (state._insertSessionID || 0) + 1;
       this._stopSmoothHoldScroll(state, pdfWin);
       this._closeTOCPicker(state);
+      this._clearLinkHints(state);
       this._closeReaderOutlineExplorer(state);
       clearInterval(state._pdfViewSyncTimer);
       this._restoreReaderKeyForwarding(reader, state);
@@ -1456,6 +1464,12 @@ var ZoteroVim = {
       return;
     }
 
+    // Link-hint mode (f): letters pick a link, Escape/Backspace navigate.
+    if (state.linkHintMode) {
+      this._onLinkHintKeyDown(event, state, pdfWin);
+      return;
+    }
+
     // While a Zotero-native editor (annotation popup / sidebar comment /
     // find input) has DOM focus, the plugin is completely inert: it must
     // never consume keys or move focus, otherwise typing in Zotero's own
@@ -1853,6 +1867,8 @@ var ZoteroVim = {
     if (state.marksExplorerOpen) return true;
     // The TOC fuzzy picker owns the keyboard while open.
     if (state.tocPickerOpen) return true;
+    // Link-hint mode owns the keyboard while open.
+    if (state.linkHintMode) return true;
     // f/F/t/T owns exactly one following key, including keys Zotero would
     // otherwise forward to its KeyboardManager (for example r/read-aloud).
     if (state.mode === 'cursor' && state.cursorFindPending) return true;
@@ -2033,6 +2049,7 @@ var ZoteroVim = {
 
         case 'openSearch':      this._openSearch(reader, pdfWin);           break;
         case 'fuzzyTOC':        this._openTOCPicker(state, reader, pdfWin); break;
+        case 'followLink':      this._showLinkHints(state, pdfWin);         break;
         case 'searchWordForward':
           this._searchWordUnderCursor(state, reader, pdfWin, false);
           break;
@@ -2052,13 +2069,7 @@ var ZoteroVim = {
         case 'recolorYellow':   this._recolorAnnotation(state, reader, this.COLORS.yellow); break;
         case 'recolorRed':      this._recolorAnnotation(state, reader, this.COLORS.red);    break;
         case 'recolorGreen':    this._recolorAnnotation(state, reader, this.COLORS.green);  break;
-        case 'recolorBlue':
-          if (state.lastAnnotationKey) {
-            this._recolorAnnotation(state, reader, this.COLORS.blue);
-          } else {
-            this._scrollToPagePosition(pdfWin, 'bottom');
-          }
-          break;
+        case 'recolorBlue':     this._recolorAnnotation(state, reader, this.COLORS.blue);   break;
         case 'recolorPurple':   this._recolorAnnotation(state, reader, this.COLORS.purple); break;
         case 'filterYellow':    this._filterByColor(state, reader, this.COLORS.yellow); break;
         case 'filterRed':       this._filterByColor(state, reader, this.COLORS.red);    break;

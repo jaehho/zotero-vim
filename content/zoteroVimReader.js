@@ -6155,4 +6155,264 @@ Object.assign(ZoteroVim, {
     state.tocPickerMode = 'insert';
   },
 
+  // ── Link hints (f — follow a PDF hyperlink) ─────────────────────────────────
+  // Restored from the original zotero-vim: press f to overlay hint badges on
+  // the visible links, then a label to follow it.  Self-contained (its own
+  // badges/state) so it doesn't entangle with the visual/cursor hint stages.
+
+  async _showLinkHints(state, pdfWin) {
+    this._clearVisualHints(state, pdfWin);
+    this._clearLinkHints(state, pdfWin);
+    const doc = pdfWin.document;
+
+    const container = doc.getElementById('viewerContainer')
+      || doc.querySelector('.pdfViewer') || doc.body;
+    const viewH = container.clientHeight;
+
+    // Cancel any previous async run so stale results don't re-enable hints.
+    state._zvLinkHintGen = (state._zvLinkHintGen || 0) + 1;
+    const myGen = state._zvLinkHintGen;
+
+    const candidates = [];
+    const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
+
+    if (pdfViewer) {
+      const visiblePages = pdfViewer._getVisiblePages
+        ? pdfViewer._getVisiblePages()
+        : { views: pdfViewer._pages || [] };
+
+      for (const pageView of visiblePages.views) {
+        try {
+          let realPageView = pageView;
+          if (!realPageView.pdfPage) realPageView = pageView.view || null;
+          if (!realPageView?.pdfPage && pdfViewer._pages?.[pageView.id - 1]) {
+            realPageView = pdfViewer._pages[pageView.id - 1];
+          }
+          if (!realPageView?.pdfPage) continue;
+
+          let annArray = null;
+          if (realPageView.pdfPage._annotations) {
+            annArray = await realPageView.pdfPage._annotations;
+          } else if (typeof realPageView.pdfPage.getAnnotations === 'function') {
+            annArray = await realPageView.pdfPage.getAnnotations({ intent: 'display' });
+          }
+          if (!annArray?.length) continue;
+
+          const viewport = realPageView.viewport;
+          const pageDiv  = realPageView.div;
+          const pageRect = pageDiv.getBoundingClientRect();
+
+          for (const ann of annArray) {
+            if (ann.subtype !== 'Link') continue;
+            let vRect = null;
+            try { vRect = viewport.convertToViewportRectangle(ann.rect); } catch (e) { continue; }
+
+            const vLeft   = Math.min(vRect[0], vRect[2]);
+            const vRight  = Math.max(vRect[0], vRect[2]);
+            const vTop    = Math.min(vRect[1], vRect[3]);
+            const vBottom = Math.max(vRect[1], vRect[3]);
+            const left   = pageRect.left + vLeft;
+            const top    = pageRect.top  + vTop;
+            const width  = vRight  - vLeft;
+            const height = vBottom - vTop;
+            if (width <= 0 || height <= 0 || top + height <= 0 || top >= viewH) continue;
+
+            // Prefer the matching DOM link element; otherwise keep the raw
+            // annotation so activation can use the PDF.js API.
+            let target = null;
+            const linkSections = pageDiv.querySelectorAll('.annotationLayer .linkAnnotation');
+            for (const sec of linkSections) {
+              const secRect = sec.getBoundingClientRect();
+              if (Math.abs(secRect.left - left) < 10 && Math.abs(secRect.top - top) < 10) {
+                target = sec.querySelector('a') || sec;
+                break;
+              }
+            }
+            if (!target) target = { _zvLinkAnnotation: ann };
+            candidates.push({ target, rect: { left, top, width, height } });
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (state._zvLinkHintGen !== myGen) return;
+
+    // Fallback: DOM-based detection (EPUBs / snapshots / auto-links / overlays).
+    if (candidates.length === 0) {
+      const uiSelectors = ['#toolbarContainer', '#secondaryToolbar', '.findbar',
+        '.dialog', '.modal', '#thumbnailView', '#outlineView', '#attachmentsView',
+        '#annotationsView', '#errorWrapper', '#loadingBar', '#sidebarContainer', '#editorContainer'];
+      const seen = new Set();
+
+      for (const a of doc.querySelectorAll('a')) {
+        if (seen.has(a)) continue;
+        let isUI = false;
+        for (const sel of uiSelectors) { if (a.closest(sel)) { isUI = true; break; } }
+        if (isUI) continue;
+        const r = a.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.top < viewH && r.bottom > 0) {
+          seen.add(a);
+          candidates.push({ target: a, rect: r });
+        }
+      }
+      if (candidates.length === 0) {
+        for (const el of doc.querySelectorAll('*')) {
+          if (seen.has(el)) continue;
+          let isUI = false;
+          for (const sel of uiSelectors) { if (el.closest(sel)) { isUI = true; break; } }
+          if (isUI) continue;
+          try {
+            if (pdfWin.getComputedStyle(el).cursor === 'pointer') {
+              const r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0 && r.top < viewH && r.bottom > 0) {
+                seen.add(el);
+                candidates.push({ target: el, rect: r });
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (state._zvLinkHintGen !== myGen) return;
+
+    candidates.sort((a, b) => {
+      const dy = a.rect.top - b.rect.top;
+      return Math.abs(dy) > 5 ? dy : a.rect.left - b.rect.left;
+    });
+
+    const labels = this._hintLabelList(candidates.length, null, '');
+    const hints = {};
+    const badges = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const { target, rect } = candidates[i];
+      const label = labels[i];
+      const badge = this._createLinkHintBadge(doc, label, rect);
+      if (!badge) continue;
+      hints[label] = { label, el: badge.el, prefixEl: badge.prefixEl, restEl: badge.restEl, element: target };
+      badges.push(hints[label]);
+    }
+
+    if (badges.length === 0) {
+      this._showStatus(state, 'No links on page', 2000);
+      return;
+    }
+
+    state.linkHintMode = true;
+    state.linkHintBuffer = '';
+    state.linkHints = hints;
+    state.linkHintBadges = badges;
+  },
+
+  /** Rect-positioned hint badge (link targets are not text nodes). */
+  _createLinkHintBadge(doc, label, rect) {
+    const badge = doc.createElement('div');
+    badge.setAttribute('data-zv-link-hint', label);
+    const prefix = doc.createElement('span');
+    prefix.setAttribute('data-zv-hint-part', 'prefix');
+    prefix.textContent = '';
+    prefix.style.cssText = 'color:#8f7d1c;';
+    const rest = doc.createElement('span');
+    rest.setAttribute('data-zv-hint-part', 'rest');
+    rest.textContent = label;
+    rest.style.cssText = 'color:#000;font-weight:bold;';
+    badge.appendChild(prefix);
+    badge.appendChild(rest);
+    badge.style.cssText =
+      'position:fixed;' +
+      'left:' + Math.max(0, Math.round(rect.left) - 2) + 'px;' +
+      'top:'  + Math.round(rect.top) + 'px;' +
+      'background:#FFD400;' +
+      'font:bold 11px/1.4 monospace;' +
+      'padding:0 3px;border-radius:2px;' +
+      'z-index:99999;pointer-events:none;' +
+      'border:1px solid #b8960c;' +
+      'box-shadow:0 1px 3px rgba(0,0,0,.4);';
+    doc.body.appendChild(badge);
+    return { el: badge, prefixEl: prefix, restEl: rest };
+  },
+
+  _refreshLinkHints(state) {
+    const buf = state.linkHintBuffer || '';
+    for (const b of state.linkHintBadges || []) {
+      const match = b.label.startsWith(buf);
+      b.el.style.display = match ? '' : 'none';
+      if (match) {
+        b.prefixEl.textContent = buf;
+        b.restEl.textContent = b.label.slice(buf.length);
+      } else {
+        b.prefixEl.textContent = '';
+        b.restEl.textContent = b.label;
+      }
+    }
+  },
+
+  _onLinkHintKeyDown(event, state, pdfWin) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const key = event.key;
+    if (key === 'Escape') { this._clearLinkHints(state, pdfWin); return; }
+    if (key === 'Backspace') {
+      state.linkHintBuffer = (state.linkHintBuffer || '').slice(0, -1);
+      this._refreshLinkHints(state);
+      return;
+    }
+    if (/^[a-zA-Z]$/.test(key)) {
+      const next = (state.linkHintBuffer || '') + key.toUpperCase();
+      const badges = state.linkHintBadges || [];
+      const matches = badges.filter(b => b.label.startsWith(next));
+      if (!matches.length) {
+        state.linkHintBuffer = '';
+        this._refreshLinkHints(state);
+        this._showStatus(state, '✗ no link hint: ' + next, 900);
+        return;
+      }
+      state.linkHintBuffer = next;
+      this._refreshLinkHints(state);
+      const exact = matches.find(b => b.label === next);
+      if (exact || matches.length === 1) {
+        this._activateLinkHint(state, pdfWin, exact || matches[0]);
+      }
+    }
+  },
+
+  _activateLinkHint(state, pdfWin, badge) {
+    const target = badge?.element;
+    this._clearLinkHints(state, pdfWin);
+    if (!target) return;
+    try {
+      if (typeof target.click === 'function') {
+        target.click();
+        return;
+      }
+      if (target._zvLinkAnnotation) {
+        const ann = target._zvLinkAnnotation;
+        if (ann.url) {
+          Zotero.launchURL(ann.url);
+        } else if (ann.dest) {
+          const ls = pdfWin.PDFViewerApplication?.pdfViewer?.linkService;
+          if (ls) {
+            if (typeof ls.goToDestination === 'function') ls.goToDestination(ann.dest);
+            else if (typeof ls.navigateTo === 'function') ls.navigateTo(ann.dest);
+          }
+        }
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _activateLinkHint error: ' + e);
+    }
+  },
+
+  _clearLinkHints(state, pdfWin) {
+    state._zvLinkHintGen = (state._zvLinkHintGen || 0) + 1;  // cancel pending async
+    state.linkHintMode = false;
+    state.linkHintBuffer = '';
+    state.linkHintBadges = [];
+    state.linkHints = null;
+    const doc = pdfWin?.document || state.pdfWin?.document;
+    if (!doc) return;
+    try {
+      for (const el of doc.querySelectorAll('[data-zv-link-hint]')) el.remove();
+    } catch (_) {}
+  },
+
 });

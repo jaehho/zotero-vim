@@ -43,6 +43,8 @@ switcher, `zv-startup.log` diagnostics, and the `tools/check-*.js` harness.
 | **Fuzzy Table-of-Contents picker** (`<leader><space>` in the reader) | `_openTOCPicker` + helpers in `zoteroVimReader.js`; `fuzzyTOC` binding/action |
 | **Main-window `y` / `yy`** (full bibliographic reference / citekey) | `main:y` → `mainYankCitation`, `main:yy` → `mainYankCitekey` |
 | **Improved picker** — ranked fuzzy scoring, multi-word search, note/annotation text search, title-first rendering with citekey only when present (no "(no citekey)") | `_scoreTermInField`/`_scoreItem`/`_renderPickerResults`/item load in `zoteroVimMain.js` |
+| Reader **`f`** — follow PDF hyperlink with hint badges | `normal:f` → `followLink`; `_showLinkHints` + helpers in `zoteroVimReader.js` |
+| Reader **`zb`** scroll-to-page-bottom and **`zl`** recolour **Blue** (visual **`zl`** highlight Blue) | bindings switched back off `zb`; dispatch no longer diverts `recolorBlue` to scroll |
 
 Add-on identity is kept: id `zotero-vim@zotero-vim` and the Codeberg
 homepage/update URL, so existing users keep receiving updates. The Zotero-facing
