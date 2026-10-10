@@ -5610,7 +5610,9 @@ Object.assign(ZoteroVim, {
   _yankAnnotation(state, reader) {
     const key = state.lastAnnotationKey;
     if (!key) {
-      this._showStatus(state, '✗ navigate first with [ / ]', 2000);
+      // No annotation selected → yank the parent item's full bibliographic
+      // reference (original zotero-vim behaviour).
+      this._yankParentCitation(state, reader);
       return;
     }
     try {
@@ -5643,7 +5645,11 @@ Object.assign(ZoteroVim, {
    */
   _yankAnnotationComment(state, reader) {
     const key = state.lastAnnotationKey;
-    if (!key) { this._showStatus(state, '✗ navigate first with [ / ]', 2000); return; }
+    if (!key) {
+      // No annotation selected → yank the parent item's BetterBibTeX citekey.
+      this._yankParentCitekey(state, reader);
+      return;
+    }
     try {
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
@@ -5662,6 +5668,90 @@ Object.assign(ZoteroVim, {
       Zotero.debug('[ZoteroVim] yankAnnotationComment key=' + key + ' len=' + text.length);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _yankAnnotationComment error: ' + e);
+      this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
+    }
+  },
+
+  /**
+   * No annotation selected — copy the parent item's full bibliographic
+   * reference (APA reference-list style) via Zotero's QuickCopy.  Ported from
+   * the original zotero-vim `_yankParentCitation`.
+   */
+  _yankParentCitation(state, reader) {
+    try {
+      const attachment = Zotero.Items.get(reader.itemID);
+      if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
+      const parent = attachment.parentID ? Zotero.Items.get(attachment.parentID) : null;
+      if (!parent) { this._showStatus(state, '✗ no parent item', 2000); return; }
+
+      let text = this._quickCopy([parent]);
+      if (!text) {
+        const citekey = Zotero.BetterBibTeX?.KeyManager?.get(parent.id)?.citationKey || '';
+        const title   = parent.getField('title') || '';
+        const year    = parent.getField('year')  || '';
+        const creators = parent.getCreators?.() || [];
+        const author  = creators.length > 0
+          ? (creators[0].lastName || creators[0].name || '') : '';
+        const parts = [];
+        if (citekey) parts.push('@' + citekey);
+        if (title)   parts.push(title);
+        const meta = [author, year].filter(Boolean).join(', ');
+        if (meta) parts.push('(' + meta + ')');
+        text = parts.join('  ');
+      }
+      if (!text) { this._showStatus(state, '✗ could not format citation', 2000); return; }
+
+      Components.classes['@mozilla.org/widget/clipboardhelper;1']
+        .getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+      const display = text.length > 60 ? text.slice(0, 60) + '…' : text;
+      this._showStatus(state, '✓ ' + display, 3000);
+      Zotero.debug('[ZoteroVim] _yankParentCitation len=' + text.length);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _yankParentCitation error: ' + e);
+      this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
+    }
+  },
+
+  /**
+   * Format items with Zotero's QuickCopy in bibliography mode (plain text), or
+   * null on failure.  Ported from the original zotero-vim.
+   */
+  _quickCopy(items) {
+    try {
+      let format = Zotero.Prefs.get('export.quickCopy.setting');
+      if (!format) return null;
+      if (typeof format === 'string') {
+        try { format = JSON.parse(format); } catch (_) {}
+      }
+      if (format && typeof format === 'object') {
+        format = Object.assign({}, format);
+        if (format.mode === 'citation') format.mode = 'bibliography';
+      }
+      const content = Zotero.QuickCopy.getContentFromItems(items, format, null, true);
+      return content?.text || null;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _quickCopy error: ' + e);
+      return null;
+    }
+  },
+
+  /** No annotation selected — copy the parent item's BetterBibTeX citekey. */
+  _yankParentCitekey(state, reader) {
+    try {
+      const attachment = Zotero.Items.get(reader.itemID);
+      if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
+      const parent = attachment.parentID ? Zotero.Items.get(attachment.parentID) : null;
+      if (!parent) { this._showStatus(state, '✗ no parent item', 2000); return; }
+
+      const citekey = Zotero.BetterBibTeX?.KeyManager?.get(parent.id)?.citationKey;
+      if (!citekey) { this._showStatus(state, '✗ no citekey (BBT not ready?)', 2000); return; }
+
+      Components.classes['@mozilla.org/widget/clipboardhelper;1']
+        .getService(Components.interfaces.nsIClipboardHelper).copyString(citekey);
+      this._showStatus(state, '✓ @' + citekey, 2000);
+      Zotero.debug('[ZoteroVim] _yankParentCitekey: @' + citekey);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _yankParentCitekey error: ' + e);
       this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
     }
   },
