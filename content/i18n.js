@@ -264,6 +264,7 @@ const ZV_I18N_ACTION_LABELS = {
   mainFocusRight:           "主窗口：聚焦详情面板（<space>wl）",
   mainFocusItems:           "主窗口：聚焦条目列表（<space>ww）",
   mainYankCitekey:          "主窗口：复制 BetterBibTeX citekey（<space>yy）",
+  mainYankCitation:         "主窗口：复制完整参考文献（y）",
   mainOpenPDF:              "主窗口：打开所选条目的 PDF（<space>o）",
   mainClosePDF:             "主窗口：关闭活动 PDF 标签页（<space>q）",
   mainFocusSearch:          "主窗口：聚焦搜索栏（<space>/）",

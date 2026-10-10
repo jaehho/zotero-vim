@@ -214,6 +214,8 @@ var ZoteroVim = {
     'main:K':     'mainNextTab',
     'main:enter': 'mainActivate',
     'main:return':'mainActivate',         // Enter — open PDF of selected item
+    'main:y':     'mainYankCitation',     // y  — copy full bibliographic reference
+    'main:yy':    'mainYankCitekey',      // yy — copy BetterBibTeX citekey
   },
 
   // ── State ─────────────────────────────────────────────────────────────────

@@ -419,6 +419,7 @@ Object.assign(ZoteroVim, {
       case 'mainFocusItems':
       case 'mainFocusRight':       this._mainFocusPanel(win, winState, 'items');        break;
       case 'mainYankCitekey':      this._mainYankCitekey(win, winState);               break;
+      case 'mainYankCitation':     this._mainYankCitation(win);                         break;
       case 'mainOpenPDF':
                                    this._mainOpenPDF(win, winState);                   break;
       case 'mainActivate':         this._mainActivate(win, winState);                  break;
@@ -4149,6 +4150,44 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  /**
+   * Copy the selected item's full bibliographic reference (original main `y`),
+   * via Zotero QuickCopy in bibliography mode, with a manual fallback.
+   */
+  _mainYankCitation(win) {
+    try {
+      const items = win.ZoteroPane.getSelectedItems();
+      if (!items.length) { this._mainShowStatus(win, '✗ No item selected'); return; }
+
+      let text = this._quickCopy(items);
+      if (!text) {
+        const item     = items[0];
+        const citekey  = Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey || '';
+        const title    = item.getField('title') || '';
+        const year     = item.getField('year')  || '';
+        const creators = item.getCreators?.() || [];
+        const author   = creators.length > 0
+          ? (creators[0].lastName || creators[0].name || '') : '';
+        const parts = [];
+        if (citekey) parts.push('@' + citekey);
+        if (title)   parts.push(title);
+        const meta = [author, year].filter(Boolean).join(', ');
+        if (meta) parts.push('(' + meta + ')');
+        text = parts.join('  ');
+      }
+      if (!text) { this._mainShowStatus(win, '✗ could not format citation'); return; }
+
+      Components.classes['@mozilla.org/widget/clipboardhelper;1']
+        .getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+      const status = text.length > 60 ? text.slice(0, 60) + '…' : text;
+      this._mainShowStatus(win, '✓ ' + status);
+      Zotero.debug('[ZoteroVim] _mainYankCitation len=' + text.length);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _mainYankCitation error: ' + e);
+      this._mainShowStatus(win, '✗ ' + String(e).slice(0, 40));
+    }
+  },
+
   _mainShowStatus(win, msg, ms = 2000) {
     try {
       const winState = this._mainWindowState.get(win);
@@ -4285,7 +4324,17 @@ Object.assign(ZoteroVim, {
           // onlyTopLevel=true avoids duplicates from child items; deleted=false
           items = Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
         }
-        items = items.filter(item => !item.isAttachment() && !item.isNote());
+        items = items.filter(item => !item.isAttachment());
+
+        const _stripHtml = (html) => (html || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/\s+/g, ' ')
+          .trim();
 
         winState._pickerItems = items.map(item => {
           const citekey  = Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey || '';
@@ -4293,12 +4342,42 @@ Object.assign(ZoteroVim, {
           const year     = item.getField('year')  || '';
           const creators = item.getCreators?.() || [];
           const author   = creators.length > 0
-            ? (creators[0].lastName || creators[0].name || '') : '';
+            ? creators.map(c => c.lastName || c.name || '').filter(Boolean).join(' ')
+            : '';
+
+          // Fallback text for items without a title (notes, annotations).
+          let extraText = '';
+          if (item.isAnnotation?.()) {
+            try { extraText = item.getField('annotationText') || ''; } catch (_) {}
+            if (!extraText) {
+              try { extraText = item.getField('annotationComment') || ''; } catch (_) {}
+            }
+          }
+          if (!extraText && item.isNote?.()) {
+            try { extraText = _stripHtml(item.getNote()); } catch (_) {}
+          }
+          if (!extraText && !title && item.getNotes) {
+            const childNoteIDs = item.getNotes();
+            for (const noteID of childNoteIDs) {
+              const noteItem = Zotero.Items.get(noteID);
+              if (!noteItem) continue;
+              if (noteItem.isAnnotation?.()) {
+                try { extraText = noteItem.getField('annotationText') || ''; } catch (_) {}
+                if (!extraText) {
+                  try { extraText = noteItem.getField('annotationComment') || ''; } catch (_) {}
+                }
+              } else if (noteItem.isNote?.()) {
+                try { extraText = _stripHtml(noteItem.getNote()); } catch (_) {}
+              }
+              if (extraText) break;
+            }
+          }
+
           return {
-            id: item.id, citekey, title, year, author,
-            searchStr: [citekey, title, author, year].join(' ').toLowerCase(),
+            id: item.id, citekey, title, year, author, extraText,
+            searchStr: [citekey, title, author, year, extraText].join(' ').toLowerCase(),
           };
-        });
+        }).filter(item => item.title || item.extraText);
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _openFuzzyPicker load error: ' + e);
@@ -4314,22 +4393,142 @@ Object.assign(ZoteroVim, {
   },
 
   _filterAndRenderPicker(winState, query) {
-    const q = query.toLowerCase().trim();
-    if (!q) {
+    const raw = query.toLowerCase().trim();
+
+    if (!raw) {
       winState._pickerFiltered = winState._pickerItems.slice(0, 100);
-    } else {
-      // Sequential fuzzy: each character of the query must appear in order
+      this._renderPickerResults(winState);
+      return;
+    }
+
+    // Tab picker keeps the simple sequential match (tab titles only).
+    if (winState._pickerScope === 'tabs') {
       winState._pickerFiltered = winState._pickerItems.filter(it => {
         let idx = 0;
-        for (const c of q) {
+        for (const c of raw) {
           const found = it.searchStr.indexOf(c, idx);
           if (found < 0) return false;
           idx = found + 1;
         }
         return true;
       }).slice(0, 100);
+      this._renderPickerResults(winState);
+      return;
     }
+
+    // Split query into terms (multi-word AND search).
+    const terms = raw.split(/\s+/).filter(t => t.length > 0);
+    if (terms.length === 0) {
+      winState._pickerFiltered = winState._pickerItems.slice(0, 100);
+      this._renderPickerResults(winState);
+      return;
+    }
+
+    // Rank every item by how well it matches all terms (restored from the
+    // original plugin's improved fuzzy finder).
+    const scored = [];
+    for (const item of winState._pickerItems) {
+      const score = this._scoreItem(item, terms);
+      if (score > 0) scored.push({ item, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    winState._pickerFiltered = scored.slice(0, 100).map(s => s.item);
     this._renderPickerResults(winState);
+  },
+
+  /**
+   * Score how well a single search term matches a single field.
+   * Higher score = better match. Returns 0 if the term doesn't match.
+   * Restored from the original zotero-vim fuzzy picker.
+   */
+  _scoreTermInField(term, field, weight) {
+    const tLen = term.length;
+    const fLen = field.length;
+
+    if (tLen === 0 || fLen === 0) return 0;
+    if (tLen > fLen) return 0;
+
+    // Exact match of the entire field.
+    if (field === term) return 10000 * weight;
+
+    // Exact word match (term is a complete word in the field).
+    const wordMatch = new RegExp('(?:^|\\s|[-_])' + term + '(?:$|\\s|[-_])');
+    if (wordMatch.test(field)) return 5000 * weight;
+
+    // Substring match.
+    const subIdx = field.indexOf(term);
+    if (subIdx >= 0) {
+      let bonus = 0;
+      if (subIdx === 0) bonus = 200;                  // starts field
+      else if (field[subIdx - 1] === ' ') bonus = 100; // starts word
+      return (2000 + bonus - subIdx * 0.3) * weight;
+    }
+
+    // Fuzzy match: each char of term must appear in order in field.
+    let idx = 0;
+    let score = 0;
+    let lastMatchIdx = -1;
+    let consecutiveCount = 0;
+    let firstMatchIdx = -1;
+
+    for (let i = 0; i < tLen; i++) {
+      const c = term[i];
+      const found = field.indexOf(c, idx);
+      if (found < 0) return 0;
+
+      if (firstMatchIdx < 0) firstMatchIdx = found;
+
+      if (found === 0 || field[found - 1] === ' '
+          || field[found - 1] === '-' || field[found - 1] === '_') {
+        score += 30;
+      }
+      if (lastMatchIdx >= 0 && found === lastMatchIdx + 1) {
+        consecutiveCount++;
+        score += consecutiveCount * 20;
+      } else {
+        consecutiveCount = 0;
+        if (lastMatchIdx >= 0) score -= (found - lastMatchIdx - 1) * 3;
+      }
+      idx = found + 1;
+      lastMatchIdx = found;
+    }
+
+    if (firstMatchIdx === 0) score += 100;
+    else if (firstMatchIdx < 3) score += 50;
+    else if (firstMatchIdx < 10) score += 20;
+
+    score += 50;                       // completeness bonus
+    score += (tLen / fLen) * 30;       // length-ratio bonus
+
+    return Math.max(0, score) * weight;
+  },
+
+  /**
+   * Score an item against all query terms (AND logic). Returns 0 if any term
+   * fails to match. Restored from the original zotero-vim fuzzy picker.
+   */
+  _scoreItem(item, terms) {
+    const weights = { title: 1.0, author: 0.8, citekey: 0.7, year: 0.5, extra: 0.3 };
+    const fields = {
+      title:   (item.title     || '').toLowerCase(),
+      author:  (item.author    || '').toLowerCase(),
+      citekey: (item.citekey   || '').toLowerCase(),
+      year:    String(item.year || '').toLowerCase(),
+      extra:   (item.extraText || '').toLowerCase(),
+    };
+
+    let totalScore = 0;
+    for (const term of terms) {
+      let termBestScore = 0;
+      for (const [fieldName, fieldValue] of Object.entries(fields)) {
+        if (!fieldValue) continue;
+        const score = this._scoreTermInField(term, fieldValue, weights[fieldName]);
+        if (score > termBestScore) termBestScore = score;
+      }
+      if (termBestScore === 0) return 0;
+      totalScore += termBestScore;
+    }
+    return totalScore;
   },
 
   _onPickerKeyDown(e, win, winState) {
@@ -4483,20 +4682,41 @@ Object.assign(ZoteroVim, {
         (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
 
       const line1 = h('div');
-      const cite  = h('span');
-      cite.style.cssText = 'color:#89b4fa;font-weight:bold;margin-right:8px;';
       if (isTabPicker) {
         const hint = this._pickerHintForIndex(i);
-        cite.textContent = hint ? '[' + hint + ']' : '[' + String(i + 1) + ']';
+        const label = h('span');
+        label.style.cssText = 'color:#89b4fa;font-weight:bold;margin-right:8px;';
+        label.textContent = hint ? '[' + hint + ']' : '[' + String(i + 1) + ']';
+        const tabTitle = h('span');
+        tabTitle.style.cssText = 'color:#cdd6f4;';
+        tabTitle.textContent = item.title;
+        line1.appendChild(label);
+        line1.appendChild(tabTitle);
       } else {
-        cite.textContent = item.citekey ? '@' + item.citekey : '(no citekey)';
+        // Title first (bold); note text as fallback; citekey shown only when
+        // present — restored from the original plugin (no "(no citekey)" noise).
+        const mainText = item.title
+          || (item.extraText
+            ? item.extraText.slice(0, 120) + (item.extraText.length > 120 ? '…' : '')
+            : '');
+        const titleSpan = h('span');
+        titleSpan.style.cssText = 'color:#cdd6f4;font-weight:bold;';
+        titleSpan.textContent = mainText || '(empty)';
+        line1.appendChild(titleSpan);
+        if (item.extraText && !item.title) {
+          const badge = h('span');
+          badge.style.cssText =
+            'color:#a6e3a1;font-size:10px;margin-left:6px;text-transform:uppercase;';
+          badge.textContent = 'note';
+          line1.appendChild(badge);
+        }
+        if (item.citekey) {
+          const cite = h('span');
+          cite.style.cssText = 'color:#89b4fa;font-size:11px;margin-left:8px;';
+          cite.textContent = '@' + item.citekey;
+          line1.appendChild(cite);
+        }
       }
-      const titleSpan = h('span');
-      titleSpan.style.cssText = 'color:#cdd6f4;';
-      titleSpan.textContent   = item.title.length > 72
-        ? item.title.slice(0, 72) + '…' : item.title;
-      line1.appendChild(cite);
-      line1.appendChild(titleSpan);
 
       const meta = h('div');
       meta.style.cssText = 'color:#6c7086;font-size:11px;margin-top:1px;padding-left:2px;';

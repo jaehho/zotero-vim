@@ -41,6 +41,8 @@ switcher, `zv-startup.log` diagnostics, and the `tools/check-*.js` harness.
 | Configurable **Leader key** (Space / `,` / `;` / `\`) | `getLeaderKey()` + `_applyLeader()` in `zoteroVim.js`; dropdown in prefs |
 | **Count prefixes in library pane** toggle (frees `1`–`9` for Zotero tagging) | guard in `zoteroVimMain.js`; checkbox in prefs |
 | **Fuzzy Table-of-Contents picker** (`<leader><space>` in the reader) | `_openTOCPicker` + helpers in `zoteroVimReader.js`; `fuzzyTOC` binding/action |
+| **Main-window `y` / `yy`** (full bibliographic reference / citekey) | `main:y` → `mainYankCitation`, `main:yy` → `mainYankCitekey` |
+| **Improved picker** — ranked fuzzy scoring, multi-word search, note/annotation text search, title-first rendering with citekey only when present (no "(no citekey)") | `_scoreTermInField`/`_scoreItem`/`_renderPickerResults`/item load in `zoteroVimMain.js` |
 
 Add-on identity is kept: id `zotero-vim@zotero-vim` and the Codeberg
 homepage/update URL, so existing users keep receiving updates. The Zotero-facing

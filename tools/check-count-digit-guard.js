@@ -206,4 +206,16 @@ check('no main:t binding → 1 alone is a Vim count', () => {
   assert.deepEqual(overrides, {});
 });
 
+// (8) The original fuzzy scorer and the main-window citation yank are back.
+check('picker fuzzy scorer + main yank-citation are restored', () => {
+  assert.equal(typeof plugin._scoreTermInField, 'function');
+  assert.equal(typeof plugin._scoreItem, 'function');
+  assert.equal(typeof plugin._mainYankCitation, 'function');
+  // Exact/word matches rank above scattered fuzzy matches; non-matches score 0.
+  const exact = plugin._scoreItem({ title: 'deep work' }, ['deep']);
+  const fuzzy = plugin._scoreItem({ title: 'distributed engineering practices' }, ['deep']);
+  assert.ok(exact > 0 && exact > fuzzy, 'exact word must outrank fuzzy');
+  assert.equal(plugin._scoreItem({ title: 'deep work' }, ['zzz']), 0);
+});
+
 console.log('Count-digit guard checks passed (' + pass + ' cases).');

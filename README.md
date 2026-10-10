@@ -220,8 +220,12 @@ with a count jump to that page number (`5G` / `5gg` = page 5).
 | `<space>bj` | Open tab picker (see below) |
 
 The picker opens a search box in the middle of the screen. Start typing to
-filter items (sequential fuzzy matching — every character must appear in
-order). Then:
+filter items. Matching is **ranked** (restored from the original plugin):
+exact and word matches rank above scattered fuzzy matches, and the query
+searches titles, citekeys, authors, years **and note/annotation text**.
+Results show the **title first (bold)**, the item's citekey as a small blue
+tag **only when one exists**, and a `note` badge for notes/annotations shown
+by their text. Then:
 
 | Key | Action |
 |-----|--------|
@@ -547,6 +551,8 @@ list) when that pane has focus.
 | `zc` | Collapse the current collection row (if already closed, keep it closed) |
 | `R` | Expand all collections in the current library tree |
 | `M` | Collapse all collections in the current library tree |
+| `y` | Copy the selected item's **full bibliographic reference** (e.g. APA entry) |
+| `yy` | Copy the selected item's **BetterBibTeX citekey** |
 
 #### Main window `<space>` chords
 
@@ -556,6 +562,7 @@ whatever has focus:
 | Key | Action |
 |-----|--------|
 | `<leader><space>` | Fuzzy picker over all items in the current library (original chord) |
+| `<leader><space>` | Fuzzy picker over all items in the current library |
 | `<space>ff` | Fuzzy picker over all items in the current library |
 | `<space>fb` | Fuzzy picker over items in the current collection |
 | `<space>bj` | Open tab picker |

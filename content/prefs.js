@@ -208,6 +208,8 @@ const ZV_DEFAULT_BINDINGS = {
   "main:backspace": "mainTreeParent",
   "main:enter":     "mainActivate",
   "main:return":    "mainActivate",
+  "main:y":         "mainYankCitation",
+  "main:yy":        "mainYankCitekey",
 };
 
 const ZV_ACTION_LABELS = {
@@ -311,7 +313,7 @@ const ZV_ACTION_LABELS = {
   mainFocusLeft:       "Main window: focus collection tree (<space>wh)",
   mainFocusRight:      "Main window: focus detail pane (<space>wl)",
   mainFocusItems:      "Main window: focus items list (<space>ww)",
-  mainYankCitekey:     "Main window: copy BetterBibTeX citekey (<space>yy)",
+  mainYankCitekey:     "Main window: copy BetterBibTeX citekey (yy)",
   mainOpenPDF:         "Main window: open PDF of selected item (<space>o)",
   mainClosePDF:        "Main window: close active PDF tab (<space>q)",
   mainFocusSearch:     "Main window: focus search bar (<space>/)",
@@ -320,6 +322,7 @@ const ZV_ACTION_LABELS = {
   mainNavFirst:        "Main window: go to first item (gg)",
   mainNavLast:         "Main window: go to last item (G)",
   mainActivate:        "Main window: open PDF of selected item (Enter)",
+  mainYankCitation:    "Main window: copy full bibliographic reference (y)",
   mainTabPick:         "Main window: tab picker (<space>bj)",
   mainPrevTab:         "Main window: switch to previous tab (J)",
   mainNextTab:         "Main window: switch to next tab (K)",

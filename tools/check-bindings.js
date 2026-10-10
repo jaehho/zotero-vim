@@ -238,4 +238,11 @@ check('fuzzy TOC picker is bound to <leader><space> and implemented', () => {
   assert.equal(context._zvKeyToDisplay('  '), '<leader><space>');
 });
 
+check('main-window y / yy bindings are restored', () => {
+  assert.equal(z.DEFAULT_BINDINGS['main:y'],  'mainYankCitation');
+  assert.equal(z.DEFAULT_BINDINGS['main:yy'], 'mainYankCitekey');
+  assert.equal(z.getBindings()['main:y'],  'mainYankCitation');
+  assert.equal(z.getBindings()['main:yy'], 'mainYankCitekey');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');
