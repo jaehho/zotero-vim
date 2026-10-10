@@ -733,18 +733,14 @@ var ZoteroVim = {
     // editables.  Escape inside native editors is left entirely to Zotero.
     const outerFocusinHandover = (e) => {
       if (state.mode !== 'insert' || !state._commentOverlayInput) return;
-      const t = e.target;
-      if (!t) return;
-      if (t.tagName !== 'TEXTAREA' && t.tagName !== 'INPUT' && !t.isContentEditable) return;
+      if (!this._isEditableNode(this._realEventTarget(e))) return;
       this._handOverAnnotationInsert(state, reader);
     };
     const outerKeyHandler = (e) => {
       if (!outerDoc) return;
-      const active = outerDoc.activeElement;
-      // While a Zotero-native editor has focus, the plugin stays inert.
-      if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) {
-        return;
-      }
+      // While a real editable (native or shadow-DOM) has focus, stay inert.
+      if (this._isEditableNode(this._realEventTarget(e))) return;
+      if (this._isEditableNode(this._deepActiveElement(outerDoc))) return;
       const keyStr = this._keyString(e);
       if (!keyStr) return;
       // Forward every key that lands on the reader's outer document.  After a
@@ -839,16 +835,51 @@ var ZoteroVim = {
   },
 
   /**
-   * Whether a Zotero-native editable in reader.html (annotation popup comment
-   * editor, sidebar comment field, find input, …) currently has DOM focus.
-   * While one does, the plugin stays completely inert — no key consumption,
-   * no focus moves — so native editing works exactly as without the plugin.
+   * Real target of an event, piercing shadow DOM. Events from a field inside a
+   * shadow root (e.g. the Zotero Anki Cards review board) are retargeted to the
+   * shadow host, so `event.target` looks like a plain <div>; composedPath()[0]
+   * is the actual textarea/input.
    */
-  _nativeEditableFocused(reader) {
+  _realEventTarget(event) {
     try {
-      const active = reader?._iframeWindow?.document?.activeElement;
-      if (!active) return false;
-      return active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable;
+      if (event && typeof event.composedPath === 'function') {
+        const path = event.composedPath();
+        if (path && path.length) return path[0];
+      }
+    } catch (_) {}
+    return event ? event.target : null;
+  },
+
+  /** Whether a node is a text field / contenteditable. */
+  _isEditableNode(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true;
+  },
+
+  /** Deepest focused element, descending through open shadow roots. */
+  _deepActiveElement(doc) {
+    let el = doc ? doc.activeElement : null;
+    try {
+      while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+      }
+    } catch (_) {}
+    return el;
+  },
+
+  /**
+   * Whether a real editable currently has DOM focus — a Zotero-native editor in
+   * reader.html (annotation popup comment, sidebar comment, find input) or any
+   * shadow-DOM field such as the review board's text boxes. While one does, the
+   * plugin stays completely inert — no key consumption, no focus moves — so
+   * native editing works exactly as without the plugin.
+   */
+  _nativeEditableFocused(reader, event, pdfWin) {
+    try {
+      if (this._isEditableNode(this._realEventTarget(event))) return true;
+      if (this._isEditableNode(this._deepActiveElement(reader?._iframeWindow?.document))) return true;
+      if (this._isEditableNode(this._deepActiveElement(pdfWin?.document))) return true;
     } catch (_) {}
     return false;
   },
@@ -881,10 +912,10 @@ var ZoteroVim = {
         Zotero.debug('[ZoteroVim] _forwardReaderKey: no state for ' + reader._instanceID);
         return;
       }
-      // A Zotero-native editor has focus — leave the keystroke alone; do not
-      // steal focus to the PDF iframe.
-      if (this._nativeEditableFocused(reader)) return;
       const pdfWin = state.activePdfWin || this._activeReaderPdfWin(reader) || state.pdfWin;
+      // A real editable (native or shadow-DOM, e.g. the review board) has
+      // focus — leave the keystroke alone; do not steal focus to the PDF iframe.
+      if (this._nativeEditableFocused(reader, e, pdfWin)) return;
       if (!pdfWin) {
         Zotero.debug('[ZoteroVim] _forwardReaderKey: no pdfWin for ' + reader._instanceID);
         return;
@@ -1029,7 +1060,7 @@ var ZoteroVim = {
             // A native reader.html editor has DOM focus — keep Zotero's own
             // shortcut handling quiet too (OS focus may still sit in this
             // PDF window), so the keystroke never reaches the KeyboardManager.
-            if (zv._nativeEditableFocused(reader)) return;
+            if (zv._nativeEditableFocused(reader, event, view._iframeWindow)) return;
             const keyStr = zv._keyString(event);
             if (zv._readerConsumesKey(state, keyStr)) return;
           } catch (_) {}
@@ -1474,7 +1505,7 @@ var ZoteroVim = {
     // find input) has DOM focus, the plugin is completely inert: it must
     // never consume keys or move focus, otherwise typing in Zotero's own
     // editors loses focus.
-    if (this._nativeEditableFocused(reader)) return;
+    if (this._nativeEditableFocused(reader, event, pdfWin)) return;
 
     if (state.outlineExplorerOpen) {
       if (this._onReaderOutlineExplorerKeyDown(event, reader, state, pdfWin)) {
@@ -1565,12 +1596,8 @@ var ZoteroVim = {
       return;
     }
 
-    // Ignore when a form element is focused.
-    const target = event.target;
-    if (target && (
-      target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
-      target.isContentEditable
-    )) return;
+    // Ignore when a form element is focused (pierce shadow DOM: review board, …).
+    if (this._isEditableNode(this._realEventTarget(event))) return;
 
     const holdSpec = this._smoothHoldSpecForEvent(event, state);
     if (holdSpec) {

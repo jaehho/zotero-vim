@@ -153,4 +153,51 @@ check('no Zotero_Tabs is not editing', () => {
     false);
 });
 
+// (11) Review board text box inside an open shadow root (PDF.js iframe).
+//      document.activeElement is retargeted to the shadow host, so the plugin
+//      must descend into shadowRoot.activeElement to find the textarea.
+const shadowReader = {
+  _instanceID: 'r7',
+  _iframeWindow: { document: { activeElement: { tagName: 'BODY' } } },
+  _internalReader: {
+    _primaryView: { _iframeWindow: { document: { activeElement: {
+      tagName: 'DIV',
+      shadowRoot: { activeElement: { tagName: 'TEXTAREA', isContentEditable: false } },
+    } } } },
+  },
+};
+check('review board textarea in shadow DOM (PDF.js iframe) is editing', () => {
+  assert.equal(
+    plugin._nativeEditableFocused(
+      shadowReader, null, shadowReader._internalReader._primaryView._iframeWindow),
+    true);
+});
+
+// (12) Keydown retargeted to the shadow host: composedPath[0] is the textarea.
+check('shadow-DOM keydown (composedPath textarea) is editing', () => {
+  const event = {
+    target: { tagName: 'DIV', isContentEditable: false },
+    composedPath: () => [{ tagName: 'TEXTAREA', isContentEditable: false }, { tagName: 'DIV' }],
+  };
+  assert.equal(plugin._nativeEditableFocused(shadowReader, event, null), true);
+});
+
+// (13) Shadow host focused but its inner active element is not a field.
+const shadowButtonReader = {
+  _instanceID: 'r8',
+  _iframeWindow: { document: { activeElement: { tagName: 'BODY' } } },
+  _internalReader: {
+    _primaryView: { _iframeWindow: { document: { activeElement: {
+      tagName: 'DIV',
+      shadowRoot: { activeElement: { tagName: 'BUTTON', isContentEditable: false } },
+    } } } },
+  },
+};
+check('shadow host with a non-field active element is not editing', () => {
+  assert.equal(
+    plugin._nativeEditableFocused(
+      shadowButtonReader, null, shadowButtonReader._internalReader._primaryView._iframeWindow),
+    false);
+});
+
 console.log('Insert-mode shift+J/K guard checks passed (' + pass + ' cases).');
