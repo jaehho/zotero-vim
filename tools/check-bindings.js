@@ -211,4 +211,15 @@ check('unbound letters are not consumed merely because modifier bindings share a
   assert.equal(z._readerConsumesKey({ mode: 'normal' }, 'g'), true);
 });
 
+check('leader key rewrites chord prefixes at runtime only', () => {
+  values.set(prefix + 'leaderKey', ',');
+  const eff = z.getBindings();
+  assert.equal(eff['normal:,e'], 'toggleReaderSidebarOutline');
+  assert.equal(eff['main:,ff'], 'mainFuzzyAll');
+  assert.equal(eff['normal:j'], 'scrollDown');       // non-chords untouched
+  assert.equal(eff['normal: e'], undefined);          // space chord replaced
+  values.delete(prefix + 'leaderKey');
+  assert.equal(z.getBindings()['normal: e'], 'toggleReaderSidebarOutline');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

@@ -336,7 +336,34 @@ var ZoteroVim = {
         }
       }
     } catch (_) {}
-    return bindings;
+    return this._applyLeader(bindings);
+  },
+
+  /**
+   * The configured leader character for chord bindings (default: space).
+   * Ported from the original zotero-vim "Leader key" preference: chords are
+   * stored canonically with a leading space (`' ff'`) and the runtime rewrites
+   * them to the chosen character so `<leader>ff` works with `,`/`;`/`\` too.
+   */
+  getLeaderKey() {
+    const v = this.getPref('leaderKey', ' ');
+    return (typeof v === 'string' && v.length === 1) ? v : ' ';
+  },
+
+  /** Rewrite the leading space of every chord binding to the leader character. */
+  _applyLeader(bindings) {
+    const leader = this.getLeaderKey();
+    if (leader === ' ') return bindings;
+    const out = {};
+    for (const [key, action] of Object.entries(bindings)) {
+      const colon = key.indexOf(':');
+      if (colon >= 0 && key[colon + 1] === ' ') {
+        out[key.slice(0, colon + 1) + leader + key.slice(colon + 2)] = action;
+      } else {
+        out[key] = action;
+      }
+    }
+    return out;
   },
 
   getScrollStep() { return this.getPref('scrollStep', 60); },

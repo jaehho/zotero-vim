@@ -686,6 +686,22 @@ function _zvInit() {
   _zvSection("bindings", () => {
     _zvRenderTable(_zvLoadBindings());
 
+    // Leader key — the first character of every chord binding. The bindings
+    // table always shows the portable <leader> placeholder, so changing this
+    // needs no table rewrite; getBindings() substitutes it at runtime.
+    const leaderSelect   = document.getElementById("zv-leader-key");
+    const bindingsStatus = document.getElementById("zv-bindings-status");
+    if (leaderSelect) {
+      const currentLeader = _zvGet("leaderKey", " ");
+      leaderSelect.value = [" ", ",", ";", "\\"].includes(currentLeader)
+        ? currentLeader : " ";
+      leaderSelect.addEventListener("command", () => {
+        _zvSet("leaderKey", leaderSelect.value);
+        _zvFlashStatus(bindingsStatus,
+          ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
+      });
+    }
+
     const addBtn   = document.getElementById("zv-add-binding");
     const resetBtn = document.getElementById("zv-reset-bindings");
 
@@ -744,13 +760,17 @@ function _zvBindingsToRows(bindings) {
     });
 }
 
-// Convert a stored key (e.g. " ff") to a display string (e.g. "<space>ff").
+// Convert a stored key (e.g. " ff") to a display string (e.g. "<leader>ff").
+// A leading space is the configurable leader chord; other spaces (e.g. in
+// ctrl+<space>) stay as <space>.
 function _zvKeyToDisplay(key) {
+  if (key.startsWith(" ")) return "<leader>" + key.slice(1).replace(/ /g, "<space>");
   return key.replace(/ /g, "<space>");
 }
-// Convert a display string back to a stored key.
+// Convert a display string back to a stored key. Both <leader> and <space>
+// map to a leading space so older notes/READMEs keep working.
 function _zvKeyFromDisplay(display) {
-  return display.replace(/<space>/g, " ");
+  return display.replace(/<leader>/g, " ").replace(/<space>/g, " ");
 }
 
 function _zvMakeRow(mode, key, action, isNew) {

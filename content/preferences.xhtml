@@ -265,6 +265,20 @@
       <html:span data-i18n="zv.bindings.unbindHelp">× unbinds a key after Apply, including defaults. Use &lt;space&gt; for a leading Space key. Note editing commands are fixed, not remapped here.</html:span>
     </html:p>
 
+    <hbox align="center" style="margin: 4px 0 8px;">
+      <html:label for="zv-leader-key"
+        data-i18n="zv.leader"
+        style="font-weight: 600; margin-right: 12px;">Leader key</html:label>
+      <menulist id="zv-leader-key">
+        <menupopup>
+          <menuitem value=" " data-i18n="zv.leader.space" label="Space" />
+          <menuitem value="," data-i18n="zv.leader.comma" label="Comma (,)" />
+          <menuitem value=";" data-i18n="zv.leader.semicolon" label="Semicolon (;)" />
+          <menuitem value="&#92;" data-i18n="zv.leader.backslash" label="Backslash (\)" />
+        </menupopup>
+      </menulist>
+    </hbox>
+
     <hbox style="margin-bottom: 6px;">
       <html:button id="zv-add-binding"
         data-i18n="zv.bindings.add" style="padding: 2px 10px;">+ Add binding</html:button>
