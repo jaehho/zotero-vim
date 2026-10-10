@@ -186,6 +186,7 @@ const ZV_I18N_ACTION_LABELS = {
   zoomOut:                  "缩小（zo）",
   zoomReset:                "重置缩放至 100%（z0）",
   openSearch:               "打开查找栏",
+  fuzzyTOC:                 "阅读器：目录（TOC）模糊搜索（<leader><space>）",
   findNext:                 "跳转到下一个搜索结果（n）",
   findPrevious:             "跳转到上一个搜索结果（N）",
   searchWordForward:        "向前搜索光标下的单词（*）",

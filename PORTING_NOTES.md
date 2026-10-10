@@ -40,10 +40,12 @@ switcher, `zv-startup.log` diagnostics, and the `tools/check-*.js` harness.
 | `Shift+V` cursor-mode alias (plus uses `c`) | `normal:V` binding |
 | Configurable **Leader key** (Space / `,` / `;` / `\`) | `getLeaderKey()` + `_applyLeader()` in `zoteroVim.js`; dropdown in prefs |
 | **Count prefixes in library pane** toggle (frees `1`–`9` for Zotero tagging) | guard in `zoteroVimMain.js`; checkbox in prefs |
+| **Fuzzy Table-of-Contents picker** (`<leader><space>` in the reader) | `_openTOCPicker` + helpers in `zoteroVimReader.js`; `fuzzyTOC` binding/action |
 
-Add-on identity is kept: id `zotero-vim@zotero-vim`, name **Zotero Vim**,
-Codeberg homepage/update URL, same Zotero version range — so existing users
-keep receiving updates. Version bumped to **2.0.0**.
+Add-on identity is kept: id `zotero-vim@zotero-vim` and the Codeberg
+homepage/update URL, so existing users keep receiving updates. The Zotero-facing
+**display name is "Vim Mode"** (add-on list and preferences tab). Version bumped
+to **2.0.0**.
 
 ### How the leader key works
 
@@ -63,11 +65,10 @@ adopted code. Keeping both would duplicate/conflict, so plus's version is kept:
    "global" marks are not present.
 2. **Visual hint granularity (Sentence/Paragraph/Word) + Max hints** — plus
    uses a two-stage sentence→word hint picker instead of a granularity setting.
-3. **Fuzzy Table-of-Contents picker (`<leader><space>` in the reader)** — plus
-   uses the outline explorer overlay (`<space>e`).
 
-Re-adding any of these is possible but means editing plus's hint/marks/outline
-logic; open an issue or ask if you want one of them back.
+Re-adding any of these is possible but means editing plus's hint/marks logic;
+open an issue or ask if you want one of them back. (The fuzzy TOC picker was
+requested and has been restored — see the table above.)
 
 ## Verifying
 

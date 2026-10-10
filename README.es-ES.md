@@ -1,4 +1,4 @@
-# Zotero Vim
+# Vim Mode
 
 > **Idiomas:** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
 
@@ -280,7 +280,7 @@ Cuando un editor de notas tiene el foco, el plugin permite navegar, buscar y
 editar con formato al estilo Vim. Funciona en el panel de elementos de la
 biblioteca, la barra lateral de notas del lector y las pestañas de notas.
 Es independiente de los modos del lector PDF y está activado por defecto en
-**Ajustes → Zotero Vim Plus → Modos**.
+**Ajustes → Vim Mode → Modos**.
 
 Para empezar, haz clic en el texto de una nota y pulsa `Escape`; comprueba que
 aparece **NOTE NORMAL**. Usa `hjkl` para moverte, `i` para escribir y `Escape`
@@ -404,7 +404,7 @@ indicador sin añadir otra columna. Solo esos títulos reservan un pequeño
 espacio vertical si hace falta. Las celdas de tabla usan márgenes locales,
 con numeración global. Los números no entran en notas guardadas, copias,
 exportaciones ni historial de deshacer, y se ocultan al imprimir. Se pueden
-activar o desactivar en **Ajustes → Zotero Vim Plus → Modos**, sin reiniciar.
+activar o desactivar en **Ajustes → Vim Mode → Modos**, sin reiniciar.
 Requieren Vim de notas y la vista nativa del editor; las alternativas antiguas
 siguen funcionando sin números.
 
@@ -641,7 +641,7 @@ Cuando `i` se presiona en modo Normal mientras una anotación está seleccionada
 
 ## Personalización de atajos de teclado
 
-Abrir **Editar → Preferencias** (macOS: **Zotero → Ajustes**) y navegar al pestaña **Zotero Vim**.
+Abrir **Editar → Preferencias** (macOS: **Zotero → Ajustes**) y navegar al pestaña **Vim Mode**.
 
 - Cada fila en la tabla **Atajos de teclado** mapea un *modo + secuencia de teclas* a una *acción*.
 - Clic en la celda de secuencia de teclas para editarla directamente.

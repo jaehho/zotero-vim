@@ -1,4 +1,4 @@
-# Zotero Vim
+# Vim Mode
 
 > **Languages:** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
 
@@ -63,6 +63,8 @@ annotate, search and edit rich-text notes without touching the mouse.
   pointer tool / find bar
 - **Text post-processing** — all yank operations normalise Unicode ligatures
   (`ﬁ` → `fi`, etc.) and collapse PDF line-break newlines into spaces
+- **Fuzzy Table-of-Contents picker** — `<leader><space>` searches and jumps to
+  any PDF outline heading (restored from the original Zotero Vim)
 - **Snapshot & EPUB support** — scrolling, search (`/` + `n`/`N`), `gg`/`G`
   (top/bottom) and `zt`/`zz`/`zb` work in web snapshots and EPUBs too
   (snapshots have no pages, so `h`/`l` show a hint). Reader Visual mode, cursor
@@ -284,6 +286,28 @@ If the number of items is small the hints are single characters; otherwise they
 expand to two-character hints. Typing a hint only changes the current selection;
 you still press `Enter` to jump.
 
+#### Table of Contents fuzzy picker
+
+Restored from the original Zotero Vim. Press `<leader><space>` (i.e. Space, then
+Space, with the default leader) in the reader to open a fuzzy search over the
+PDF's outline. Type to filter sequentially (every character must appear in
+order); the picker uses modal editing like the library pickers.
+
+| Mode | Key | Action |
+|------|-----|--------|
+| Insert | typing | Filter the outline |
+| Insert | `Ctrl+j` / `Ctrl+k` or `↓` / `↑` | Move selection down / up |
+| Insert | `Enter` | Jump to the selected heading |
+| Insert | `Escape` | Enter **Normal** mode inside the picker |
+| Normal | `j` / `k` | Move selection down / up |
+| Normal | `Enter` | Jump to the selected heading |
+| Normal | `i` | Return to **Insert** mode |
+| Normal | `Escape` | Close the picker |
+
+If the PDF has no outline the picker shows "No table of contents available".
+This complements the outline explorer overlay (`<space>e`): the fuzzy picker is
+faster for long outlines, the explorer mirrors the tree with hints.
+
 #### Reader split view
 
 | Key | Action |
@@ -359,7 +383,7 @@ Notes:
 When a Zotero note editor has focus (library item pane, right-side reader context
 pane or a standalone note tab), the plugin provides Vim-like navigation, search
 and rich-text editing. Note Vim is independent of the PDF reader modes and is
-enabled by default under **Settings → Zotero Vim Plus → Modes**.
+enabled by default under **Settings → Vim Mode → Modes**.
 
 Quick start: click inside a note, press `Escape` and check for **NOTE NORMAL**.
 Use `hjkl` to move, `i` to type and `Escape` to return to Normal. Try `12G`
@@ -493,7 +517,7 @@ vertical clearance if needed. In tables, each cell has a small local gutter;
 numbers still follow the global document order. The gutter is UI-only and is
 not part of saved notes, copied note text, exports or undo history; it is also
 hidden when printing. Toggle **Show absolute line numbers in note editors**
-under Settings → Zotero Vim Plus → Modes. Changes apply without restarting.
+under Settings → Vim Mode → Modes. Changes apply without restarting.
 Numbering requires note Vim mode and Zotero's native editor view; older editor
 fallbacks without that view keep working without a gutter.
 
@@ -823,7 +847,7 @@ editors keeps its Zotero behavior).
 ## Customising keybindings
 
 Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to the
-**Zotero Vim** tab.
+**Vim Mode** tab.
 
 - Every row in the **Keybindings** table maps a *mode + key sequence* to an
   *action*.

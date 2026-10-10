@@ -163,6 +163,8 @@ const ZV_DEFAULT_BINDINGS = {
   "cursor:v":       "cursorToVisual",
   "cursor:escape":  "exitMode",
   "insert:escape":  "exitMode",
+  // Reader — <leader><space> fuzzy Table of Contents picker (original plugin)
+  "normal:  ":      "fuzzyTOC",
   // Main window — <space> chords
   // The space key generates ' ' so the key part starts with a space character.
   // Displayed as <space>xx in the UI to avoid confusion.
@@ -229,6 +231,7 @@ const ZV_ACTION_LABELS = {
   zoomOut:                 "Zoom out (zo)",
   zoomReset:               "Zoom reset to 100% (z0)",
   openSearch:              "Open find bar",
+  fuzzyTOC:                "Reader: fuzzy Table-of-Contents picker (<leader><space>)",
   findNext:                "Jump to next search match (n)",
   findPrevious:            "Jump to previous search match (N)",
   searchWordForward:       "Search word under cursor forward (*)",
@@ -870,7 +873,10 @@ function _zvBindingKeyError(mode, key) {
   if (!key) return "zv.bindings.error.empty";
   const withoutLeader = key.startsWith(" ") ? key.slice(1) : key;
   const modifierSpace = /^(?:ctrl\+)?(?:alt\+)? $/.test(key);
-  if (/[<>]/.test(key) || (/\s/.test(withoutLeader) && !modifierSpace)) {
+  // "<leader><space>" — a leader char followed by the Space chord key.
+  const leaderChordSpace = key === "  ";
+  if (/[<>]/.test(key)
+      || (/\s/.test(withoutLeader) && !modifierSpace && !leaderChordSpace)) {
     return "zv.bindings.error.key";
   }
   if (["normal", "cursor", "main"].includes(mode) && /^[1-9]/.test(key)) {

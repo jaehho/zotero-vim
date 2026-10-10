@@ -5851,4 +5851,308 @@ Object.assign(ZoteroVim, {
     this._applyZoom(pdfWin, 1);
   },
 
+  // ── TOC fuzzy picker (PDF reader) ───────────────────────────────────────────
+  // Restored from the original zotero-vim: <leader><space> opens a fuzzy search
+  // over the PDF outline (Table of Contents) with modal editing.
+
+  async _openTOCPicker(state, reader, pdfWin) {
+    if (state.tocPickerOpen) return;
+    state.tocPickerOpen = true;
+    state._tocPickerPdfWin = pdfWin;
+
+    const doc = pdfWin.document;
+    const H = 'http://www.w3.org/1999/xhtml';
+    const h = (tag) => doc.createElementNS(H, tag);
+
+    const overlay = h('div');
+    overlay.id = 'zv-toc-picker-overlay';
+    overlay.style.cssText =
+      'position:fixed;top:0;left:0;right:0;bottom:0;' +
+      'background:rgba(0,0,0,0.6);z-index:99999;' +
+      'display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;';
+
+    const modal = h('div');
+    modal.style.cssText =
+      'background:#1e1e2e;color:#cdd6f4;width:50vw;max-height:70vh;' +
+      'border-radius:8px;overflow:hidden;display:flex;flex-direction:column;' +
+      'box-shadow:0 20px 60px rgba(0,0,0,0.8);font:13px/1.4 monospace;';
+
+    const inputWrap = h('div');
+    inputWrap.style.cssText = 'padding:10px 12px;border-bottom:1px solid #313244;';
+
+    const input = h('input');
+    input.type = 'text';
+    input.placeholder = 'Search table of contents…';
+    input.style.cssText =
+      'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;' +
+      'border:none;outline:none;border-radius:4px;padding:6px 10px;font:13px/1 monospace;';
+
+    const results = h('div');
+    results.style.cssText = 'overflow-y:auto;flex:1;max-height:55vh;';
+
+    const loadingMsg = h('div');
+    loadingMsg.style.cssText = 'padding:12px;color:#6c7086';
+    loadingMsg.textContent = 'Loading…';
+    results.appendChild(loadingMsg);
+
+    const hintBar = h('div');
+    hintBar.style.cssText =
+      'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
+    hintBar.textContent = 'Ctrl+j/k navigate  ·  Enter jump  ·  Esc close';
+
+    inputWrap.appendChild(input);
+    modal.appendChild(inputWrap);
+    modal.appendChild(results);
+    modal.appendChild(hintBar);
+    overlay.appendChild(modal);
+    (doc.body || doc.documentElement).appendChild(overlay);
+
+    state._tocPickerOverlay = overlay;
+    state._tocPickerInput = input;
+    state._tocPickerResults = results;
+    state._tocPickerHintBar = hintBar;
+    state._tocPickerSelected = 0;
+    state._tocPickerFiltered = [];
+    state._tocPickerItems = [];
+    state.tocPickerMode = 'insert';
+
+    overlay.addEventListener('mousedown', (ev) => {
+      if (ev.target === overlay) this._closeTOCPicker(state);
+    });
+
+    const onInput = () => {
+      state._tocPickerSelected = 0;
+      this._filterAndRenderTOCPicker(state, input.value);
+    };
+    input.addEventListener('input', onInput);
+
+    const onMouseMove = (ev) => {
+      const row = ev.target.closest('div');
+      if (!row || !results.contains(row)) return;
+      const idx = Array.from(results.children).indexOf(row);
+      if (idx >= 0 && idx !== state._tocPickerSelected) {
+        state._tocPickerSelected = idx;
+        this._renderTOCPickerResults(state);
+      }
+    };
+    results.addEventListener('mousemove', onMouseMove);
+
+    state._tocPickerCleanup = () => {
+      try { input.removeEventListener('input', onInput); } catch (_) {}
+      try { results.removeEventListener('mousemove', onMouseMove); } catch (_) {}
+    };
+
+    setTimeout(() => { try { input.focus(); } catch (_) {} }, 30);
+
+    try {
+      const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;
+      if (!pdfDoc) throw new Error('No PDF document');
+
+      const outline = await pdfDoc.getOutline();
+      if (!outline || outline.length === 0) {
+        while (results.firstChild) results.removeChild(results.firstChild);
+        const noEl = h('div');
+        noEl.style.cssText = 'padding:12px;color:#6c7086';
+        noEl.textContent = 'No table of contents available';
+        results.appendChild(noEl);
+        return;
+      }
+
+      const flatten = (items, level = 0) => {
+        const arr = [];
+        for (const item of items || []) {
+          if (item.title) {
+            arr.push({
+              title: item.title,
+              dest: item.dest,
+              level,
+              searchStr: item.title.toLowerCase(),
+            });
+          }
+          if (item.items) arr.push(...flatten(item.items, level + 1));
+        }
+        return arr;
+      };
+
+      state._tocPickerItems = flatten(outline);
+      this._filterAndRenderTOCPicker(state, '');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _openTOCPicker error: ' + e);
+      while (results.firstChild) results.removeChild(results.firstChild);
+      const errEl = h('div');
+      errEl.style.cssText = 'padding:12px;color:#f38ba8';
+      errEl.textContent = 'No table of contents available';
+      results.appendChild(errEl);
+    }
+  },
+
+  _filterAndRenderTOCPicker(state, query) {
+    const q = query.toLowerCase().trim();
+    if (!q) {
+      state._tocPickerFiltered = state._tocPickerItems.slice(0, 200);
+    } else {
+      state._tocPickerFiltered = state._tocPickerItems.filter(it => {
+        let idx = 0;
+        for (const c of q) {
+          const found = it.searchStr.indexOf(c, idx);
+          if (found < 0) return false;
+          idx = found + 1;
+        }
+        return true;
+      }).slice(0, 200);
+    }
+    this._renderTOCPickerResults(state);
+  },
+
+  _onTOCPickerKeyDown(e, state, pdfWin) {
+    const k = e.key;
+    const maxIdx = Math.max(0, (state._tocPickerFiltered.length || 1) - 1);
+
+    if (k === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (state.tocPickerMode === 'insert') {
+        state.tocPickerMode = 'normal';
+        try { state._tocPickerInput.blur(); } catch (_) {}
+        this._updateTOCPickerHintBar(state);
+      } else {
+        this._closeTOCPicker(state);
+      }
+      return;
+    }
+
+    // INSERT mode — keys type into the search box.
+    if (state.tocPickerMode === 'insert') {
+      if (k === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        this._selectTOCPickerItem(state, pdfWin);
+        return;
+      }
+      if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+        e.preventDefault(); e.stopPropagation();
+        state._tocPickerSelected = Math.min(state._tocPickerSelected + 1, maxIdx);
+        this._renderTOCPickerResults(state);
+        return;
+      }
+      if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+        e.preventDefault(); e.stopPropagation();
+        state._tocPickerSelected = Math.max(state._tocPickerSelected - 1, 0);
+        this._renderTOCPickerResults(state);
+        return;
+      }
+      e.stopPropagation();
+      return;
+    }
+
+    // NORMAL mode.
+    if (k === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      this._selectTOCPickerItem(state, pdfWin);
+      return;
+    }
+    if (k === 'j') {
+      e.preventDefault(); e.stopPropagation();
+      state._tocPickerSelected = Math.min(state._tocPickerSelected + 1, maxIdx);
+      this._renderTOCPickerResults(state);
+      return;
+    }
+    if (k === 'k') {
+      e.preventDefault(); e.stopPropagation();
+      state._tocPickerSelected = Math.max(state._tocPickerSelected - 1, 0);
+      this._renderTOCPickerResults(state);
+      return;
+    }
+    if (k === 'i') {
+      e.preventDefault(); e.stopPropagation();
+      state.tocPickerMode = 'insert';
+      try { state._tocPickerInput.focus(); } catch (_) {}
+      this._updateTOCPickerHintBar(state);
+      return;
+    }
+    e.preventDefault(); e.stopPropagation();
+  },
+
+  _updateTOCPickerHintBar(state) {
+    const bar = state._tocPickerHintBar;
+    if (!bar) return;
+    bar.textContent = state.tocPickerMode === 'insert'
+      ? 'Ctrl+j/k navigate  ·  Enter jump  ·  Esc normal mode'
+      : 'j/k navigate  ·  Enter jump  ·  i insert  ·  Esc close';
+  },
+
+  _renderTOCPickerResults(state) {
+    const container = state._tocPickerResults;
+    if (!container) return;
+    const items = state._tocPickerFiltered || [];
+    const selected = state._tocPickerSelected;
+    const doc = container.ownerDocument;
+    const H = 'http://www.w3.org/1999/xhtml';
+    const h = (tag) => doc.createElementNS(H, tag);
+
+    while (container.firstChild) container.removeChild(container.firstChild);
+
+    if (items.length === 0) {
+      const noEl = h('div');
+      noEl.style.cssText = 'padding:12px;color:#6c7086';
+      noEl.textContent = 'No results';
+      container.appendChild(noEl);
+      return;
+    }
+
+    const frag = doc.createDocumentFragment();
+    const pdfWin = state._tocPickerPdfWin;
+
+    items.forEach((item, i) => {
+      const row = h('div');
+      const isSel = i === selected;
+      row.style.cssText =
+        'padding:4px 12px;cursor:pointer;border-left:3px solid ' +
+        (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
+      row.textContent = '  '.repeat(Math.min(item.level, 8)) + item.title;
+      frag.appendChild(row);
+      row.addEventListener('click', () => {
+        state._tocPickerSelected = i;
+        this._selectTOCPickerItem(state, pdfWin);
+      });
+    });
+
+    container.appendChild(frag);
+    if (container.children[selected]) {
+      container.children[selected].scrollIntoView({ block: 'nearest' });
+    }
+  },
+
+  _selectTOCPickerItem(state, pdfWin) {
+    const item = (state._tocPickerFiltered || [])[state._tocPickerSelected];
+    if (!item || !item.dest) { this._closeTOCPicker(state); return; }
+    try {
+      const ls = pdfWin?.PDFViewerApplication?.pdfViewer?.linkService;
+      if (ls) {
+        if (typeof ls.goToDestination === 'function') ls.goToDestination(item.dest);
+        else if (typeof ls.navigateTo === 'function') ls.navigateTo(item.dest);
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _selectTOCPickerItem error: ' + e);
+    }
+    this._closeTOCPicker(state);
+  },
+
+  _closeTOCPicker(state) {
+    if (!state || !state.tocPickerOpen) return;
+    state.tocPickerOpen = false;
+    try { state._tocPickerCleanup?.(); } catch (_) {}
+    try {
+      const ov = state._tocPickerOverlay;
+      if (ov?.parentNode) ov.parentNode.removeChild(ov);
+    } catch (_) {}
+    state._tocPickerOverlay = null;
+    state._tocPickerInput = null;
+    state._tocPickerResults = null;
+    state._tocPickerHintBar = null;
+    state._tocPickerFiltered = [];
+    state._tocPickerItems = [];
+    state._tocPickerCleanup = null;
+    state._tocPickerPdfWin = null;
+    state.tocPickerMode = 'insert';
+  },
+
 });

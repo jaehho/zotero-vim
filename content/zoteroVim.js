@@ -92,6 +92,7 @@ var ZoteroVim = {
     'normal:ctrl+l':  'focusReaderSplitRight',
     'normal:escape':  'clearSearch',
     // Normal mode — space-chord bindings (delegate to main window)
+    'normal:  ':   'fuzzyTOC',            // <leader><space> — fuzzy TOC (reader)
     'normal: e':   'toggleReaderSidebarOutline',
     'normal: -':   'toggleReaderSplitHorizontal',
     'normal: |':   'toggleReaderSplitVertical',
@@ -298,7 +299,7 @@ var ZoteroVim = {
       pluginID: this.id,
       src:      this.rootURI + 'content/preferences.xhtml',
       scripts:  [this.rootURI + 'content/i18n.js', this.rootURI + 'content/prefs.js'],
-      label:    'Zotero Vim',
+      label:    'Vim Mode',
       image:    this.rootURI + 'icons/icon-64x64.png',
     });
   },
@@ -667,6 +668,18 @@ var ZoteroVim = {
       _outlineExplorerOverlay: null,
       _outlineExplorerList: null,
       _outlineExplorerStatus: null,
+      // TOC fuzzy picker (<leader><space>) — restored from the original plugin.
+      tocPickerOpen: false,
+      tocPickerMode: 'insert',
+      _tocPickerOverlay: null,
+      _tocPickerInput: null,
+      _tocPickerResults: null,
+      _tocPickerHintBar: null,
+      _tocPickerSelected: 0,
+      _tocPickerFiltered: [],
+      _tocPickerItems: [],
+      _tocPickerPdfWin: null,
+      _tocPickerCleanup: null,
       activePdfWin: pdfWin,
       _pdfViewHandlers: new Map(),
       _pdfViewSyncTimer: null,
@@ -770,6 +783,7 @@ var ZoteroVim = {
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
       this._stopSmoothHoldScroll(state, pdfWin);
+      this._closeTOCPicker(state);
       this._closeReaderOutlineExplorer(state);
       clearInterval(state._pdfViewSyncTimer);
       this._restoreReaderKeyForwarding(reader, state);
@@ -1432,6 +1446,13 @@ var ZoteroVim = {
   _onKeyDown(event, reader, state, pdfWin) {
     state.activePdfWin = pdfWin || state.activePdfWin;
 
+    // TOC fuzzy picker: intercept navigation keys even while its input has
+    // focus (the search box lives in the PDF.js document, not the reader one).
+    if (state.tocPickerOpen) {
+      this._onTOCPickerKeyDown(event, state, pdfWin);
+      return;
+    }
+
     // While a Zotero-native editor (annotation popup / sidebar comment /
     // find input) has DOM focus, the plugin is completely inert: it must
     // never consume keys or move focus, otherwise typing in Zotero's own
@@ -1827,6 +1848,8 @@ var ZoteroVim = {
     }
     // The marks explorer overlay consumes every key.
     if (state.marksExplorerOpen) return true;
+    // The TOC fuzzy picker owns the keyboard while open.
+    if (state.tocPickerOpen) return true;
     // f/F/t/T owns exactly one following key, including keys Zotero would
     // otherwise forward to its KeyboardManager (for example r/read-aloud).
     if (state.mode === 'cursor' && state.cursorFindPending) return true;
@@ -2006,6 +2029,7 @@ var ZoteroVim = {
           break;
 
         case 'openSearch':      this._openSearch(reader, pdfWin);           break;
+        case 'fuzzyTOC':        this._openTOCPicker(state, reader, pdfWin); break;
         case 'searchWordForward':
           this._searchWordUnderCursor(state, reader, pdfWin, false);
           break;

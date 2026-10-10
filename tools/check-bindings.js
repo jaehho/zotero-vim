@@ -222,4 +222,17 @@ check('leader key rewrites chord prefixes at runtime only', () => {
   assert.equal(z.getBindings()['normal: e'], 'toggleReaderSidebarOutline');
 });
 
+check('fuzzy TOC picker is bound to <leader><space> and implemented', () => {
+  assert.equal(z.DEFAULT_BINDINGS['normal:  '], 'fuzzyTOC');
+  assert.equal(z.getBindings()['normal:  '], 'fuzzyTOC');
+  for (const m of ['_openTOCPicker', '_onTOCPickerKeyDown', '_closeTOCPicker',
+    '_filterAndRenderTOCPicker', '_renderTOCPickerResults', '_selectTOCPickerItem']) {
+    assert.equal(typeof z[m], 'function', m);
+  }
+  // <leader><space> is a legal key notation and round-trips through display.
+  assert.equal(context._zvBindingKeyError('normal', '  '), '');
+  assert.equal(context._zvKeyFromDisplay('<leader><space>'), '  ');
+  assert.equal(context._zvKeyToDisplay('  '), '<leader><space>');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');
