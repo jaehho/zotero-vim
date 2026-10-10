@@ -225,6 +225,9 @@ check('leader key rewrites chord prefixes at runtime only', () => {
 check('fuzzy TOC picker is bound to <leader><space> and implemented', () => {
   assert.equal(z.DEFAULT_BINDINGS['normal:  '], 'fuzzyTOC');
   assert.equal(z.getBindings()['normal:  '], 'fuzzyTOC');
+  // Main-window picker keeps the original <leader><space> chord too.
+  assert.equal(z.DEFAULT_BINDINGS['main:  '], 'mainFuzzyAll');
+  assert.equal(z.getBindings()['main:  '], 'mainFuzzyAll');
   for (const m of ['_openTOCPicker', '_onTOCPickerKeyDown', '_closeTOCPicker',
     '_filterAndRenderTOCPicker', '_renderTOCPickerResults', '_selectTOCPickerItem']) {
     assert.equal(typeof z[m], 'function', m);

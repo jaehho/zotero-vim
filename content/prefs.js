@@ -168,6 +168,7 @@ const ZV_DEFAULT_BINDINGS = {
   // Main window — <space> chords
   // The space key generates ' ' so the key part starts with a space character.
   // Displayed as <space>xx in the UI to avoid confusion.
+  "main:  ":    "mainFuzzyAll",
   "main: ff":   "mainFuzzyAll",
   "main: fb":   "mainFuzzyCollection",
   "main: bj":   "mainTabPick",

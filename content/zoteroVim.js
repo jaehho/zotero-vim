@@ -169,6 +169,7 @@ var ZoteroVim = {
 
     // Main window — <space> chords (LazyVim-inspired)
     // Space key produces ' ' from _keyString, so <space>ff → buffer ' ff' → key 'main: ff'
+    'main:  ':    'mainFuzzyAll',         // <leader><space> — fuzzy picker (original chord)
     'main: ff':   'mainFuzzyAll',         // <space>ff  — fuzzy picker, all items
     'main: fb':   'mainFuzzyCollection',  // <space>fb  — fuzzy picker, current collection
     'main: bj':   'mainTabPick',          // <space>bj  — pick/open tab by hint

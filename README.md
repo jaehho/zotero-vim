@@ -558,6 +558,7 @@ whatever has focus:
 
 | Key | Action |
 |-----|--------|
+| `<leader><space>` | Fuzzy picker over all items in the current library (original chord) |
 | `<space>ff` | Fuzzy picker over all items in the current library |
 | `<space>fb` | Fuzzy picker over items in the current collection |
 | `<space>bj` | Open tab picker |
