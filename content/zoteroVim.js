@@ -70,6 +70,9 @@ var ZoteroVim = {
     'normal:zp':      'recolorPurple',
     'normal:zt':      'scrollTop',
     'normal:zz':      'scrollCenter',
+    'normal:zo':      'zoomOut',
+    'normal:zi':      'zoomIn',
+    'normal:z0':      'zoomReset',
     // Normal mode — filter sidebar by annotation colour
     'normal:Zy':      'filterYellow',
     'normal:Zr':      'filterRed',
@@ -1898,6 +1901,9 @@ var ZoteroVim = {
         case 'scrollTop':    clearAnnotation(); this._scrollToPagePosition(pdfWin, 'top');    break;
         case 'scrollCenter': clearAnnotation(); this._scrollToPagePosition(pdfWin, 'center'); break;
         case 'scrollBottom': clearAnnotation(); this._scrollToPagePosition(pdfWin, 'bottom'); break;
+        case 'zoomIn':       clearAnnotation(); this._zoomIn(pdfWin);                          break;
+        case 'zoomOut':      clearAnnotation(); this._zoomOut(pdfWin);                         break;
+        case 'zoomReset':    clearAnnotation(); this._zoomReset(pdfWin);                       break;
         case 'navigateBack':
         case 'navigateForward':
           this._navigateReaderHistory(reader, state, pdfWin, action === 'navigateForward', n);

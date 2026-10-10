@@ -5732,4 +5732,33 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  // ── Zoom helpers (zi / zo / z0) ─────────────────────────────────────────────
+  // Ported from the original zotero-vim.  PDF-only: snapshots and EPUBs have no
+  // pdfViewer, so the command is a silent no-op there.
+
+  /** Apply an absolute PDF scale, clamped to a sane range. */
+  _applyZoom(pdfWin, scale) {
+    try {
+      const viewer = pdfWin?.PDFViewerApplication?.pdfViewer;
+      if (!viewer) return;
+      viewer.currentScale = Math.min(Math.max(scale, 0.1), 5);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _applyZoom error: ' + e);
+    }
+  },
+
+  _zoomIn(pdfWin) {
+    const v = pdfWin?.PDFViewerApplication?.pdfViewer;
+    this._applyZoom(pdfWin, (v?.currentScale || 1) * 1.2);
+  },
+
+  _zoomOut(pdfWin) {
+    const v = pdfWin?.PDFViewerApplication?.pdfViewer;
+    this._applyZoom(pdfWin, (v?.currentScale || 1) / 1.2);
+  },
+
+  _zoomReset(pdfWin) {
+    this._applyZoom(pdfWin, 1);
+  },
+
 });
