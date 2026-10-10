@@ -3,8 +3,40 @@
 # Usage: ./build.sh
 set -euo pipefail
 
-PLUGIN_ID="zotero-vim@zotero-vim"
-OUTPUT="zotero-vim.xpi"
+PLUGIN_ID="zotero-vim-plus@zotero-vim"
+OUTPUT="zoetero-vim-plus.xpi"
+
+# Optional sanity checks. Only `zip` is required to build; if `node` is
+# available, verify JS syntax and that the hand-maintained keybinding/i18n
+# tables (zoteroVim.js vs prefs.js/i18n.js) have not drifted.
+if command -v node >/dev/null 2>&1; then
+  echo "Checking JS syntax and binding-table sync ..."
+  node --check bootstrap.js
+  node --check content/i18n.js
+  node --check content/zoteroVim.js
+  node --check content/zoteroVimReader.js
+  node --check content/zoteroVimMain.js
+  node --check content/zoteroVimNoteDiagnostics.js
+  node --check content/prefs.js
+  node tools/check-sync.js
+  node tools/check-bindings.js
+  node tools/check-reader-history.js
+  node tools/check-reader-layout.js
+  node tools/check-reader-text.js
+  node tools/check-plugin-manifest.js
+  node tools/check-note-editor-routing.js
+  node tools/check-note-native-input.js
+  node tools/check-note-input-guard.js
+  node tools/check-note-diagnostics.js
+  node tools/check-note-editing.js
+  node tools/check-note-advanced.js
+  node tools/check-note-line-numbers.js
+  node tools/check-insert-mode-shifts.js
+  node tools/check-count-digit-guard.js
+  node tools/check-reader-listeners.js
+else
+  echo "Warning: node not found — skipping syntax and sync checks."
+fi
 
 echo "Building $OUTPUT ..."
 

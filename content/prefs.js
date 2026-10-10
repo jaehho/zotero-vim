@@ -1,9 +1,13 @@
+/* global Zotero, Components, Services, document, window, MutationObserver, dump,
+  ZV_I18N_CURRENT_LANG, ZV_I18N_APPLY, ZV_I18N_STR, ZV_I18N_ACTION */
 "use strict";
 
 // ── Pref helpers ─────────────────────────────────────────────────────────────
 // Uses raw XPCOM — the only thing reliably available in every Gecko chrome
 // sandbox without imports or external globals.
 
+// Legacy preference branch, kept for migration/compatibility with the
+// original zotero-vim add-on (the current add-on ID is zotero-vim-plus@zotero-vim).
 const ZV_PREFIX = "extensions.zotero-vim@zotero-vim.";
 
 function _zvPrefs() {
@@ -32,8 +36,10 @@ function _zvSet(key, value) {
     if (typeof value === "boolean")     p.setBoolPref(full, value);
     else if (typeof value === "number") p.setIntPref(full, value);
     else                                p.setStringPref(full, String(value));
+    return true;
   } catch (e) {
     dump("[ZoteroVim] prefs set failed (" + key + "): " + e + "\n");
+    return false;
   }
 }
 
@@ -41,6 +47,8 @@ function _zvSet(key, value) {
 const ZV_DEFAULT_BINDINGS = {
   "normal:j":       "scrollDown",
   "normal:k":       "scrollUp",
+  "normal:H":       "scrollLeft",
+  "normal:L":       "scrollRight",
   "normal:h":       "prevPage",
   "normal:l":       "nextPage",
   "normal:gg":      "firstPage",
@@ -49,130 +57,157 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:ctrl+u":  "halfPageUp",
   "normal:ctrl+f":  "fullPageDown",
   "normal:ctrl+b":  "fullPageUp",
+  "normal:ctrl+o":  "navigateBack",
+  "normal:ctrl+i":  "navigateForward",
   "normal:/":       "openSearch",
+  "normal:*":       "searchWordForward",
+  "normal:#":       "searchWordBackward",
+  "normal:n":       "findNext",
+  "normal:N":       "findPrevious",
+  "normal:.":       "repeatLastChange",
   "normal:[":       "prevAnnotation",
   "normal:]":       "nextAnnotation",
+  "normal:enter":   "editAnnotation",
   "normal:return":  "editAnnotation",
   "normal:dd":      "deleteAnnotation",
   "normal:zy":      "recolorYellow",
   "normal:zr":      "recolorRed",
   "normal:zg":      "recolorGreen",
-  "normal:zl":      "recolorBlue",
+  "normal:zb":      "recolorBlue",
   "normal:zp":      "recolorPurple",
   "normal:y":       "yankAnnotation",
   "normal:yy":      "yankAnnotationComment",
   "normal:zt":      "scrollTop",
   "normal:zz":      "scrollCenter",
-  "normal:zb":      "scrollBottom",
-  "normal:zo":      "zoomOut",
-  "normal:zi":      "zoomIn",
-  "normal:z0":      "zoomReset",
   "normal:Zy":      "filterYellow",
   "normal:Zr":      "filterRed",
   "normal:Zg":      "filterGreen",
-  "normal:Zl":      "filterBlue",
+  "normal:Zb":      "filterBlue",
   "normal:Zp":      "filterPurple",
   "normal:Za":      "filterClear",
-  "normal:f":       "followLink",
-  "normal:r":       "readAloud",
   "normal:v":       "enterVisual",
-  "normal:V":       "enterCursorMode",
+  "normal:c":       "enterCursor",
   "normal:i":       "enterInsert",
+  "normal:J":       "mainPrevTab",
+  "normal:K":       "mainNextTab",
+  "normal:ctrl+h":  "focusReaderSplitLeft",
+  "normal:ctrl+j":  "focusReaderSplitDown",
+  "normal:ctrl+k":  "focusReaderSplitUp",
+  "normal:ctrl+l":  "focusReaderSplitRight",
   "normal:escape":  "clearSearch",
-  // Normal mode — leader-chord bindings (delegate to main window)
-  "normal:<leader><space>": "fuzzyTOC",
-  "normal:<leader>ff":  "mainFuzzyAll",
-  "normal:<leader>fb":  "mainFuzzyCollection",
-  "normal:<leader>bj":  "mainTabPick",
-  "normal:<leader>e":   "toggleReaderSidebarOutline",
-  "normal:<leader>yy":  "mainYankCitekey",
-  "normal:<leader>o":   "mainOpenPDF",
-  "normal:<leader>q":   "mainClosePDF",
-  "normal:<leader>wv":  "activateVerticalSplit",
-  "normal:<leader>ws":  "activateHorizontalSplit",
-  "normal:<leader>wd":  "closeSplit",
-  "normal:ctrl+h":      "focusLeft",
-  "normal:ctrl+j":      "focusDown",
-  "normal:ctrl+k":      "focusUp",
-  "normal:ctrl+l":      "focusRight",
-  "normal:J":           "mainPrevTab",
-  "normal:K":           "mainNextTab",
-  "normal:m":           "enterMarkSet",
-  "normal:`":           "enterMarkJump",
+  // Normal mode — space-chord bindings (delegate to main window)
+  "normal: e":   "toggleReaderSidebarOutline",
+  "normal: -":   "toggleReaderSplitHorizontal",
+  "normal: |":   "toggleReaderSplitVertical",
+  "normal: s":   "toggleReaderSpread",
+  "normal: S":   "toggleReaderSpreadParity",
+  "normal: bj":  "mainTabPick",
+  "normal: ff":  "mainFuzzyAll",
+  "normal: fb":  "mainFuzzyCollection",
+  "normal: n":   "mainNotesLayout",
+  "normal: yy":  "mainYankCitekey",
+  "normal: o":   "mainOpenPDF",
+  "normal: q":   "mainClosePDF",
+  "normal: m":   "toggleMarksExplorer",
   "visual:j":       "extendDown",
   "visual:k":       "extendUp",
   "visual:h":       "extendLeft",
   "visual:l":       "extendRight",
+  "visual:0":       "extendLineStart",
+  "visual:$":       "extendLineEnd",
   "visual:)":       "extendSentenceForward",
   "visual:(":       "extendSentenceBackward",
   "visual:}":       "extendParagraphForward",
   "visual:{":       "extendParagraphBackward",
   "visual:w":       "extendWordForward",
   "visual:b":       "extendWordBackward",
-  "visual:0":       "extendLineStart",
-  "visual:$":       "extendLineEnd",
+  "visual:iw":      "visualInnerWord",
+  "visual:i\u0022":  "visualInnerDoubleQuote",
+  "visual:i(":      "visualInnerParen",
+  "visual:i[":      "visualInnerBracket",
+  "visual:i{":      "visualInnerBrace",
   "visual:zy":      "highlightYellow",
   "visual:zr":      "highlightRed",
   "visual:zg":      "highlightGreen",
-  "visual:zl":      "highlightBlue",
+  "visual:zb":      "highlightBlue",
   "visual:zp":      "highlightPurple",
   "visual:za":      "addNote",
+  "visual:i":       "addNote",
   "visual:y":       "copySelection",
   "visual:yy":      "yankParagraph",
   "visual:#":       "searchSelection",
   "visual:o":       "swapVisualEnds",
-  "visual:v":       "toggleCursorMode",
+  "visual:.":       "repeatLastChange",
+  "visual:v":       "exitMode",
   "visual:escape":  "exitMode",
-  "insert:escape":  "exitMode",
-  // Cursor mode
-  "cursor:j":       "cursorMoveDown",
-  "cursor:k":       "cursorMoveUp",
-  "cursor:h":       "cursorMoveLeft",
-  "cursor:l":       "cursorMoveRight",
-  "cursor:w":       "cursorMoveWordForward",
-  "cursor:b":       "cursorMoveWordBackward",
+  "cursor:j":       "cursorDown",
+  "cursor:k":       "cursorUp",
+  "cursor:h":       "cursorLeft",
+  "cursor:l":       "cursorRight",
+  "cursor:w":       "cursorWordForward",
   "cursor:W":       "cursorBigWordForward",
+  "cursor:b":       "cursorWordBackward",
   "cursor:B":       "cursorBigWordBackward",
-  "cursor:)":        "cursorMoveSentenceForward",
-  "cursor:(":        "cursorMoveSentenceBackward",
-  "cursor:}":        "cursorMoveParagraphForward",
-  "cursor:{":        "cursorMoveParagraphBackward",
-  "cursor:y":       "copyWord",
-  "cursor:yy":      "yankLine",
-  "cursor:zy":      "highlightWordYellow",
-  "cursor:zr":      "highlightWordRed",
-  "cursor:zg":      "highlightWordGreen",
-  "cursor:zl":      "highlightWordBlue",
-  "cursor:zp":      "highlightWordPurple",
-  "cursor:za":      "addNote",
-  "cursor:v":       "toggleVisualMode",
+  "cursor:0":       "cursorLineStart",
+  "cursor:$":       "cursorLineEnd",
+  "cursor:f":       "cursorFindForward",
+  "cursor:F":       "cursorFindBackward",
+  "cursor:t":       "cursorTillForward",
+  "cursor:T":       "cursorTillBackward",
+  "cursor:*":       "searchWordForward",
+  "cursor:#":       "searchWordBackward",
+  "cursor:v":       "cursorToVisual",
   "cursor:escape":  "exitMode",
-  // Main window — leader-chord bindings
-  "main:<leader><space>": "mainFuzzyAll",
-  "main:<leader>fb":   "mainFuzzyCollection",
-  "main:<leader>e":    "mainFocusTree",
-  "main:<leader>yy":   "mainYankCitekey",
-  "main:<leader>o":    "mainOpenPDF",
-  "main:<leader>q":    "mainClosePDF",
-  "main:<leader>/":    "mainFocusSearch",
-  "main:<leader>wh":   "mainFocusLeft",
-  "main:<leader>wl":   "mainFocusRight",
-  "main:<leader>ww":   "mainFocusItems",
+  "insert:escape":  "exitMode",
+  // Main window — <space> chords
+  // The space key generates ' ' so the key part starts with a space character.
+  // Displayed as <space>xx in the UI to avoid confusion.
+  "main: ff":   "mainFuzzyAll",
+  "main: fb":   "mainFuzzyCollection",
+  "main: bj":   "mainTabPick",
+  "main: n":    "mainNotesLayout",
+  "main: e":    "mainFocusTree",
+  "main: yy":   "mainYankCitekey",
+  "main: o":    "mainOpenPDF",
+  "main: q":    "mainClosePDF",
+  "main: /":    "mainFocusSearch",
+  "main: wh":   "mainFocusLeft",
+  "main: wl":   "mainFocusRight",
+  "main: ww":   "mainFocusItems",
   // Main window — bare keys
   "main:j":      "mainNavDown",
   "main:k":      "mainNavUp",
+  "main:h":      "mainTreeCollapse",
+  "main:l":      "mainTreeExpand",
   "main:gg":     "mainNavFirst",
   "main:G":      "mainNavLast",
   "main:J":      "mainPrevTab",
   "main:K":      "mainNextTab",
-  "main:return": "mainActivate",
-  "main:y":      "mainYankCitation",
-  "main:yy":     "mainYankCitekey",
+  "main:t0":     "mainColoredTagClear",
+  "main:t1":     "mainColoredTag1",
+  "main:t2":     "mainColoredTag2",
+  "main:t3":     "mainColoredTag3",
+  "main:t4":     "mainColoredTag4",
+  "main:t5":     "mainColoredTag5",
+  "main:t6":     "mainColoredTag6",
+  "main:t7":     "mainColoredTag7",
+  "main:t8":     "mainColoredTag8",
+  "main:t9":     "mainColoredTag9",
+  "main:za":     "mainTreeToggle",
+  "main:zo":     "mainTreeOpenOnly",
+  "main:zc":     "mainTreeCloseOnly",
+  "main:R":      "mainTreeExpandAll",
+  "main:M":      "mainTreeCollapseAll",
+  "main:backspace": "mainTreeParent",
+  "main:enter":     "mainActivate",
+  "main:return":    "mainActivate",
 };
 
 const ZV_ACTION_LABELS = {
   scrollDown:              "Scroll down",
   scrollUp:                "Scroll up",
+  scrollLeft:              "Scroll left (Shift+h)",
+  scrollRight:             "Scroll right (Shift+l)",
   prevPage:                "Previous page",
   nextPage:                "Next page",
   firstPage:               "First page (gg)",
@@ -181,24 +216,24 @@ const ZV_ACTION_LABELS = {
   halfPageUp:              "Half-page up",
   fullPageDown:            "Full-page down",
   fullPageUp:              "Full-page up",
+  navigateBack:            "Previous reading position (Ctrl+o)",
+  navigateForward:         "Next reading position (Ctrl+i)",
   scrollTop:               "Scroll — current page to top of view (zt)",
   scrollCenter:            "Scroll — current page to center of view (zz)",
   scrollBottom:            "Scroll — current page to bottom of view (zb)",
-  zoomIn:                  "Zoom in (zi)",
-  zoomOut:                 "Zoom out (zo)",
-  zoomReset:               "Zoom reset (z0)",
   openSearch:              "Open find bar",
+  findNext:                "Jump to next search match (n)",
+  findPrevious:            "Jump to previous search match (N)",
+  searchWordForward:       "Search word under cursor forward (*)",
+  searchWordBackward:      "Search word under cursor backward (#)",
+  repeatLastChange:        "Repeat last annotation change (.)",
   prevAnnotation:          "Jump to previous annotation",
   nextAnnotation:          "Jump to next annotation",
   clearSearch:             "Clear / close search",
   enterVisual:             "Enter Visual mode",
+  enterCursor:             "Enter Cursor mode (c)",
   enterInsert:             "Enter Insert mode (focuses annotation comment if selected)",
   exitMode:                "Exit to Normal mode",
-  enterCursorMode:         "Enter Cursor mode",
-  toggleVisualMode:        "Toggle between Cursor and Visual mode",
-  toggleCursorMode:        "Toggle between Visual and Cursor mode",
-  followLink:              "Follow link (hint mode)",
-  readAloud:               "Read Aloud (toggle)",
   extendDown:              "Extend selection — down (line)",
   extendUp:                "Extend selection — up (line)",
   extendLeft:              "Extend selection — left (char)",
@@ -209,8 +244,29 @@ const ZV_ACTION_LABELS = {
   extendParagraphBackward: "Extend selection — paragraph start ({)",
   extendWordForward:       "Extend selection — next word",
   extendWordBackward:      "Extend selection — previous word",
-  extendLineStart:         "Extend selection — line start (0)",
-  extendLineEnd:           "Extend selection — line end ($)",
+  extendLineStart:         "Extend selection — start of current line (0)",
+  extendLineEnd:           "Extend selection — end of current line ($)",
+  visualInnerWord:         "Select inner word (iw)",
+  visualInnerDoubleQuote:  "Select inside double quotes — i\"",
+  visualInnerParen:        "Select inside parentheses — i(",
+  visualInnerBracket:      "Select inside brackets — i[",
+  visualInnerBrace:        "Select inside braces — i{",
+  // Cursor mode
+  cursorDown:              "Move caret down one visual line (cursor mode)",
+  cursorUp:                "Move caret up one visual line (cursor mode)",
+  cursorLeft:              "Move caret left one character (cursor mode)",
+  cursorRight:             "Move caret right one character (cursor mode)",
+  cursorWordForward:       "Move caret forward one word (cursor mode)",
+  cursorBigWordForward:    "Move caret forward one WORD (cursor mode)",
+  cursorWordBackward:      "Move caret backward one word (cursor mode)",
+  cursorBigWordBackward:   "Move caret backward one WORD (cursor mode)",
+  cursorLineStart:         "Move caret to start of line (cursor mode)",
+  cursorLineEnd:           "Move caret to end of line (cursor mode)",
+  cursorFindForward:       "Find character forward on line (cursor f)",
+  cursorFindBackward:      "Find character backward on line (cursor F)",
+  cursorTillForward:       "Move before character forward on line (cursor t)",
+  cursorTillBackward:      "Move after character backward on line (cursor T)",
+  cursorToVisual:          "Enter Visual mode from current caret (cursor mode)",
   highlightYellow:         "Highlight — Yellow",
   highlightRed:            "Highlight — Red",
   highlightGreen:          "Highlight — Green",
@@ -220,282 +276,451 @@ const ZV_ACTION_LABELS = {
   copySelection:           "Copy selection to clipboard",
   searchSelection:         "Open find bar and search for selection (#)",
   swapVisualEnds:          "Swap selection anchor/focus — jump to other end (o)",
-  cursorMoveDown:          "Cursor — move down (j)",
-  cursorMoveUp:            "Cursor — move up (k)",
-  cursorMoveLeft:          "Cursor — move left (h)",
-  cursorMoveRight:         "Cursor — move right (l)",
-  cursorMoveWordForward:   "Cursor — move to next word (w)",
-  cursorMoveWordBackward:  "Cursor — move to previous word (b)",
-  cursorBigWordForward:    "Cursor — move to next WORD (W)",
-  cursorBigWordBackward:   "Cursor — move to previous WORD (B)",
-  cursorMoveSentenceForward:  "Cursor — move to next sentence ())",
-
-  cursorMoveSentenceBackward: "Cursor — move to previous sentence (()",
-  cursorMoveParagraphForward: "Cursor — move to next paragraph (})",
-  cursorMoveParagraphBackward: "Cursor — move to previous paragraph ({",
-  copyWord:                "Cursor — copy word under cursor (y)",
-  yankLine:                "Cursor — copy current line (yy)",
-  highlightWordYellow:     "Cursor — highlight word under cursor — Yellow (zy)",
-  highlightWordRed:        "Cursor — highlight word under cursor — Red (zr)",
-  highlightWordGreen:      "Cursor — highlight word under cursor — Green (zg)",
-  highlightWordBlue:       "Cursor — highlight word under cursor — Blue (zl)",
-  highlightWordPurple:     "Cursor — highlight word under cursor — Purple (zp)",
+  editAnnotation:          "Open annotation comment for editing (after [ / ])",
   deleteAnnotation:        "Delete selected annotation (dd)",
   filterYellow:            "Filter sidebar → Yellow annotations (Zy)",
   filterRed:               "Filter sidebar → Red annotations (Zr)",
   filterGreen:             "Filter sidebar → Green annotations (Zg)",
-  filterBlue:              "Filter sidebar → Blue annotations (Zl)",
+  filterBlue:              "Filter sidebar → Blue annotations (Zb)",
   filterPurple:            "Filter sidebar → Purple annotations (Zp)",
   filterClear:             "Clear annotation colour filter (Za)",
   recolorYellow:           "Change annotation colour → Yellow (zy after [ / ])",
   recolorRed:              "Change annotation colour → Red (zr after [ / ])",
   recolorGreen:            "Change annotation colour → Green (zg after [ / ])",
-  recolorBlue:             "Change annotation colour → Blue (zl after [ / ])",
+  recolorBlue:             "Change annotation colour → Blue (zb after [ / ])",
   recolorPurple:           "Change annotation colour → Purple (zp after [ / ])",
   yankAnnotation:          "Copy annotation highlighted text (y after [ / ])",
   yankAnnotationComment:   "Copy annotation comment text (yy after [ / ])",
   yankParagraph:           "Copy whole paragraph to clipboard (yy in visual)",
-  fuzzyTOC:                  "PDF reader: fuzzy picker for table of contents (<leader><space>)",
-  activateVerticalSplit:     "Activate vertical split (<leader>wv)",
-  activateHorizontalSplit: "Activate horizontal split (<leader>ws)",
-  closeSplit:                "Close split view (<leader>wd)",
-  focusLeft:                 "Focus left split pane (Ctrl+h)",
-  focusRight:                "Focus right split pane (Ctrl+l)",
-  focusUp:                   "Focus top split pane (Ctrl+k)",
-  focusDown:                 "Focus bottom split pane (Ctrl+j)",
-  enterMarkSet:              "Enter mark-set mode (m + letter)",
-  enterMarkJump:             "Enter mark-jump mode (` + letter)",
   // Main window actions
-  mainFuzzyAll:        "Main window: fuzzy picker — all items (<leader><space>)",
-  mainFuzzyCollection: "Main window: fuzzy picker — current collection (<leader>fb)",
-  mainTabPick:         "Main window: fuzzy tab picker (<leader>bj)",
-  toggleReaderSidebarOutline: "Reader: toggle outline explorer sidebar (<leader>e)",
-  mainFocusTree:       "Main window: focus collection tree (<leader>e)",
-  mainFocusLeft:       "Main window: focus collection tree (<leader>wh)",
-  mainFocusRight:      "Main window: focus detail pane (<leader>wl)",
-  mainFocusItems:      "Main window: focus items list (<leader>ww)",
-  mainYankCitation:  "Main window: copy formatted citation (y)",
-  mainYankCitekey:   "Main window: copy BetterBibTeX citekey (yy)",
-  mainOpenPDF:         "Main window: open PDF of selected item (<leader>o)",
-  mainClosePDF:        "Main window: close active PDF tab (<leader>q)",
-  mainFocusSearch:     "Main window: focus search bar (<leader>/)",
+  mainFuzzyAll:        "Main window: fuzzy picker — all items (<space>ff)",
+  mainFuzzyCollection: "Main window: fuzzy picker — current collection (<space>fb)",
+  mainNotesLayout:     "Main window: open notes layout (<space>n)",
+  mainFocusTree:       "Main window: focus collection tree (<space>e)",
+  mainFocusLeft:       "Main window: focus collection tree (<space>wh)",
+  mainFocusRight:      "Main window: focus detail pane (<space>wl)",
+  mainFocusItems:      "Main window: focus items list (<space>ww)",
+  mainYankCitekey:     "Main window: copy BetterBibTeX citekey (<space>yy)",
+  mainOpenPDF:         "Main window: open PDF of selected item (<space>o)",
+  mainClosePDF:        "Main window: close active PDF tab (<space>q)",
+  mainFocusSearch:     "Main window: focus search bar (<space>/)",
   mainNavDown:         "Main window: navigate down (j)",
   mainNavUp:           "Main window: navigate up (k)",
   mainNavFirst:        "Main window: go to first item (gg)",
   mainNavLast:         "Main window: go to last item (G)",
-  mainPrevTab:         "Main window / reader: previous tab (J)",
-  mainNextTab:         "Main window / reader: next tab (K)",
   mainActivate:        "Main window: open PDF of selected item (Enter)",
+  mainTabPick:         "Main window: tab picker (<space>bj)",
+  mainPrevTab:         "Main window: switch to previous tab (J)",
+  mainNextTab:         "Main window: switch to next tab (K)",
+  mainColoredTag1:     "Main window: toggle Zotero colored tag 1 (t1)",
+  mainColoredTag2:     "Main window: toggle Zotero colored tag 2 (t2)",
+  mainColoredTag3:     "Main window: toggle Zotero colored tag 3 (t3)",
+  mainColoredTag4:     "Main window: toggle Zotero colored tag 4 (t4)",
+  mainColoredTag5:     "Main window: toggle Zotero colored tag 5 (t5)",
+  mainColoredTag6:     "Main window: toggle Zotero colored tag 6 (t6)",
+  mainColoredTag7:     "Main window: toggle Zotero colored tag 7 (t7)",
+  mainColoredTag8:     "Main window: toggle Zotero colored tag 8 (t8)",
+  mainColoredTag9:     "Main window: toggle Zotero colored tag 9 (t9)",
+  mainColoredTagClear: "Main window: remove all colored tags from selection (t0)",
+  mainTreeToggle:      "Main window: toggle expand/collapse collection (za)",
+  mainTreeOpenOnly:    "Main window: expand collection only (zo)",
+  mainTreeCloseOnly:   "Main window: collapse collection only (zc)",
+  mainTreeExpand:      "Main window: expand collection or enter item list (l)",
+  mainTreeCollapse:    "Main window: collapse collection or move to parent (h)",
+  mainTreeParent:      "Main window: jump to parent collection (Backspace)",
+  mainTreeExpandAll:   "Main window: expand all collections (R)",
+  mainTreeCollapseAll: "Main window: collapse all collections (M)",
+  // Reader split view / outline
+  focusReaderSplitLeft:   "Reader: focus left split pane (or toggle in horizontal split)",
+  focusReaderSplitDown:   "Reader: focus lower split pane (or toggle in vertical split)",
+  focusReaderSplitUp:     "Reader: focus upper split pane (or toggle in vertical split)",
+  focusReaderSplitRight:  "Reader: focus right split pane (or toggle in horizontal split)",
+  toggleReaderSplitHorizontal: "Reader: toggle horizontal split (<space>-)",
+  toggleReaderSplitVertical:   "Reader: toggle vertical split (<space>|)",
+  toggleReaderSpread:       "Reader: toggle single/two-page view (<space>s)",
+  toggleReaderSpreadParity: "Reader: switch odd/even page pairing (<space>S)",
+  setReaderSinglePage:      "Reader: use single-page view",
+  setReaderOddSpread:       "Reader: pair pages starting with odd pages (1–2, 3–4)",
+  setReaderEvenSpread:      "Reader: pair pages starting with even pages (1, 2–3, 4–5)",
+  toggleReaderSidebarOutline:  "Reader: toggle outline explorer overlay (<space>e)",
+  focusReaderSidebar:          "Reader: focus or reopen outline explorer overlay",
+  toggleMarksExplorer:         "Reader: toggle marks explorer overlay (<space>m)",
 };
 
 const ZV_ALL_ACTIONS = Object.keys(ZV_ACTION_LABELS).sort();
 
-// Currently configured leader key (updated by _zvInit)
-var _zvLeader = ' ';
+const ZV_SCROLL_DEFAULTS = {
+  mode: 'follow',
+  scrollStep: 60,
+  smoothFollowSpeed: 2000,
+  smoothInitialSpeed: 2000,
+  smoothMaxSpeed: 2000,
+  smoothAcceleration: 2600,
+  smoothDeceleration: 4200,
+  smoothStopOnRelease: false,
+};
 
-// ── DOM init (retry until elements appear) ────────────────────────────────────
+// True when the pref key exists at all (regardless of value) — used to
+// distinguish "never set" from "explicitly set" during legacy migration.
+function _zvHasPref(key) {
+  try {
+    return _zvPrefs().getPrefType(ZV_PREFIX + key) !== 0;
+  } catch (_) {
+    return false;
+  }
+}
 
-var _zvRetries = 0;
+function _zvClampInt(value, fallback, min, max) {
+  const n = parseInt(value, 10);
+  if (Number.isNaN(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function _zvFlashStatus(el, text, color) {
+  if (!el) return;
+  el.textContent = text;
+  if (color) el.style.color = color;
+  window.setTimeout(() => { el.textContent = ""; }, 1800);
+}
+
+// XUL <checkbox> fires neither "change" nor "input": state changes arrive as
+// "command" (click path) and "CheckboxStateChange" (checked setter — covers
+// keyboard and programmatic toggles). Bind both, plus click, deduped by the
+// last seen value so saving happens exactly once per toggle.
+function _zvBindCheckbox(cb, onChange) {
+  let last = cb.checked;
+  const handler = () => {
+    if (cb.checked === last) return;
+    last = cb.checked;
+    onChange(cb.checked);
+  };
+  cb.addEventListener("command", handler);
+  cb.addEventListener("CheckboxStateChange", handler);
+  cb.addEventListener("click", handler);
+}
+
+// Bind a checkbox to a pref key and flash "Saved!" feedback on toggle.
+function _zvSaveCheckbox(cb, key, statusEl) {
+  _zvBindCheckbox(cb, (value) => {
+    _zvSet(key, value);
+    _zvFlashStatus(statusEl, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
+  });
+}
+
+// ── DOM init ─────────────────────────────────────────────────────────────────
+// Zotero loads pane scripts BEFORE inserting the pane markup (see _loadPane()
+// in Zotero's preferences.js), so _zvInit() must wait for the pane elements.
+// A fixed retry budget silently kills the whole pane if the first insertion is
+// slow (e.g. right after install), so the wait is unbounded: exponential
+// backoff capped at 1s, plus a MutationObserver that wakes up the moment the
+// markup lands.
+
+var _zvInitTries = 0;
+var _zvInitStarted = 0;
+var _zvInitObserver = null;
+var _zvLogTS = 0;
+
+// Append a diagnostic line to <profile>/zv-startup.log (same file bootstrap.js
+// uses) and mirror it to Zotero.debug.
+function _zvLog(msg) {
+  try { Zotero.debug('[ZoteroVim] [prefs] ' + msg); } catch (_) {}
+  try {
+    if (!_zvLogTS) _zvLogTS = Date.now();
+    const dir = (typeof Zotero.getProfileDirectory === 'function')
+      ? Zotero.getProfileDirectory()
+      : Components.classes['@mozilla.org/file/directory_service;1']
+          .getService(Components.interfaces.nsIProperties)
+          .get('ProfD', Components.interfaces.nsIFile);
+    const file = dir.clone();
+    file.append('zv-startup.log');
+    const stream = Components.classes['@mozilla.org/network/file-output-stream;1']
+      .createInstance(Components.interfaces.nsIFileOutputStream);
+    stream.init(file, 0x02 | 0x08 | 0x10, 0o600, 0);
+    const line = (Date.now() - _zvLogTS) + 'ms  [prefs] ' + msg + '\n';
+    stream.write(line, line.length);
+    stream.close();
+  } catch (_) {}
+}
+
+// Run one init section in isolation so a single failure can't kill the pane.
+function _zvSection(name, fn) {
+  try {
+    fn();
+    _zvLog('section "' + name + '" wired');
+  } catch (e) {
+    _zvLog('section "' + name + '" FAILED: ' + e);
+    if (e && e.stack) _zvLog(e.stack);
+  }
+}
+
+function _zvScheduleInit() {
+  // 50ms → 100ms → 200ms → 400ms → 800ms → 1000ms (capped), forever.
+  const delay = Math.min(1000, 50 * Math.pow(2, Math.min(5, _zvInitTries++)));
+  window.setTimeout(_zvInit, delay);
+}
+
+// Wake up the moment the pane markup is inserted into the prefs document.
+function _zvWatchForPane() {
+  try {
+    if (_zvInitObserver) return;
+    _zvInitObserver = new MutationObserver(() => _zvInit());
+    _zvInitObserver.observe(document.documentElement, { childList: true, subtree: true });
+  } catch (_) {}
+}
 
 function _zvInit() {
   const scrollInput = document.getElementById("zv-scroll-step");
   if (!scrollInput) {
-    if (++_zvRetries <= 40) {
-      window.setTimeout(_zvInit, 50);
-    }
+    _zvScheduleInit();
     return;
   }
   if (scrollInput._zvInited) return;
   scrollInput._zvInited = true;
+  if (!_zvInitStarted) _zvInitStarted = Date.now();
+  const lang = ZV_I18N_CURRENT_LANG();
+
+  _zvSection("language", () => {
+    const langSelect = document.getElementById("zv-language");
+    if (langSelect) {
+      langSelect.value = lang;
+      langSelect.addEventListener("command", () => {
+        const next = langSelect.value === "zh-CN" ? "zh-CN" : "en";
+        _zvSet("language", next);
+        ZV_I18N_APPLY(document, next);
+        // Relabel in place: duplicate/invalid rows are still unsaved edits.
+        const tbody = document.getElementById("zv-bindings-body");
+        for (const option of tbody?.querySelectorAll("option") || []) {
+          if (ZV_ACTION_LABELS[option.value]) {
+            option.textContent = ZV_I18N_ACTION(option.value, next) || option.value;
+          }
+        }
+        for (const button of tbody?.querySelectorAll(".zv-unbind-button") || []) {
+          button.title = ZV_I18N_STR("zv.bindings.unbind", next);
+        }
+        _zvReadTable();
+      });
+    }
+    ZV_I18N_APPLY(document, lang);
+  });
 
   // ── Modes ──────────────────────────────────────────────────────────────────
-  const visualCb = document.getElementById("zv-visual-enabled");
-  const cursorCb = document.getElementById("zv-cursor-enabled");
-  const insertCb = document.getElementById("zv-insert-enabled");
+  _zvSection("modes", () => {
+    const visualCb = document.getElementById("zv-visual-enabled");
+    const cursorCb = document.getElementById("zv-cursor-enabled");
+    const insertCb = document.getElementById("zv-insert-enabled");
+    const noteEditorCb = document.getElementById("zv-note-editor-enabled");
+    const noteNumbersCb = document.getElementById("zv-note-line-numbers");
+    const readerProgressSelect = document.getElementById("zv-reader-progress");
+    const modesStatus = document.getElementById("zv-modes-status");
 
-  if (visualCb) {
-    visualCb.checked = _zvGet("mode.visual.enabled", true);
-    visualCb.addEventListener("change", () => _zvSet("mode.visual.enabled", visualCb.checked));
-  }
-  if (cursorCb) {
-    cursorCb.checked = _zvGet("mode.cursor.enabled", true);
-    cursorCb.addEventListener("change", () => _zvSet("mode.cursor.enabled", cursorCb.checked));
-  }
-  if (insertCb) {
-    insertCb.checked = _zvGet("mode.insert.enabled", true);
-    insertCb.addEventListener("change", () => _zvSet("mode.insert.enabled", insertCb.checked));
-  }
-
-  // ── Library pane ─────────────────────────────────────────────────────────────
-  const countPrefixCb = document.getElementById("zv-main-count-prefix");
-  if (countPrefixCb) {
-    countPrefixCb.checked = _zvGet("mainCountPrefix", true);
-    // XUL <checkbox> fires `command` on click; plain HTML would fire `change`.
-    // Listen for both so the pref persists regardless of element type.
-    const saveCountPrefix = () => _zvSet("mainCountPrefix", countPrefixCb.checked);
-    countPrefixCb.addEventListener("command", saveCountPrefix);
-    countPrefixCb.addEventListener("change", saveCountPrefix);
-  }
-
-  // ── Leader key ─────────────────────────────────────────────────────────────
-  const leaderSelect = document.getElementById("zv-leader-key");
-  const leaderMap = { '<space>': ' ', ',': ',', ';': ';', '\\': '\\' };
-  if (leaderSelect) {
-    const saved = _zvGet("leaderKey", " ");
-    const allowed = { ' ': '<space>', ',': ',', ';': ';', '\\': '\\' };
-    const display = allowed[saved] || '<space>';
-    // XUL <menulist> selects by setting .value; this also works for <select>.
-    leaderSelect.value = display;
-    // XUL <menulist> fires `command` on selection; HTML <select> fires `change`.
-    // Listen for both so the pref persists regardless of element type.
-    const saveLeader = () => {
-      const v = leaderSelect.value;
-      _zvLeader = leaderMap[v] || ' ';
-      _zvSet("leaderKey", _zvLeader);
-      // Re-render table so existing bindings reflect the new leader symbol
-      _zvRenderTable(_zvReadTable());
-    };
-    leaderSelect.addEventListener("command", saveLeader);
-    leaderSelect.addEventListener("change", saveLeader);
-    // Set initial _zvLeader from saved value
-    _zvLeader = leaderMap[display] || ' ';
-  }
-
-  // ── Scroll step ────────────────────────────────────────────────────────────
-  scrollInput.value = _zvGet("scrollStep", 60);
-  scrollInput.addEventListener("change", () => {
-    const v = parseInt(scrollInput.value, 10);
-    if (v >= 10 && v <= 500) _zvSet("scrollStep", v);
+    if (visualCb) {
+      visualCb.checked = _zvGet("mode.visual.enabled", true);
+      _zvSaveCheckbox(visualCb, "mode.visual.enabled", modesStatus);
+    }
+    if (cursorCb) {
+      cursorCb.checked = _zvGet("mode.cursor.enabled", true);
+      _zvSaveCheckbox(cursorCb, "mode.cursor.enabled", modesStatus);
+    }
+    if (insertCb) {
+      insertCb.checked = _zvGet("mode.insert.enabled", true);
+      _zvSaveCheckbox(insertCb, "mode.insert.enabled", modesStatus);
+    }
+    if (noteEditorCb) {
+      noteEditorCb.checked = _zvGet("noteEditor.enabled", true);
+      _zvSaveCheckbox(noteEditorCb, "noteEditor.enabled", modesStatus);
+    }
+    if (noteNumbersCb) {
+      noteNumbersCb.checked = _zvGet("noteEditor.lineNumbers", true);
+      _zvSaveCheckbox(noteNumbersCb, "noteEditor.lineNumbers", modesStatus);
+    }
+    if (readerProgressSelect) {
+      const progress = _zvGet("reader.progress", "transient");
+      readerProgressSelect.value = ["off", "transient", "always"].includes(progress)
+        ? progress : "transient";
+      readerProgressSelect.addEventListener("command", () => {
+        _zvSet("reader.progress", readerProgressSelect.value);
+        _zvFlashStatus(
+          modesStatus,
+          ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()),
+          "#5FB236"
+        );
+      });
+    }
   });
 
-  // ── Smooth scroll ──────────────────────────────────────────────────────────
-  const scrollModeSelect = document.getElementById("zv-scroll-mode");
-  if (scrollModeSelect) {
-    scrollModeSelect.value = _zvGet("scroll.mode", "constant");
-    const saveScrollMode = () => _zvSet("scroll.mode", scrollModeSelect.value);
-    scrollModeSelect.addEventListener("command", saveScrollMode);
-    scrollModeSelect.addEventListener("change", saveScrollMode);
-  }
-  const smoothInitialInput = document.getElementById("zv-smooth-initial-speed");
-  if (smoothInitialInput) {
-    smoothInitialInput.value = _zvGet("smoothScroll.initialSpeed", 800);
-    smoothInitialInput.addEventListener("change", () => {
-      const v = parseInt(smoothInitialInput.value, 10);
-      if (v >= 100 && v <= 10000) _zvSet("smoothScroll.initialSpeed", v);
-    });
-  }
-  const smoothMaxInput = document.getElementById("zv-smooth-max-speed");
-  if (smoothMaxInput) {
-    smoothMaxInput.value = _zvGet("smoothScroll.maxSpeed", 1600);
-    smoothMaxInput.addEventListener("change", () => {
-      const v = parseInt(smoothMaxInput.value, 10);
-      if (v >= 100 && v <= 20000) _zvSet("smoothScroll.maxSpeed", v);
-    });
-  }
-  const smoothAccelInput = document.getElementById("zv-smooth-acceleration");
-  if (smoothAccelInput) {
-    smoothAccelInput.value = _zvGet("smoothScroll.acceleration", 1200);
-    smoothAccelInput.addEventListener("change", () => {
-      const v = parseInt(smoothAccelInput.value, 10);
-      if (v >= 0 && v <= 10000) _zvSet("smoothScroll.acceleration", v);
-    });
-  }
-  const smoothDecelInput = document.getElementById("zv-smooth-deceleration");
-  if (smoothDecelInput) {
-    smoothDecelInput.value = _zvGet("smoothScroll.deceleration", 2400);
-    smoothDecelInput.addEventListener("change", () => {
-      const v = parseInt(smoothDecelInput.value, 10);
-      if (v >= 0 && v <= 10000) _zvSet("smoothScroll.deceleration", v);
-    });
-  }
-  const smoothStopCb = document.getElementById("zv-smooth-stop-on-release");
-  if (smoothStopCb) {
-    smoothStopCb.checked = _zvGet("smoothScroll.stopOnRelease", true);
-    const saveStop = () => _zvSet("smoothScroll.stopOnRelease", smoothStopCb.checked);
-    smoothStopCb.addEventListener("command", saveStop);
-    smoothStopCb.addEventListener("change", saveStop);
-  }
+  // ── Marks ──────────────────────────────────────────────────────────────────
+  _zvSection("marks", () => {
+    const marksPersistCb = document.getElementById("zv-marks-persist-enabled");
+    const marksStatus = document.getElementById("zv-marks-config-status");
+    if (marksPersistCb) {
+      marksPersistCb.checked = _zvGet("marks.persist", false);
+      _zvSaveCheckbox(marksPersistCb, "marks.persist", marksStatus);
+    }
+  });
 
-  // ── Hint timeout ───────────────────────────────────────────────────────────
-  const hintTimeoutInput = document.getElementById("zv-hint-timeout");
-  if (hintTimeoutInput) {
-    hintTimeoutInput.value = _zvGet("hintTimeout", 800);
-    hintTimeoutInput.addEventListener("change", () => {
-      const v = parseInt(hintTimeoutInput.value, 10);
-      if (v >= 200 && v <= 5000) _zvSet("hintTimeout", v);
-    });
-  }
+  // ── Scroll ─────────────────────────────────────────────────────────────────
+  _zvSection("scroll", () => {
+    const modeSelect = document.getElementById("zv-scroll-mode");
+    const followSpeedInput = document.getElementById("zv-smooth-follow-speed");
+    const initialSpeedInput = document.getElementById("zv-smooth-initial-speed");
+    const maxSpeedInput = document.getElementById("zv-smooth-max-speed");
+    const accelInput = document.getElementById("zv-smooth-accel");
+    const decelInput = document.getElementById("zv-smooth-decel");
+    const stopOnReleaseCb = document.getElementById("zv-smooth-stop-on-release");
+    const scrollStatus = document.getElementById("zv-scroll-config-status");
+    const stepRow = document.getElementById("zv-scroll-step-row");
+    const followRow = document.getElementById("zv-scroll-follow-row");
+    const trapezoidBlock = document.getElementById("zv-scroll-trapezoid-block");
 
-  // ── Visual hint granularity ────────────────────────────────────────────────
-  const granularitySelect = document.getElementById("zv-visual-hint-granularity");
-  if (granularitySelect) {
-    const saved = _zvGet("visualHintGranularity", "sentence");
-    granularitySelect.value = saved;
-    const saveGranularity = () => _zvSet("visualHintGranularity", granularitySelect.value);
-    granularitySelect.addEventListener("command", saveGranularity);
-    granularitySelect.addEventListener("change", saveGranularity);
-  }
+    // Legacy migration: no scroll.mode yet → honor an explicitly set old
+    // smoothScroll bool (true → trapezoid, false → step); otherwise use the
+    // default mode.
+    const savedMode = _zvGet("scroll.mode", "");
+    const mode = (savedMode === "step" || savedMode === "follow" || savedMode === "trapezoid")
+      ? savedMode
+      : (_zvHasPref("smoothScroll")
+          ? (_zvGet("smoothScroll", true) ? "trapezoid" : "step")
+          : ZV_SCROLL_DEFAULTS.mode);
 
-  // ── Max visual hints ─────────────────────────────────────────────────────────
-  const maxHintsInput = document.getElementById("zv-max-visual-hints");
-  if (maxHintsInput) {
-    maxHintsInput.value = _zvGet("maxVisualHints", 100);
-    maxHintsInput.addEventListener("change", () => {
-      const v = parseInt(maxHintsInput.value, 10);
-      if (v >= 10 && v <= 500) _zvSet("maxVisualHints", v);
-    });
-  }
+    scrollInput.value = _zvGet("scrollStep", ZV_SCROLL_DEFAULTS.scrollStep);
+    if (modeSelect) modeSelect.value = mode;
+    if (followSpeedInput) {
+      followSpeedInput.value = _zvGet("smoothScroll.followSpeed", ZV_SCROLL_DEFAULTS.smoothFollowSpeed);
+    }
+    if (initialSpeedInput) {
+      initialSpeedInput.value = _zvGet("smoothScroll.initialSpeed", ZV_SCROLL_DEFAULTS.smoothInitialSpeed);
+    }
+    if (maxSpeedInput) {
+      maxSpeedInput.value = _zvGet("smoothScroll.maxSpeed", ZV_SCROLL_DEFAULTS.smoothMaxSpeed);
+    }
+    if (accelInput) {
+      accelInput.value = _zvGet("smoothScroll.acceleration", ZV_SCROLL_DEFAULTS.smoothAcceleration);
+    }
+    if (decelInput) {
+      decelInput.value = _zvGet("smoothScroll.deceleration", ZV_SCROLL_DEFAULTS.smoothDeceleration);
+    }
+    if (stopOnReleaseCb) {
+      stopOnReleaseCb.checked = _zvGet("smoothScroll.stopOnRelease", ZV_SCROLL_DEFAULTS.smoothStopOnRelease);
+    }
+
+    // Show only the parameter group of the active mode.
+    const updateModeUI = () => {
+      const m = modeSelect ? modeSelect.value : mode;
+      if (stepRow) stepRow.hidden = m !== "step";
+      if (followRow) followRow.hidden = m !== "follow";
+      if (trapezoidBlock) trapezoidBlock.hidden = m !== "trapezoid";
+    };
+
+    // Scroll settings save automatically on change; numeric inputs are clamped
+    // on "change" (fires on blur / Enter), so typing is never interrupted.
+    const saveScrollConfig = () => {
+      const scrollStep = _zvClampInt(scrollInput.value, ZV_SCROLL_DEFAULTS.scrollStep, 10, 500);
+      const followSpeed = _zvClampInt(followSpeedInput?.value, ZV_SCROLL_DEFAULTS.smoothFollowSpeed, 100, 6000);
+      const initialSpeed = _zvClampInt(initialSpeedInput?.value, ZV_SCROLL_DEFAULTS.smoothInitialSpeed, 50, 2000);
+      const maxSpeed = _zvClampInt(maxSpeedInput?.value, ZV_SCROLL_DEFAULTS.smoothMaxSpeed, 100, 6000);
+      const acceleration = _zvClampInt(accelInput?.value, ZV_SCROLL_DEFAULTS.smoothAcceleration, 100, 10000);
+      const deceleration = _zvClampInt(decelInput?.value, ZV_SCROLL_DEFAULTS.smoothDeceleration, 100, 12000);
+      const finalMaxSpeed = Math.max(maxSpeed, initialSpeed);
+
+      scrollInput.value = scrollStep;
+      if (followSpeedInput) followSpeedInput.value = followSpeed;
+      if (initialSpeedInput) initialSpeedInput.value = initialSpeed;
+      if (maxSpeedInput) maxSpeedInput.value = finalMaxSpeed;
+      if (accelInput) accelInput.value = acceleration;
+      if (decelInput) decelInput.value = deceleration;
+
+      _zvSet("scrollStep", scrollStep);
+      _zvSet("smoothScroll.followSpeed", followSpeed);
+      _zvSet("smoothScroll.initialSpeed", initialSpeed);
+      _zvSet("smoothScroll.maxSpeed", finalMaxSpeed);
+      _zvSet("smoothScroll.acceleration", acceleration);
+      _zvSet("smoothScroll.deceleration", deceleration);
+      _zvSet("smoothScroll.stopOnRelease", !!stopOnReleaseCb?.checked);
+
+      _zvFlashStatus(scrollStatus, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
+    };
+
+    updateModeUI();
+    if (modeSelect) {
+      modeSelect.addEventListener("command", () => {
+        _zvSet("scroll.mode", modeSelect.value);
+        updateModeUI();
+        _zvFlashStatus(scrollStatus, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
+      });
+    }
+    scrollInput.addEventListener("change", saveScrollConfig);
+    if (followSpeedInput) followSpeedInput.addEventListener("change", saveScrollConfig);
+    if (initialSpeedInput) initialSpeedInput.addEventListener("change", saveScrollConfig);
+    if (maxSpeedInput) maxSpeedInput.addEventListener("change", saveScrollConfig);
+    if (accelInput) accelInput.addEventListener("change", saveScrollConfig);
+    if (decelInput) decelInput.addEventListener("change", saveScrollConfig);
+    if (stopOnReleaseCb) _zvSaveCheckbox(stopOnReleaseCb, "smoothScroll.stopOnRelease", scrollStatus);
+  });
 
   // ── Default highlight colour ───────────────────────────────────────────────
-  const colorSelect = document.getElementById("zv-default-color");
-  if (colorSelect) {
-    const saved = _zvGet("defaultHighlightColor", "yellow");
-    colorSelect.value = saved;
-    const saveColor = () => _zvSet("defaultHighlightColor", colorSelect.value);
-    colorSelect.addEventListener("command", saveColor);
-    colorSelect.addEventListener("change", saveColor);
-  }
-
-  // ── Keybindings table ──────────────────────────────────────────────────────
-  let currentBindings = {};
-  try {
-    const raw = _zvGet("bindings", "");
-    currentBindings = raw ? Object.assign({}, ZV_DEFAULT_BINDINGS, JSON.parse(raw))
-                           : Object.assign({}, ZV_DEFAULT_BINDINGS);
-  } catch (_) {
-    currentBindings = Object.assign({}, ZV_DEFAULT_BINDINGS);
-  }
-
-  _zvRenderTable(currentBindings);
-
-  const addBtn   = document.getElementById("zv-add-binding");
-  const resetBtn = document.getElementById("zv-reset-bindings");
-
-  if (addBtn)   addBtn.addEventListener("click",   _zvAddRow);
-  if (resetBtn) resetBtn.addEventListener("click", () => {
-    _zvRenderTable(ZV_DEFAULT_BINDINGS);
-    _zvSaveBindings();
+  _zvSection("colour", () => {
+    const colorSelect = document.getElementById("zv-default-color");
+    const colorStatus = document.getElementById("zv-default-color-status");
+    if (colorSelect) {
+      colorSelect.value = _zvGet("defaultHighlightColor", "yellow");
+      colorSelect.addEventListener("command", () => {
+        _zvSet("defaultHighlightColor", colorSelect.value);
+        _zvFlashStatus(colorStatus, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
+      });
+    }
   });
 
-  // ── Remove Save button — settings are live ────────────────────────────────
-  const saveBtn    = document.getElementById("zv-save");
-  const saveStatus = document.getElementById("zv-save-status");
-  if (saveBtn) {
-    saveBtn.textContent = "Apply bindings";
-    saveBtn.addEventListener("click", () => {
+  // ── Keybindings table ──────────────────────────────────────────────────────
+  _zvSection("bindings", () => {
+    _zvRenderTable(_zvLoadBindings());
+
+    const addBtn   = document.getElementById("zv-add-binding");
+    const resetBtn = document.getElementById("zv-reset-bindings");
+
+    if (addBtn)   addBtn.addEventListener("click", _zvAddRow);
+    if (resetBtn) resetBtn.addEventListener("click", () => {
+      _zvRenderTable(ZV_DEFAULT_BINDINGS);
       _zvSaveBindings();
-      if (saveStatus) {
-        saveStatus.textContent = "Saved!";
-        window.setTimeout(() => { saveStatus.textContent = ""; }, 1500);
-      }
     });
-  }
+
+    // ── Remove Save button — settings are live ──────────────────────────────
+    const saveBtn    = document.getElementById("zv-save");
+    const saveStatus = document.getElementById("zv-save-status");
+    if (saveBtn) {
+      saveBtn.textContent = ZV_I18N_STR("zv.bindings.apply", lang);
+      saveBtn.addEventListener("click", () => {
+        if (saveStatus) saveStatus.textContent = "";
+        if (_zvSaveBindings() && saveStatus) {
+          _zvFlashStatus(saveStatus, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
+        }
+      });
+    }
+  });
+
+  try { _zvInitObserver?.disconnect(); } catch (_) {}
+  _zvLog('prefs init complete in ' + (Date.now() - _zvInitStarted) + 'ms ('
+         + (_zvInitTries + 1) + ' attempts)');
 }
 
 // ── Table helpers ─────────────────────────────────────────────────────────────
 
+// Match ZoteroVim.getBindings: null suppresses a default; strings are overrides.
+function _zvLoadBindings() {
+  const bindings = Object.assign({}, ZV_DEFAULT_BINDINGS);
+  try {
+    const saved = JSON.parse(_zvGet("bindings", "") || "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      for (const [key, action] of Object.entries(saved)) {
+        if (action === null) delete bindings[key];
+        else if (typeof action === "string" && action) bindings[key] = action;
+      }
+    }
+  } catch (_) {}
+  return bindings;
+}
+
 function _zvBindingsToRows(bindings) {
-  const modeOrder = { normal: 0, cursor: 1, visual: 2, insert: 3, main: 4 };
+  const modeOrder = { normal: 0, visual: 1, cursor: 2, insert: 3, main: 4 };
   return Object.entries(bindings)
     .map(([full, action]) => {
       const colon = full.indexOf(":");
@@ -507,28 +732,17 @@ function _zvBindingsToRows(bindings) {
     });
 }
 
-// Convert a stored key to a display string, replacing the actual leader
-// character with the "<leader>" placeholder.
+// Convert a stored key (e.g. " ff") to a display string (e.g. "<space>ff").
 function _zvKeyToDisplay(key) {
-  if (key.startsWith(_zvLeader) && _zvLeader !== '') {
-    return '<leader>' + key.slice(_zvLeader.length);
-  }
-  return key;
+  return key.replace(/ /g, "<space>");
 }
-// Convert a display string back to a stored key.  If the user typed the
-// literal leader character (e.g. actual space + "ff") we normalise it to
-// the "<leader>" placeholder so bindings stay portable across leader changes.
+// Convert a display string back to a stored key.
 function _zvKeyFromDisplay(display) {
-  if (display.startsWith('<leader>')) {
-    return display; // already normalised
-  }
-  if (display.startsWith(_zvLeader) && _zvLeader !== '') {
-    return '<leader>' + display.slice(_zvLeader.length);
-  }
-  return display;
+  return display.replace(/<space>/g, " ");
 }
 
 function _zvMakeRow(mode, key, action, isNew) {
+  const lang = ZV_I18N_CURRENT_LANG();
   const tr = document.createElement("tr");
   tr.style.borderBottom = "1px solid #eee";
   tr.dataset.mode = mode || "normal";   // CSS [data-mode=...] handles colouring
@@ -540,7 +754,7 @@ function _zvMakeRow(mode, key, action, isNew) {
   if (isNew) {
     const modeSel = document.createElement("select");
     modeSel.style.cssText = "padding:2px 4px;font-family:monospace;";
-    for (const m of ["normal", "cursor", "visual", "insert", "main"]) {
+    for (const m of ["normal", "visual", "cursor", "insert", "main"]) {
       const o = document.createElement("option");
       o.value = m; o.textContent = m;
       if (m === mode) o.selected = true;
@@ -548,6 +762,7 @@ function _zvMakeRow(mode, key, action, isNew) {
     }
     modeSel.addEventListener("change", () => {
       tr.dataset.mode = modeSel.value;   // CSS re-colours via [data-mode]
+      _zvReadTable();
     });
     tdMode.appendChild(modeSel);
     tr.dataset.newRow = "1";
@@ -561,9 +776,14 @@ function _zvMakeRow(mode, key, action, isNew) {
   tdKey.style.cssText = "padding:5px 10px;";
   const keyInput = document.createElement("input");
   keyInput.type  = "text";
-  keyInput.value = _zvKeyToDisplay(key);   // " ff" → "<leader>ff" (or keep <leader>)
+  keyInput.value = _zvKeyToDisplay(key);   // ' ff' → '<space>ff'
   keyInput.style.cssText = "font-family:monospace;width:120px;padding:2px 4px;";
+  keyInput.addEventListener("input", _zvReadTable);
   tdKey.appendChild(keyInput);
+  const error = document.createElement("small");
+  error.className = "zv-binding-error";
+  error.style.cssText = "display:block;max-width:240px;";
+  tdKey.appendChild(error);
   tr.appendChild(tdKey);
 
   // Action cell
@@ -571,9 +791,10 @@ function _zvMakeRow(mode, key, action, isNew) {
   tdAct.style.cssText = "padding:5px 10px;";
   const actSel  = document.createElement("select");
   actSel.style.cssText = "width:100%;padding:2px 4px;";
+  actSel.addEventListener("change", _zvReadTable);
   for (const a of ZV_ALL_ACTIONS) {
     const o = document.createElement("option");
-    o.value = a; o.textContent = ZV_ACTION_LABELS[a] || a;
+    o.value = a; o.textContent = ZV_I18N_ACTION(a, lang) || a;
     if (a === action) o.selected = true;
     actSel.appendChild(o);
   }
@@ -585,8 +806,10 @@ function _zvMakeRow(mode, key, action, isNew) {
   tdDel.style.cssText = "padding:5px 6px;text-align:center;";
   const delBtn = document.createElement("button");
   delBtn.textContent = "×";
+  delBtn.className = "zv-unbind-button";
+  delBtn.title = ZV_I18N_STR("zv.bindings.unbind", lang);
   delBtn.style.cssText = "cursor:pointer;padding:0 6px;font-size:1.1em;background:none;border:1px solid #ccc;border-radius:3px;";
-  delBtn.addEventListener("click", () => tr.remove());
+  delBtn.addEventListener("click", () => { tr.remove(); _zvReadTable(); });
   tdDel.appendChild(delBtn);
   tr.appendChild(tdDel);
 
@@ -600,18 +823,53 @@ function _zvRenderTable(bindings) {
   for (const { mode, key, action } of _zvBindingsToRows(bindings)) {
     tbody.appendChild(_zvMakeRow(mode, key, action, false));
   }
+  _zvReadTable();
 }
 
 function _zvAddRow() {
   const tbody = document.getElementById("zv-bindings-body");
   if (!tbody) return;
   tbody.appendChild(_zvMakeRow("normal", "", "scrollDown", true));
+  _zvReadTable();
+}
+
+/** Validate the notation actually emitted by _keyString, without changing case. */
+function _zvBindingKeyError(mode, key) {
+  if (!key) return "zv.bindings.error.empty";
+  const withoutLeader = key.startsWith(" ") ? key.slice(1) : key;
+  const modifierSpace = /^(?:ctrl\+)?(?:alt\+)? $/.test(key);
+  if (/[<>]/.test(key) || (/\s/.test(withoutLeader) && !modifierSpace)) {
+    return "zv.bindings.error.key";
+  }
+  if (["normal", "cursor", "main"].includes(mode) && /^[1-9]/.test(key)) {
+    return "zv.bindings.error.count";
+  }
+  const named = /^(?:enter|return|escape|tab|backspace|delete|home|end|pageup|pagedown|insert|arrowleft|arrowright|arrowup|arrowdown|f(?:[1-9]|1\d|2[0-4]))$/;
+  const modified = /^(?:ctrl\+)?(?:alt\+)?(.+)$/.exec(key);
+  const hasModifier = /^(?:ctrl|alt|shift|meta|cmd|control)\+/i.test(key);
+  if (hasModifier) {
+    const base = modified?.[1] || "";
+    if (!/^(?:ctrl\+|alt\+)/.test(key)
+        || !base || /^(?:shift|meta|cmd|control|ctrl|alt)\+/i.test(base)
+        || (mode === "insert" && !(Array.from(base).length === 1 || named.test(base)))) {
+      return "zv.bindings.error.key";
+    }
+  }
+  if (/^(?:control|alt|meta|shift|capslock|dead|unidentified|space)$/i.test(key)) {
+    return "zv.bindings.error.key";
+  }
+  if (mode === "insert" && !hasModifier && Array.from(key).length !== 1 && !named.test(key)) {
+    return "zv.bindings.error.insert";
+  }
+  return "";
 }
 
 function _zvReadTable() {
   const tbody  = document.getElementById("zv-bindings-body");
   const result = {};
-  if (!tbody) return result;
+  if (!tbody) return null;
+  const rows = [];
+  const seen = new Map();
   for (const tr of tbody.querySelectorAll("tr")) {
     const keyInput = tr.querySelector("input");
     const actSel   = tr.querySelectorAll("select")[tr.dataset.newRow ? 1 : 0];
@@ -619,23 +877,52 @@ function _zvReadTable() {
     const modeTd   = tr.querySelector("td:first-child");
 
     const mode   = modeSel ? modeSel.value : (modeTd?.textContent.trim().toLowerCase() || "");
-    // Convert display form back to stored form.  If the user typed the literal
-    // leader character (e.g. actual space + "ff") we normalise it to the
-    // "<leader>" placeholder so bindings stay portable across leader changes.
-    const rawKey = keyInput ? _zvKeyFromDisplay(keyInput.value).replace(/\s+$/, "") : "";
-    const key    = rawKey;   // keep original case from input
+    const key = keyInput ? _zvKeyFromDisplay(keyInput.value) : "";
     const action = actSel  ? actSel.value : "";
-
-    if (mode && key && action) result[mode + ":" + key] = action;
+    const row = { tr, keyInput, error: _zvBindingKeyError(mode, key) };
+    if (!["normal", "visual", "cursor", "insert", "main"].includes(mode)
+        || !ZV_ALL_ACTIONS.includes(action)) row.error = "zv.bindings.error.key";
+    const full = mode + ":" + key;
+    if (seen.has(full)) {
+      row.error = "zv.bindings.error.duplicate";
+      seen.get(full).error = row.error;
+    } else seen.set(full, row);
+    rows.push(row);
+    result[full] = action;
   }
-  return result;
+  const lang = ZV_I18N_CURRENT_LANG();
+  for (const row of rows) {
+    const message = row.error ? ZV_I18N_STR(row.error, lang) : "";
+    row.keyInput?.setAttribute("aria-invalid", row.error ? "true" : "false");
+    const label = row.tr.querySelector(".zv-binding-error");
+    if (label) label.textContent = message;
+  }
+  const invalid = rows.some(row => row.error);
+  const status = document.getElementById("zv-bindings-status");
+  if (status) status.textContent = invalid
+    ? ZV_I18N_STR("zv.bindings.error.summary", lang) : "";
+  // An invalid table never overwrites the last working configuration.
+  return invalid ? null : result;
 }
 
 function _zvSaveBindings() {
   const bindings = _zvReadTable();
-  const isDefault = JSON.stringify(bindings) === JSON.stringify(ZV_DEFAULT_BINDINGS);
-  _zvSet("bindings", isDefault ? "" : JSON.stringify(bindings));
+  if (!bindings) return false;
+  const overrides = {};
+  for (const key of Object.keys(ZV_DEFAULT_BINDINGS)) {
+    if (!Object.prototype.hasOwnProperty.call(bindings, key)) overrides[key] = null;
+  }
+  for (const [key, action] of Object.entries(bindings)) {
+    if (action !== ZV_DEFAULT_BINDINGS[key]) overrides[key] = action;
+  }
+  const saved = _zvSet("bindings", Object.keys(overrides).length ? JSON.stringify(overrides) : "");
+  if (!saved) {
+    const status = document.getElementById("zv-bindings-status");
+    if (status) status.textContent = ZV_I18N_STR("zv.bindings.error.save", ZV_I18N_CURRENT_LANG());
+  }
+  return saved;
 }
 
 // Boot
 _zvInit();
+_zvWatchForPane();

@@ -1,25 +1,25 @@
 {
   "manifest_version": 2,
-  "name": "Zotero Vim",
-  "version": "1.0.1",
-  "description": "Vim-like keybindings for the Zotero PDF reader. Navigate, scroll, and annotate with keyboard shortcuts inspired by Tridactyl/Vim.",
-  "author": "Alex Fink",
-  "homepage_url": "https://codeberg.org/alexfink/zotero-vim",
+  "name": "Zotero Vim Plus",
+  "version": "1.10.0",
+  "description": "Vim-like keybindings for the Zotero PDF reader and note editors. Navigate, annotate, search and edit rich-text notes with keyboard shortcuts inspired by Vimium/Vim/LazyVim.",
+  "author": "ZorroStardust, Alex Fink(original author)",
+  "homepage_url": "https://github.com/ZorroStardust/zotero-vim-plus",
   "icons": {
-    "48": "icons/vim-48.png",
-    "96": "icons/vim-96.png"
+    "64": "icons/icon-64x64.png",
+    "128": "icons/icon-128x128.png"
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "zotero-vim@zotero-vim",
-      "update_url": "https://codeberg.org/alexfink/zotero-vim/raw/branch/main/updates.json"
+      "id": "zotero-vim-plus@zotero-vim",
+      "update_url": "https://raw.githubusercontent.com/ZorroStardust/zotero-vim-plus/main/updates.json"
     }
   },
   "applications": {
     "zotero": {
-      "id": "zotero-vim@zotero-vim",
-      "update_url": "https://codeberg.org/alexfink/zotero-vim/raw/branch/main/updates.json",
-      "strict_min_version": "7.999",
+      "id": "zotero-vim-plus@zotero-vim",
+      "update_url": "https://raw.githubusercontent.com/ZorroStardust/zotero-vim-plus/main/updates.json",
+      "strict_min_version": "7.0",
       "strict_max_version": "10.*"
     }
   }
