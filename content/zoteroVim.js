@@ -2220,6 +2220,7 @@ var ZoteroVim = {
         case 'mainClosePDF':
         case 'mainPrevTab':
         case 'mainNextTab':
+        case 'regenerateBibtexKey':
           this._delegateToMainWindow(action, count); break;
 
         case 'toggleReaderSplitHorizontal':

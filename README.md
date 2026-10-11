@@ -887,6 +887,15 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 - Note editor Vim mode can be turned on or off independently from the Preferences panel.
 - Click **Reset to defaults** to restore all bindings to their defaults.
 
+#### Plugin integrations
+
+Some actions call another plugin's public API, so you can bind plugin commands
+to keys. For example **`regenerateBibtexKey`** runs **Better BibTeX**'s
+"Regenerate BibTeX key" on the current selection (the same code path as its
+right-click menu item). It is unbound by default — add a row, pick the action
+and choose a key. If the plugin isn't installed, the action reports it and does
+nothing.
+
 The preferences pane is registered with a stable pane id, so the panel opens
 directly on the last-used section even after a restart, and its dropdowns use
 native Zotero `menulist` controls to stay reliable on every open. Init
@@ -1016,6 +1025,7 @@ failures are reported to `zv-startup.log` in the profile directory with
 | `focusReaderSplitUp` | Focus upper split pane (or toggle in vertical split) |
 | `focusReaderSplitRight` | Focus right split pane (or toggle in horizontal split) |
 | `mainActivate` | In collections, enter the item list; in items, open the selected item/PDF |
+| `regenerateBibtexKey` | Better BibTeX: regenerate the citation key for the selected items (same as BBT's right-click command) |
 | `mainTreeToggle` | Toggle expand/collapse for the selected collection |
 | `mainTreeOpenOnly` | Expand the selected collection without changing pane |
 | `mainTreeCloseOnly` | Collapse the selected collection without moving to parent |

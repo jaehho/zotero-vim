@@ -326,6 +326,7 @@ const ZV_ACTION_LABELS = {
   mainNavLast:         "Main window: go to last item (G)",
   mainActivate:        "Main window: open PDF of selected item (Enter)",
   mainYankCitation:    "Main window: copy full bibliographic reference (y)",
+  regenerateBibtexKey: "Better BibTeX: regenerate citation key for the selection",
   mainTabPick:         "Main window: tab picker (<space>bj)",
   mainPrevTab:         "Main window: switch to previous tab (J)",
   mainNextTab:         "Main window: switch to next tab (K)",

@@ -218,4 +218,25 @@ check('picker fuzzy scorer + main yank-citation are restored', () => {
   assert.equal(plugin._scoreItem({ title: 'deep work' }, ['zzz']), 0);
 });
 
+// (9) Better BibTeX integration: regenerate action calls the public API.
+check('regenerateBibtexKey calls Better BibTeX KeyManager.fill(selected)', () => {
+  const calls = [];
+  plugin._mainShowStatus = () => {};
+  context.Zotero.BetterBibTeX = {
+    KeyManager: { fill: (ids, opts) => calls.push({ ids, opts }) },
+  };
+  plugin._mainRegenerateBibtexKey({});
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].ids, 'selected');
+  assert.equal(calls[0].opts.warn, true);
+  assert.equal(calls[0].opts.replace, true);
+
+  // Missing Better BibTeX: no throw, informative status.
+  delete context.Zotero.BetterBibTeX;
+  let status = '';
+  plugin._mainShowStatus = (_win, msg) => { status = msg; };
+  plugin._mainRegenerateBibtexKey({});
+  assert.match(status, /not installed/);
+});
+
 console.log('Count-digit guard checks passed (' + pass + ' cases).');

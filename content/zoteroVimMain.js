@@ -420,6 +420,7 @@ Object.assign(ZoteroVim, {
       case 'mainFocusRight':       this._mainFocusPanel(win, winState, 'items');        break;
       case 'mainYankCitekey':      this._mainYankCitekey(win, winState);               break;
       case 'mainYankCitation':     this._mainYankCitation(win);                         break;
+      case 'regenerateBibtexKey':  this._mainRegenerateBibtexKey(win);                  break;
       case 'mainOpenPDF':
                                    this._mainOpenPDF(win, winState);                   break;
       case 'mainActivate':         this._mainActivate(win, winState);                  break;
@@ -4184,6 +4185,28 @@ Object.assign(ZoteroVim, {
       Zotero.debug('[ZoteroVim] _mainYankCitation len=' + text.length);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _mainYankCitation error: ' + e);
+      this._mainShowStatus(win, '✗ ' + String(e).slice(0, 40));
+    }
+  },
+
+  /**
+   * Invoke Better BibTeX's "Regenerate BibTeX key" on the current selection —
+   * the same public code path its right-click menu item uses
+   * (`Zotero.BetterBibTeX.KeyManager.fill('selected', { warn, replace })`).
+   * No-op with a status message when Better BibTeX is not installed.
+   */
+  _mainRegenerateBibtexKey(win) {
+    try {
+      const bb = Zotero.BetterBibTeX;
+      if (!bb?.KeyManager?.fill) {
+        this._mainShowStatus(win, '✗ Better BibTeX not installed');
+        return;
+      }
+      void bb.KeyManager.fill('selected', { warn: true, replace: true });
+      this._mainShowStatus(win, '✓ Better BibTeX: regenerating key(s)…');
+      Zotero.debug('[ZoteroVim] _mainRegenerateBibtexKey');
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _mainRegenerateBibtexKey error: ' + e);
       this._mainShowStatus(win, '✗ ' + String(e).slice(0, 40));
     }
   },
