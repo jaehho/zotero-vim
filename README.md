@@ -896,8 +896,10 @@ Run another plugin's commands from Vim Mode in two ways:
    as its right-click menu item).
 
 2. **Your own plugin commands** — under **Settings → Vim Mode → Plugin
-   commands**, add one command per line as `Name = JavaScript call`, using the
-   target plugin's public globals, e.g.:
+   commands**. Click **Browse plugin globals…** to list the public functions
+   exposed by your installed plugins (Zotero's own namespaces are filtered
+   out); use the search box (e.g. type `bibtex`) and **+ Add** to insert a
+   command line. You can also type one yourself:
 
    ```
    BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill('selected', { warn: true, replace: true })
@@ -906,7 +908,8 @@ Run another plugin's commands from Vim Mode in two ways:
    Each `Name` becomes a bindable action **“Plugin: Name”** in the Keybindings
    table (add a row, pick the action, choose a key). The call is evaluated with
    `Zotero`, `Services`, `Components`, `window` and `document` in scope, so it
-   can invoke any plugin's public API.
+   can invoke any plugin's public API. Browsed entries are inserted as
+   `Path(/* args */)` — fill in the arguments the function needs.
 
 Both are unbound by default and report clearly when the target plugin is absent.
 

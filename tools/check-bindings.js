@@ -284,4 +284,14 @@ check('plugin commands become bindable "plugin:" actions', () => {
   values.delete(prefix + 'pluginCommands');
 });
 
+check('globals browser lists plugin namespaces, skips Zotero core', () => {
+  context.Zotero.Items = { get() {} };                          // core → excluded
+  context.Zotero.BetterBibTeX = { KeyManager: { fill() {} } };  // plugin → included
+  const calls = context._zvDiscoverPluginCalls();
+  assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.fill'));
+  assert.ok(!calls.includes('Zotero.Items.get'));
+  delete context.Zotero.Items;
+  delete context.Zotero.BetterBibTeX;
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

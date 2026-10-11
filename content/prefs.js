@@ -403,6 +403,75 @@ function _zvActionLabel(action, lang) {
   return ZV_I18N_ACTION(action, lang) || action;
 }
 
+// Zotero's own namespaces on the `Zotero` global (from Zotero's source). Used
+// to filter the globals browser down to namespaces added by *plugins* — e.g.
+// Zotero.BetterBibTeX. Anything on `Zotero` not in this set is treated as a
+// plugin-provided namespace.
+const ZV_CORE_ZOTERO_NAMESPACES = new Set([
+  "API", "AnnotationBox", "Annotations", "AttachmentReadObserver", "Attachments",
+  "BrowserRequest", "CachedTypes", "CharacterSets", "Cite", "CiteProc", "CiteprocRs",
+  "Collection", "CollectionTreeRow", "Collections", "CommandLineIngester", "CreatorTypes",
+  "Creators", "DB", "DBConnection", "DataCache", "DataDirectory", "DataObject",
+  "DataObjectUtilities", "DataObjects", "Date", "Debug", "Dictionaries",
+  "DisjointSetForest", "DragDrop", "Duplicates", "EditorInstance",
+  "EditorInstanceUtilities", "Error", "Exception", "Feed", "FeedItem", "FeedItems",
+  "FeedReader", "Feeds", "File", "FileDragDataProvider", "FileHandlers", "FileTypes",
+  "FullText", "Fulltext", "Group", "Groups", "HTTP", "HTTPIntegrationClient",
+  "HardConfirmationDialog", "History", "ID", "ID_Tracker", "IPC", "ISBN", "Integration",
+  "Intl", "Item", "ItemFields", "ItemPaneManager", "ItemTreeManager", "ItemTypes",
+  "Items", "JSON", "Keys", "Libraries", "Library", "Locale", "LocateManager", "MIME",
+  "MIMETypeHandler", "MenuManager", "Note", "Notes", "Notifier", "OSKeyStore", "OpenPDF",
+  "OpenURL", "PDFWorker", "Plugins", "PreferencePanes", "Prefs", "Profile",
+  "ProgressQueue", "ProgressQueueDialog", "ProgressQueues", "ProgressWindow",
+  "ProgressWindowSet", "Promise", "Prompt", "Proxies", "Proxy", "QuickCopy", "RDF",
+  "Reader", "RecognizeDocument", "RelationPredicates", "Relations", "Repo", "Report",
+  "Retractions", "Router", "SDT", "Schema", "Search", "SearchConditions", "Searches",
+  "Server", "Session", "SingleFile", "Standalone", "Streamer", "Streamer_Module",
+  "Style", "Styles", "Sync", "SyncedSettings", "TagSelector", "Tags",
+  "TempFileDragDataProvider", "Timeline", "Translate", "Translator", "Translators",
+  "UIProperties", "URI", "UndoHistory", "Users", "Utilities", "VersionHeader",
+  "WebProgressFinishListener",
+]);
+
+/**
+ * Discover callable paths on plugin-provided `Zotero.*` namespaces (any
+ * namespace not in ZV_CORE_ZOTERO_NAMESPACES), walking nested objects up to a
+ * few levels. Returns a sorted array of dotted paths like
+ * "Zotero.BetterBibTeX.KeyManager.fill".
+ */
+function _zvDiscoverPluginCalls() {
+  const results = [];
+  const seen = new Set();
+  const walk = (path, obj, depth) => {
+    if (depth > 3 || !obj || typeof obj !== "object" || seen.has(obj)) return;
+    seen.add(obj);
+    let keys;
+    try { keys = Object.keys(obj); } catch (_) { return; }
+    for (const k of keys) {
+      if (k === "prototype" || k.startsWith("_")) continue;
+      let v;
+      try { v = obj[k]; } catch (_) { continue; }
+      const p = path + "." + k;
+      if (typeof v === "function") {
+        results.push(p);
+        if (results.length >= 3000) return;
+      } else if (v && typeof v === "object" && depth < 3) {
+        walk(p, v, depth + 1);
+      }
+    }
+  };
+  try {
+    for (const k of Object.keys(Zotero)) {
+      if (ZV_CORE_ZOTERO_NAMESPACES.has(k) || k.startsWith("_") || !/^[A-Z]/.test(k)) continue;
+      let v;
+      try { v = Zotero[k]; } catch (_) { continue; }
+      if (v && typeof v === "object") walk("Zotero." + k, v, 1);
+    }
+  } catch (_) {}
+  results.sort();
+  return results;
+}
+
 const ZV_SCROLL_DEFAULTS = {
   mode: 'follow',
   scrollStep: 60,
@@ -749,18 +818,77 @@ function _zvInit() {
     const status = document.getElementById("zv-plugins-status");
     if (!ta) return;
     ta.value = _zvGet("pluginCommands", "");
+
+    const save = () => {
+      _zvSet("pluginCommands", ta.value);
+      _zvFlashStatus(
+        status,
+        ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()),
+        "#5FB236"
+      );
+    };
     let timer = null;
     ta.addEventListener("input", () => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        _zvSet("pluginCommands", ta.value);
-        _zvFlashStatus(
-          status,
-          ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()),
-          "#5FB236"
-        );
-      }, 600);
+      timer = setTimeout(save, 600);
     });
+
+    // ── Globals browser (installed plugins' public globals) ──────────────────
+    const browseBtn  = document.getElementById("zv-plugins-browse");
+    const searchInput = document.getElementById("zv-plugins-search");
+    const resultsEl  = document.getElementById("zv-plugins-results");
+    let allCalls = null;
+
+    const addCommand = (path) => {
+      const name = path.replace(/^Zotero\./, "");
+      const line = name + " = " + path + "(/* args */)";
+      ta.value = (ta.value.replace(/\s*$/, "") + "\n" + line).replace(/^\n+/, "");
+      save();
+    };
+
+    const renderResults = () => {
+      if (!resultsEl) return;
+      resultsEl.style.display = "block";
+      resultsEl.innerHTML = "";
+      const lang = ZV_I18N_CURRENT_LANG();
+      const q = (searchInput ? searchInput.value : "").trim().toLowerCase();
+      const list = (allCalls || [])
+        .filter((p) => !q || p.toLowerCase().includes(q))
+        .slice(0, 200);
+      if (!list.length) {
+        const d = document.createElement("div");
+        d.style.cssText = "padding: 8px; color: #888;";
+        d.textContent = ZV_I18N_STR(q ? "zv.plugins.nomatch" : "zv.plugins.nofound", lang);
+        resultsEl.appendChild(d);
+        return;
+      }
+      for (const p of list) {
+        const row = document.createElement("div");
+        row.style.cssText =
+          "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 8px;border-bottom:1px solid #eee;";
+        const label = document.createElement("code");
+        label.style.cssText = "font-size: 0.85em; word-break: break-all;";
+        label.textContent = p;
+        const add = document.createElement("button");
+        add.textContent = ZV_I18N_STR("zv.plugins.add", lang);
+        add.style.cssText = "padding: 1px 8px; flex-shrink: 0;";
+        add.addEventListener("click", () => addCommand(p));
+        row.appendChild(label);
+        row.appendChild(add);
+        resultsEl.appendChild(row);
+      }
+    };
+
+    const discover = () => {
+      try { allCalls = _zvDiscoverPluginCalls(); } catch (_) { allCalls = []; }
+      renderResults();
+    };
+
+    if (browseBtn) browseBtn.addEventListener("click", discover);
+    if (searchInput) {
+      searchInput.addEventListener("focus", () => { if (allCalls === null) discover(); });
+      searchInput.addEventListener("input", () => { if (allCalls !== null) renderResults(); });
+    }
   });
 
   _zvSection("bindings", () => {
