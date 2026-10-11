@@ -310,4 +310,15 @@ check('keybindings search hides non-matching rows only', () => {
   assert.equal(rows().filter((r) => r.style.display === 'none').length, 0);
 });
 
+check('plugin action appears in a new binding row dropdown', () => {
+  values.set(prefix + 'pluginCommands', 'BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill("selected")');
+  context._zvAddRow();
+  const last = rows()[rows().length - 1];
+  const sel = last.querySelectorAll('select')[1];   // action select (new rows have mode select first)
+  const opts = sel.children.map((o) => o.value);
+  assert.ok(opts.includes('plugin:BBT regenerate'), 'plugin action in dropdown');
+  assert.equal(opts[0], 'plugin:BBT regenerate', 'plugin actions listed first');
+  values.delete(prefix + 'pluginCommands');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

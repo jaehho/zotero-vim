@@ -907,8 +907,10 @@ Run another plugin's commands from Vim Mode in two ways:
    BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill('selected', { warn: true, replace: true })
    ```
 
-   Each `Name` becomes a bindable action **“Plugin: Name”** in the Keybindings
-   table (add a row, pick the action, choose a key). The call is evaluated with
+   Each `Name` becomes a bindable action **“Plugin: Name”**. To use it, open
+   **Keybindings → “+ Add binding”** and pick **“Plugin: Name”** — plugin
+   commands are listed **at the top** of the Action dropdown (the built-in
+   action list is long). The call is evaluated with
    `Zotero`, `Services`, `Components`, `window` and `document` in scope, so it
    can invoke any plugin's public API. Browsed entries are inserted as
    `Path(/* args */)` — fill in the arguments the function needs.

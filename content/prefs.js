@@ -390,9 +390,13 @@ function _zvPluginActionNames() {
     .map((n) => "plugin:" + n);
 }
 
-/** All actions shown in the binding dropdown: built-ins + user plugin commands. */
+/**
+ * All actions shown in the binding dropdown. User plugin commands come FIRST
+ * so they're immediately visible at the top of the list (the built-in list is
+ * long), followed by the built-ins.
+ */
 function _zvAllActions() {
-  return ZV_ALL_ACTIONS.concat(_zvPluginActionNames());
+  return _zvPluginActionNames().sort().concat(ZV_ALL_ACTIONS);
 }
 
 /** Display label for an action, including user plugin commands. */
