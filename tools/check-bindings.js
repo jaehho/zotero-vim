@@ -50,6 +50,7 @@ const ids = Object.fromEntries([
   ['zv-bindings-body', 'tbody'], ['zv-bindings-status', 'div'], ['zv-cursor-enabled', 'checkbox'],
   ['zv-scroll-step', 'input'], ['zv-language', 'select'], ['zv-save', 'button'],
   ['zv-save-status', 'span'], ['zv-reset-bindings', 'button'],
+  ['zv-bindings-search', 'input'],
 ].map(([id, tag]) => [id, element(tag)]));
 const doc = {
   createElement: element,
@@ -286,12 +287,27 @@ check('plugin commands become bindable "plugin:" actions', () => {
 
 check('globals browser lists plugin namespaces, skips Zotero core', () => {
   context.Zotero.Items = { get() {} };                          // core → excluded
-  context.Zotero.BetterBibTeX = { KeyManager: { fill() {} } };  // plugin → included
+  class KeyManager { fill() {} regenerate_key() {} }            // methods on prototype
+  context.Zotero.BetterBibTeX = { KeyManager: new KeyManager() };
   const calls = context._zvDiscoverPluginCalls();
-  assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.fill'));
+  assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.fill'), 'prototype method listed');
+  assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.regenerate_key'));
   assert.ok(!calls.includes('Zotero.Items.get'));
   delete context.Zotero.Items;
   delete context.Zotero.BetterBibTeX;
+});
+
+check('keybindings search hides non-matching rows only', () => {
+  context._zvRenderTable(z.DEFAULT_BINDINGS);
+  const search = ids['zv-bindings-search'];
+  const before = rows().length;
+  search.value = 'scrollDown';
+  context._zvApplyBindingFilter();
+  const shown = rows().filter((r) => r.style.display !== 'none');
+  assert.ok(shown.length > 0 && shown.length < before);
+  search.value = '';
+  context._zvApplyBindingFilter();
+  assert.equal(rows().filter((r) => r.style.display === 'none').length, 0);
 });
 
 console.log('Binding preference checks passed (' + pass + ' cases).');

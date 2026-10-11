@@ -433,11 +433,36 @@ const ZV_CORE_ZOTERO_NAMESPACES = new Set([
   "WebProgressFinishListener",
 ]);
 
+/** True for built-in containers/values we should not descend into. */
+function _zvIsBuiltinObject(obj) {
+  const tag = Object.prototype.toString.call(obj);
+  return /\[object (Array|Map|Set|WeakMap|WeakSet|Date|RegExp|Promise|Error|ArrayBuffer|DataView|[A-Za-z]*Array)\]/.test(tag);
+}
+
+/**
+ * Keys to inspect on an object: its own property names plus inherited
+ * prototype methods (class instances such as Better BibTeX's KeyManager keep
+ * their methods on the prototype), stopping before Object.prototype.
+ */
+function _zvObjectKeys(obj) {
+  const keys = new Set();
+  let o = obj;
+  let depth = 0;
+  while (o && o !== Object.prototype && o !== Function.prototype && depth < 4) {
+    let names = [];
+    try { names = Object.getOwnPropertyNames(o); } catch (_) { names = []; }
+    for (const k of names) keys.add(k);
+    try { o = Object.getPrototypeOf(o); } catch (_) { break; }
+    depth++;
+  }
+  return keys;
+}
+
 /**
  * Discover callable paths on plugin-provided `Zotero.*` namespaces (any
- * namespace not in ZV_CORE_ZOTERO_NAMESPACES), walking nested objects up to a
- * few levels. Returns a sorted array of dotted paths like
- * "Zotero.BetterBibTeX.KeyManager.fill".
+ * namespace not in ZV_CORE_ZOTERO_NAMESPACES), walking nested objects and
+ * their prototype methods up to a few levels. Returns a sorted array of dotted
+ * paths like "Zotero.BetterBibTeX.KeyManager.fill".
  */
 function _zvDiscoverPluginCalls() {
   const results = [];
@@ -445,10 +470,11 @@ function _zvDiscoverPluginCalls() {
   const walk = (path, obj, depth) => {
     if (depth > 3 || !obj || typeof obj !== "object" || seen.has(obj)) return;
     seen.add(obj);
+    if (_zvIsBuiltinObject(obj)) return;
     let keys;
-    try { keys = Object.keys(obj); } catch (_) { return; }
+    try { keys = _zvObjectKeys(obj); } catch (_) { return; }
     for (const k of keys) {
-      if (k === "prototype" || k.startsWith("_")) continue;
+      if (k === "constructor" || k === "prototype" || k.startsWith("_")) continue;
       let v;
       try { v = obj[k]; } catch (_) { continue; }
       const p = path + "." + k;
@@ -894,6 +920,9 @@ function _zvInit() {
   _zvSection("bindings", () => {
     _zvRenderTable(_zvLoadBindings());
 
+    const bindSearch = document.getElementById("zv-bindings-search");
+    if (bindSearch) bindSearch.addEventListener("input", _zvApplyBindingFilter);
+
     // Leader key — the first character of every chord binding. The bindings
     // table always shows the portable <leader> placeholder, so changing this
     // needs no table rewrite; getBindings() substitutes it at runtime.
@@ -1144,8 +1173,34 @@ function _zvReadTable() {
   const status = document.getElementById("zv-bindings-status");
   if (status) status.textContent = invalid
     ? ZV_I18N_STR("zv.bindings.error.summary", lang) : "";
+  _zvApplyBindingFilter();
   // An invalid table never overwrites the last working configuration.
   return invalid ? null : result;
+}
+
+/**
+ * Hide Keybindings rows that don't match the search box (mode / key / action).
+ * Filtering is display-only: hidden rows still count when bindings are applied.
+ */
+function _zvApplyBindingFilter() {
+  const tbody = document.getElementById("zv-bindings-body");
+  const input = document.getElementById("zv-bindings-search");
+  if (!tbody || !input) return;
+  const q = String(input.value || "").trim().toLowerCase();
+  for (const tr of tbody.querySelectorAll("tr")) {
+    let hay = String(tr.dataset.mode || "");
+    const keyInput = tr.querySelector("input");
+    if (keyInput) hay += " " + keyInput.value;
+    const sel = tr.querySelector("select");
+    if (sel) {
+      hay += " " + String(sel.value || "");
+      try {
+        const opt = sel.options && sel.options[sel.selectedIndex];
+        if (opt) hay += " " + opt.textContent;
+      } catch (_) {}
+    }
+    tr.style.display = (!q || hay.toLowerCase().includes(q)) ? "" : "none";
+  }
 }
 
 function _zvSaveBindings() {

@@ -869,6 +869,8 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 
 - Every row in the **Keybindings** table maps a *mode + key sequence* to an
   *action*.
+- Use the **search box** above the table to filter rows by mode, key or action
+  (filtering is display-only; hidden rows are still applied).
 - Click the key sequence cell to edit it directly.
 - Keys are case-sensitive (`g` and `G` differ). Prefix with `ctrl+` for Ctrl
   (or Cmd on macOS); use the uppercase character instead of `shift+`.
