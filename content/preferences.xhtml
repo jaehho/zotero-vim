@@ -323,6 +323,27 @@
     </html:div>
   </groupbox>
 
+  <!-- ── Plugin commands ────────────────────────────────────────────── -->
+  <groupbox>
+    <label data-i18n="zv.plugins" value="Plugin commands" style="font-weight: bold;" />
+    <html:p style="margin: 4px 0; font-size: 0.9em; color: #666;"
+      data-i18n="zv.plugins.help">
+      Call another plugin's public command by binding a key to it. One command per
+      line as “Name = JavaScript call”, using Zotero globals (e.g. Better BibTeX).
+    </html:p>
+    <html:textarea id="zv-plugin-commands" rows="4"
+      style="width: 100%; box-sizing: border-box; font-family: monospace; font-size: 0.9em; padding: 6px;"
+      placeholder="BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill('selected', { warn: true, replace: true })"></html:textarea>
+    <hbox style="margin-top: 4px; justify-content: flex-end;">
+      <html:span id="zv-plugins-status" style="font-size: 0.9em; color: #5FB236;"></html:span>
+    </hbox>
+    <html:p style="margin: 4px 0 0; font-size: 0.85em; color: #888;"
+      data-i18n="zv.plugins.usage">
+      Bind one under Keybindings → “+ Add binding” → action “Plugin: Name”.
+      Available globals: Zotero, Services, Components, window, document.
+    </html:p>
+  </groupbox>
+
   <!-- ── Keybinding apply ───────────────────────────────────────────── -->
   <!-- Modes/marks/colour/scroll save live on change.
        Keybindings need an explicit "Apply" because the table is edited. -->

@@ -419,6 +419,62 @@ var ZoteroVim = {
     return this.getPref('hintCase', 'lower') === 'upper' ? 'upper' : 'lower';
   },
 
+  /**
+   * User-defined plugin commands (Settings → Plugin commands). Each non-empty,
+   * non-# line is `Name = <JS call>`, e.g.
+   *   BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill('selected', {warn:true, replace:true})
+   * Returns a { name: expression } map. These call another plugin's *public
+   * globals* (e.g. Zotero.BetterBibTeX) rather than simulating menu clicks.
+   */
+  getPluginCommands() {
+    const out = {};
+    try {
+      const raw = String(this.getPref('pluginCommands', '') || '');
+      for (const line of raw.split('\n')) {
+        const s = line.trim();
+        if (!s || s.startsWith('#')) continue;
+        const eq = s.indexOf('=');
+        if (eq < 0) continue;
+        const name = s.slice(0, eq).trim();
+        const expr = s.slice(eq + 1).trim();
+        if (name && expr) out[name] = expr;
+      }
+    } catch (_) {}
+    return out;
+  },
+
+  /** Whether an action refers to a user plugin command (`plugin:<name>`). */
+  isPluginCommandAction(action) {
+    return typeof action === 'string' && action.startsWith('plugin:');
+  },
+
+  /**
+   * Run a user plugin command by evaluating its expression with the Zotero
+   * chrome globals in scope, so it can call another plugin's public API.
+   * Returns true on success. `win` is exposed as `window` when provided.
+   */
+  runPluginCommand(name, win) {
+    const expr = this.getPluginCommands()[name];
+    if (!expr) return false;
+    try {
+      const targetWin = win || (typeof Zotero.getMainWindow === 'function'
+        ? Zotero.getMainWindow() : null);
+      const services = (typeof Services !== 'undefined') ? Services : undefined;
+      const components = (typeof Components !== 'undefined') ? Components : undefined;
+      // eslint-disable-next-line no-new-func
+      const run = new Function(
+        'Zotero', 'Services', 'Components', 'window', 'document',
+        '"use strict"; return (' + expr + ');'
+      );
+      run(Zotero, services, components, targetWin, targetWin?.document || null);
+      Zotero.debug('[ZoteroVim] plugin command "' + name + '": ' + expr);
+      return true;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] plugin command "' + name + '" error: ' + e);
+      return false;
+    }
+  },
+
   isNoteEditorVimEnabled() {
     return this.getPref('noteEditor.enabled', true);
   },
@@ -1939,6 +1995,14 @@ var ZoteroVim = {
   _executeAction(action, reader, state, pdfWin, count = 0) {
     try {
       Zotero.debug('[ZoteroVim] Action: ' + action + ' (mode:' + state.mode + ', count:' + count + ')');
+
+      // User-defined plugin commands (Settings → Plugin commands).
+      if (this.isPluginCommandAction(action)) {
+        const name = action.slice('plugin:'.length);
+        const ok = this.runPluginCommand(name, null);
+        this._showStatus(state, (ok ? '✓ ' : '✗ ') + name, ok ? 1500 : 2500);
+        return;
+      }
 
       if (this._handleReaderSidebarAction(state, reader, pdfWin, action)) {
         return;

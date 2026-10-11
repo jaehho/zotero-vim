@@ -272,4 +272,16 @@ check('hint label case preference switches the alphabet (default lower)', () => 
   assert.equal(z.getHintCase(), 'lower');
 });
 
+check('plugin commands become bindable "plugin:" actions', () => {
+  const raw = 'BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill("selected")';
+  values.set(prefix + 'pluginCommands', raw);
+  assert.deepEqual(
+    plain(context._zvParsePluginCommands(raw)),
+    { 'BBT regenerate': 'Zotero.BetterBibTeX.KeyManager.fill("selected")' });
+  assert.ok(context._zvAllActions().includes('plugin:BBT regenerate'));
+  assert.equal(context._zvActionLabel('plugin:BBT regenerate', 'en'),
+    'Plugin: BBT regenerate');
+  values.delete(prefix + 'pluginCommands');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

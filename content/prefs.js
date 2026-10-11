@@ -367,6 +367,42 @@ const ZV_ACTION_LABELS = {
 
 const ZV_ALL_ACTIONS = Object.keys(ZV_ACTION_LABELS).sort();
 
+// ── Plugin commands (Settings → Plugin commands) ──────────────────────────────
+// Each non-empty, non-# line is "Name = <JS call>" that invokes another
+// plugin's public globals (e.g. Zotero.BetterBibTeX.*). Names become bindable
+// actions of the form "plugin:<Name>".
+function _zvParsePluginCommands(raw) {
+  const out = {};
+  for (const line of String(raw || "").split("\n")) {
+    const s = line.trim();
+    if (!s || s.startsWith("#")) continue;
+    const eq = s.indexOf("=");
+    if (eq < 0) continue;
+    const name = s.slice(0, eq).trim();
+    const expr = s.slice(eq + 1).trim();
+    if (name && expr) out[name] = expr;
+  }
+  return out;
+}
+
+function _zvPluginActionNames() {
+  return Object.keys(_zvParsePluginCommands(_zvGet("pluginCommands", "")))
+    .map((n) => "plugin:" + n);
+}
+
+/** All actions shown in the binding dropdown: built-ins + user plugin commands. */
+function _zvAllActions() {
+  return ZV_ALL_ACTIONS.concat(_zvPluginActionNames());
+}
+
+/** Display label for an action, including user plugin commands. */
+function _zvActionLabel(action, lang) {
+  if (typeof action === "string" && action.startsWith("plugin:")) {
+    return "Plugin: " + action.slice("plugin:".length);
+  }
+  return ZV_I18N_ACTION(action, lang) || action;
+}
+
 const ZV_SCROLL_DEFAULTS = {
   mode: 'follow',
   scrollStep: 60,
@@ -509,7 +545,7 @@ function _zvInit() {
         const tbody = document.getElementById("zv-bindings-body");
         for (const option of tbody?.querySelectorAll("option") || []) {
           if (ZV_ACTION_LABELS[option.value]) {
-            option.textContent = ZV_I18N_ACTION(option.value, next) || option.value;
+            option.textContent = _zvActionLabel(option.value, next);
           }
         }
         for (const button of tbody?.querySelectorAll(".zv-unbind-button") || []) {
@@ -707,6 +743,26 @@ function _zvInit() {
   });
 
   // ── Keybindings table ──────────────────────────────────────────────────────
+  // ── Plugin commands ────────────────────────────────────────────────────────
+  _zvSection("pluginCommands", () => {
+    const ta = document.getElementById("zv-plugin-commands");
+    const status = document.getElementById("zv-plugins-status");
+    if (!ta) return;
+    ta.value = _zvGet("pluginCommands", "");
+    let timer = null;
+    ta.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        _zvSet("pluginCommands", ta.value);
+        _zvFlashStatus(
+          status,
+          ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()),
+          "#5FB236"
+        );
+      }, 600);
+    });
+  });
+
   _zvSection("bindings", () => {
     _zvRenderTable(_zvLoadBindings());
 
@@ -848,9 +904,9 @@ function _zvMakeRow(mode, key, action, isNew) {
   const actSel  = document.createElement("select");
   actSel.style.cssText = "width:100%;padding:2px 4px;";
   actSel.addEventListener("change", _zvReadTable);
-  for (const a of ZV_ALL_ACTIONS) {
+  for (const a of _zvAllActions()) {
     const o = document.createElement("option");
-    o.value = a; o.textContent = ZV_I18N_ACTION(a, lang) || a;
+    o.value = a; o.textContent = _zvActionLabel(a, lang);
     if (a === action) o.selected = true;
     actSel.appendChild(o);
   }
@@ -940,7 +996,7 @@ function _zvReadTable() {
     const action = actSel  ? actSel.value : "";
     const row = { tr, keyInput, error: _zvBindingKeyError(mode, key) };
     if (!["normal", "visual", "cursor", "insert", "main"].includes(mode)
-        || !ZV_ALL_ACTIONS.includes(action)) row.error = "zv.bindings.error.key";
+        || !_zvAllActions().includes(action)) row.error = "zv.bindings.error.key";
     const full = mode + ":" + key;
     if (seen.has(full)) {
       row.error = "zv.bindings.error.duplicate";

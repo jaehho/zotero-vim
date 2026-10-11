@@ -889,12 +889,26 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 
 #### Plugin integrations
 
-Some actions call another plugin's public API, so you can bind plugin commands
-to keys. For example **`regenerateBibtexKey`** runs **Better BibTeX**'s
-"Regenerate BibTeX key" on the current selection (the same code path as its
-right-click menu item). It is unbound by default — add a row, pick the action
-and choose a key. If the plugin isn't installed, the action reports it and does
-nothing.
+Run another plugin's commands from Vim Mode in two ways:
+
+1. **Built-in action** — `regenerateBibtexKey` runs **Better BibTeX**'s
+   "Regenerate BibTeX key" on the current selection (the same public code path
+   as its right-click menu item).
+
+2. **Your own plugin commands** — under **Settings → Vim Mode → Plugin
+   commands**, add one command per line as `Name = JavaScript call`, using the
+   target plugin's public globals, e.g.:
+
+   ```
+   BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill('selected', { warn: true, replace: true })
+   ```
+
+   Each `Name` becomes a bindable action **“Plugin: Name”** in the Keybindings
+   table (add a row, pick the action, choose a key). The call is evaluated with
+   `Zotero`, `Services`, `Components`, `window` and `document` in scope, so it
+   can invoke any plugin's public API.
+
+Both are unbound by default and report clearly when the target plugin is absent.
 
 The preferences pane is registered with a stable pane id, so the panel opens
 directly on the last-used section even after a restart, and its dropdowns use

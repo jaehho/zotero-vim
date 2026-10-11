@@ -239,4 +239,16 @@ check('regenerateBibtexKey calls Better BibTeX KeyManager.fill(selected)', () =>
   assert.match(status, /not installed/);
 });
 
+// (10) User plugin commands evaluate a plugin-global call in a safe wrapper.
+check('runPluginCommand evaluates a plugin-global call', () => {
+  const calls = [];
+  context.Zotero.probe = { run: (x) => calls.push(x) };
+  plugin.getPluginCommands = () => ({ probe: 'Zotero.probe.run(42)' });
+  assert.equal(plugin.runPluginCommand('probe', null), true);
+  assert.deepEqual(calls, [42]);
+  assert.equal(plugin.runPluginCommand('missing', null), false);
+  plugin.getPluginCommands = () => ({ boom: 'Zotero.notAThing.deep()' });
+  assert.equal(plugin.runPluginCommand('boom', null), false);
+});
+
 console.log('Count-digit guard checks passed (' + pass + ' cases).');

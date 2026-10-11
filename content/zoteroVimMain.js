@@ -397,6 +397,14 @@ Object.assign(ZoteroVim, {
     this._mainSyncFocusedPanel(win, winState);
     Zotero.debug('[ZoteroVim] Main action: ' + action + ' count:' + count);
 
+    // User-defined plugin commands (Settings → Plugin commands).
+    if (this.isPluginCommandAction(action)) {
+      const name = action.slice('plugin:'.length);
+      const ok = this.runPluginCommand(name, win);
+      this._mainShowStatus(win, (ok ? '✓ ' : '✗ ') + name);
+      return;
+    }
+
     // Colored-tag shortcuts (t1..t9 toggle position N, t0 clears all).
     // Routed before the switch so the ten actions share one implementation.
     const coloredTagMatch = /^mainColoredTag([1-9])$/.exec(action);
