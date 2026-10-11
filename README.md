@@ -912,8 +912,10 @@ Run another plugin's commands from Vim Mode in two ways:
    commands are listed **at the top** of the Action dropdown (the built-in
    action list is long). The call is evaluated with
    `Zotero`, `Services`, `Components`, `window` and `document` in scope, so it
-   can invoke any plugin's public API. Browsed entries are inserted as
-   `Path(/* args */)` — fill in the arguments the function needs.
+   can invoke any plugin's public API. Each browsed function shows its
+   **parameter signature** and is inserted with those parameter names filled
+   in — adjust the values (e.g. pass `'selected'` where a function expects a
+   selection).
 
 Both are unbound by default and report clearly when the target plugin is absent.
 

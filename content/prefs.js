@@ -467,6 +467,90 @@ function _zvObjectKeys(obj) {
   return keys;
 }
 
+/** Split a string on top-level separators (ignores (), {}, [], and quotes). */
+function _zvTopLevelSplit(str, sep = ",") {
+  const out = [];
+  let depth = 0, cur = "", quote = null;
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (quote) { cur += c; if (c === quote && str[i - 1] !== "\\") quote = null; continue; }
+    if (c === '"' || c === "'" || c === "`") { quote = c; cur += c; continue; }
+    if (c === "(" || c === "{" || c === "[") depth++;
+    else if (c === ")" || c === "}" || c === "]") depth--;
+    if (c === sep && depth === 0) { out.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  if (cur.trim() || out.length) out.push(cur);
+  return out;
+}
+
+/** Strip a top-level `= default` from a parameter/entry. */
+function _zvStripDefault(entry) {
+  let depth = 0, quote = null;
+  for (let i = 0; i < entry.length; i++) {
+    const c = entry[i];
+    if (quote) { if (c === quote && entry[i - 1] !== "\\") quote = null; continue; }
+    if (c === '"' || c === "'" || c === "`") { quote = c; continue; }
+    if (c === "(" || c === "{" || c === "[") depth++;
+    else if (c === ")" || c === "}" || c === "]") depth--;
+    else if (c === "=" && depth === 0
+        && entry[i + 1] !== ">" && entry[i + 1] !== "=" && entry[i - 1] !== "=") {
+      return entry.slice(0, i).trim();
+    }
+  }
+  return entry.trim();
+}
+
+/** Turn a raw parameter list into a placeholder signature (names only). */
+function _zvFormatParams(raw) {
+  const parts = _zvTopLevelSplit(raw).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  for (let p of parts) {
+    p = _zvStripDefault(p);
+    if (!p) continue;
+    if (p.startsWith("{")) {
+      const inner = p.slice(1, p.lastIndexOf("}") >= 0 ? p.lastIndexOf("}") : undefined);
+      const keys = _zvTopLevelSplit(inner).map((e) => {
+        const k = _zvStripDefault(e).trim();
+        const colon = k.indexOf(":");
+        return (colon >= 0 ? k.slice(0, colon) : k).trim();
+      }).filter(Boolean);
+      out.push("{ " + keys.join(", ") + " }");
+    } else if (p.startsWith("[")) {
+      const inner = p.slice(1, p.lastIndexOf("]") >= 0 ? p.lastIndexOf("]") : undefined);
+      const items = _zvTopLevelSplit(inner).map((e) => _zvStripDefault(e).trim()).filter(Boolean);
+      out.push("[ " + items.join(", ") + " ]");
+    } else {
+      out.push(p);
+    }
+  }
+  return out.join(", ");
+}
+
+/**
+ * Best-effort parameter signature of a function, e.g. "ids, { warn, replace }".
+ * Parsed from Function.prototype.toString(); returns "" for native/bound or
+ * when nothing useful can be read.
+ */
+function _zvFunctionParams(fn) {
+  let src;
+  try { src = Function.prototype.toString.call(fn); } catch (_) { return ""; }
+  if (!src || src.indexOf("[native code]") >= 0) return "";
+  const open = src.indexOf("(");
+  if (open < 0) {
+    const m = src.match(/^\s*([A-Za-z_$][\w$]*)\s*=>/);
+    return m ? m[1] : "";
+  }
+  let depth = 0, end = -1;
+  for (let i = open; i < src.length; i++) {
+    const c = src[i];
+    if (c === "(") depth++;
+    else if (c === ")") { depth--; if (depth === 0) { end = i; break; } }
+  }
+  if (end < 0) return "";
+  return _zvFormatParams(src.slice(open + 1, end));
+}
+
 /**
  * Discover callable paths on plugin-provided namespaces, walking nested
  * objects and their prototype methods up to a few levels. Scans two roots:
@@ -490,7 +574,7 @@ function _zvDiscoverPluginCalls() {
       try { v = obj[k]; } catch (_) { continue; }
       const p = path + "." + k;
       if (typeof v === "function") {
-        results.push(p);
+        results.push({ path: p, params: _zvFunctionParams(v) });
         if (results.length >= 3000) return;
       } else if (v && typeof v === "object" && depth < 3) {
         walk(p, v, depth + 1);
@@ -533,7 +617,7 @@ function _zvDiscoverPluginCalls() {
     }
   } catch (_) {}
 
-  results.sort();
+  results.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return results;
 }
 
@@ -904,9 +988,9 @@ function _zvInit() {
     const resultsEl  = document.getElementById("zv-plugins-results");
     let allCalls = null;
 
-    const addCommand = (path) => {
-      const name = path.replace(/^Zotero\./, "");
-      const line = name + " = " + path + "(/* args */)";
+    const addCommand = (item) => {
+      const name = item.path.replace(/^(?:Zotero|window)\./, "");
+      const line = name + " = " + item.path + "(" + (item.params || "") + ")";
       ta.value = (ta.value.replace(/\s*$/, "") + "\n" + line).replace(/^\n+/, "");
       save();
     };
@@ -918,7 +1002,8 @@ function _zvInit() {
       const lang = ZV_I18N_CURRENT_LANG();
       const q = (searchInput ? searchInput.value : "").trim().toLowerCase();
       const list = (allCalls || [])
-        .filter((p) => !q || p.toLowerCase().includes(q))
+        .filter((it) => !q || it.path.toLowerCase().includes(q)
+          || (it.params || "").toLowerCase().includes(q))
         .slice(0, 200);
       if (!list.length) {
         const d = _zvH("div");
@@ -927,17 +1012,17 @@ function _zvInit() {
         resultsEl.appendChild(d);
         return;
       }
-      for (const p of list) {
+      for (const it of list) {
         const row = _zvH("div");
         row.style.cssText =
           "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 8px;border-bottom:1px solid #eee;";
         const label = _zvH("code");
         label.style.cssText = "font-size: 0.85em; word-break: break-all;";
-        label.textContent = p;
+        label.textContent = it.path + "(" + (it.params || "") + ")";
         const add = _zvH("button");
         add.textContent = ZV_I18N_STR("zv.plugins.add", lang);
         add.style.cssText = "padding: 1px 8px; flex-shrink: 0;";
-        add.addEventListener("click", () => addCommand(p));
+        add.addEventListener("click", () => addCommand(it));
         row.appendChild(label);
         row.appendChild(add);
         resultsEl.appendChild(row);

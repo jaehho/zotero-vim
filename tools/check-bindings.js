@@ -294,13 +294,22 @@ check('globals browser lists plugin namespaces, skips Zotero core', () => {
   // main-window plain-object plugin global (e.g. window.ZoteroAnkiCards)
   context.Zotero.getMainWindow = () => ({ ZoteroAnkiCards: { generate() {}, sync() {} } });
   const calls = context._zvDiscoverPluginCalls();
-  assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.fill'), 'prototype method listed');
-  assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.regenerate_key'));
-  assert.ok(calls.includes('window.ZoteroAnkiCards.generate'), 'main-window global listed');
-  assert.ok(!calls.includes('Zotero.Items.get'));
+  const has = (p) => calls.some((c) => c.path === p);
+  assert.ok(has('Zotero.BetterBibTeX.KeyManager.fill'), 'prototype method listed');
+  assert.ok(has('Zotero.BetterBibTeX.KeyManager.regenerate_key'));
+  assert.ok(has('window.ZoteroAnkiCards.generate'), 'main-window global listed');
+  assert.ok(!has('Zotero.Items.get'));
   delete context.Zotero.Items;
   delete context.Zotero.BetterBibTeX;
   delete context.Zotero.getMainWindow;
+});
+
+check('function parameter signatures are prefilled', () => {
+  const f = function (ids, { warn = false, replace: r = false } = {}) {};
+  assert.equal(context._zvFunctionParams(f), 'ids, { warn, replace }');
+  assert.equal(context._zvFunctionParams((a, b) => a + b), 'a, b');
+  assert.equal(context._zvFunctionParams(function () {}), '');
+  assert.equal(context._zvFunctionParams(function (x) {}.bind(null)), '');   // native/bound
 });
 
 check('keybindings search hides non-matching rows only', () => {
