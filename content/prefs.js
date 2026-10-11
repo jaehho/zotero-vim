@@ -568,6 +568,19 @@ function _zvInit() {
         );
       });
     }
+    const hintCaseSelect = document.getElementById("zv-hint-case");
+    if (hintCaseSelect) {
+      const hintCase = _zvGet("hintCase", "lower");
+      hintCaseSelect.value = hintCase === "upper" ? "upper" : "lower";
+      hintCaseSelect.addEventListener("command", () => {
+        _zvSet("hintCase", hintCaseSelect.value);
+        _zvFlashStatus(
+          modesStatus,
+          ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()),
+          "#5FB236"
+        );
+      });
+    }
   });
 
   // ── Marks ──────────────────────────────────────────────────────────────────

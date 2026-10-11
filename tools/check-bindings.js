@@ -257,4 +257,19 @@ check('restored original reader bindings: f, zb, zl', () => {
   assert.equal(typeof z._clearLinkHints, 'function');
 });
 
+check('hint label case preference switches the alphabet (default lower)', () => {
+  assert.equal(z.getHintCase(), 'lower');                       // default
+  assert.equal(z._hintAlphabet(), z._hintAlphabet().toLowerCase());
+  assert.equal(z._hintKey('A'), 'a');
+  assert.equal(z._hintExcluded('cursor'), 'ft');
+  values.set(prefix + 'hintCase', 'upper');
+  assert.equal(z.getHintCase(), 'upper');
+  assert.equal(z._hintAlphabet(), z._hintAlphabet().toUpperCase());
+  assert.equal(z._hintKey('a'), 'A');
+  assert.equal(z._hintExcluded('cursor'), 'FT');
+  assert.equal(z._hintExcluded('visual'), 'I');
+  values.delete(prefix + 'hintCase');
+  assert.equal(z.getHintCase(), 'lower');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

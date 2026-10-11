@@ -126,6 +126,21 @@
       style="margin: 4px 0; font-size: 0.9em; color: #666;">
       Shows page/total and percentage in the small mode indicator.
     </html:p>
+    <hbox align="center" style="margin-top: 8px;">
+      <html:label for="zv-hint-case"
+        data-i18n="zv.hint.case"
+        style="font-weight: 600; margin-right: 12px;">Hint label case</html:label>
+      <menulist id="zv-hint-case">
+        <menupopup>
+          <menuitem value="lower" data-i18n="zv.hint.case.lower" label="Lowercase" />
+          <menuitem value="upper" data-i18n="zv.hint.case.upper" label="Uppercase" />
+        </menupopup>
+      </menulist>
+    </hbox>
+    <html:p data-i18n="zv.hint.case.help"
+      style="margin: 4px 0; font-size: 0.9em; color: #666;">
+      Case of the badges shown in Visual, Cursor and link-hint mode. Typing is case-insensitive.
+    </html:p>
     <hbox style="margin-top: 6px; justify-content: flex-end; align-items: center;">
       <html:span id="zv-modes-status"
         style="font-size: 0.9em; color: #5FB236;"></html:span>

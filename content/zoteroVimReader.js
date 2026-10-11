@@ -2510,16 +2510,32 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Hint label generator: lowercase, prefix-free labels in home-row-first
-   * order (matching the original plugin).  count ≤ 26 → single letters; more →
-   * uniform two-letter labels (26² = 676).  With `reserved` set (fine stage),
-   * the first label is the reserved one and all following labels avoid its
-   * first character, so typing the reserved label is always an exact,
-   * unambiguous match.  The optional excluded string removes keys owned by the
-   * surrounding mode.
+   * Hint label generator: prefix-free labels in home-row-first order.
+   * count ≤ 26 → single letters; more → uniform two-letter labels (26² = 676).
+   * With `reserved` set (fine stage), the first label is the reserved one and
+   * all following labels avoid its first character, so typing the reserved
+   * label is always an exact, unambiguous match.  The optional excluded string
+   * removes keys owned by the surrounding mode.
    */
   _hintAlphabet() {
-    return 'asdfjklghqwertyuiopzxcvbnm';
+    return this.getHintCase() === 'upper'
+      ? 'ASDFJKLGHQWERTYUIOPZXCVBNM'
+      : 'asdfjklghqwertyuiopzxcvbnm';
+  },
+
+  /** Normalise a typed key to the configured hint-label case for matching. */
+  _hintKey(key) {
+    return this.getHintCase() === 'upper'
+      ? String(key).toUpperCase()
+      : String(key).toLowerCase();
+  },
+
+  /** Mode-owned keys to exclude from hints, in the configured label case. */
+  _hintExcluded(targetMode) {
+    const upper = this.getHintCase() === 'upper';
+    if (targetMode === 'visual') return upper ? 'I' : 'i';
+    if (targetMode === 'cursor') return upper ? 'FT' : 'ft';
+    return '';
   },
 
   _hintLabelList(count, reserved = null, excluded = '') {
@@ -2568,8 +2584,7 @@ Object.assign(ZoteroVim, {
     }
     // Lowercase i starts Visual text objects (iw, i", i(, ...), so coarse
     // Visual hints must not advertise an unreachable I label.
-    const excluded = targetMode === 'visual' ? 'i'
-      : targetMode === 'cursor' ? 'ft' : '';
+    const excluded = this._hintExcluded(targetMode);
     const labels = this._hintLabelList(starts.length, null, excluded);
     const badges = [];
     for (let i = 0; i < starts.length; i++) {
@@ -2977,7 +2992,7 @@ Object.assign(ZoteroVim, {
     const labels = this._hintLabelList(
       words.length,
       coarseBadge.label,
-      state.hintTargetMode === 'cursor' ? 'ft' : ''
+      state.hintTargetMode === 'cursor' ? this._hintExcluded('cursor') : ''
     );
     const badges = [];
     for (let i = 0; i < words.length; i++) {
@@ -6359,7 +6374,7 @@ Object.assign(ZoteroVim, {
       return;
     }
     if (/^[a-zA-Z]$/.test(key)) {
-      const next = (state.linkHintBuffer || '') + key.toLowerCase();
+      const next = (state.linkHintBuffer || '') + this._hintKey(key);
       const badges = state.linkHintBadges || [];
       const matches = badges.filter(b => b.label.startsWith(next));
       if (!matches.length) {

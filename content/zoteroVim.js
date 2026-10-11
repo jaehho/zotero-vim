@@ -414,6 +414,11 @@ var ZoteroVim = {
     return ['off', 'transient', 'always'].includes(mode) ? mode : 'transient';
   },
 
+  /** Hint label case: 'lower' (default) or 'upper'. */
+  getHintCase() {
+    return this.getPref('hintCase', 'lower') === 'upper' ? 'upper' : 'lower';
+  },
+
   isNoteEditorVimEnabled() {
     return this.getPref('noteEditor.enabled', true);
   },
@@ -1554,7 +1559,7 @@ var ZoteroVim = {
           state.hintBuffer = state.hintBuffer.slice(0, -1);
           this._refreshHintBadges(state, pdfWin);
         } else if (/^[a-zA-Z]$/.test(key)) {
-          const next = state.hintBuffer + key.toLowerCase();
+          const next = state.hintBuffer + this._hintKey(key);
           const matches = state.hintBadges.filter(b => b.label.startsWith(next));
           if (!matches.length) {
             state.hintBuffer = '';

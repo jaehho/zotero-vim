@@ -686,7 +686,7 @@ sentence start, and every other label places the caret at that word.
 
 #### Hint picking
 
-- Labels are lowercase; typing is case-insensitive.
+- Labels are lowercase by default; choose Uppercase under **Settings → Vim Mode → Modes → Hint label case**. Typing is case-insensitive.
 - With more candidates than letters, labels grow to two characters.
 - As you type, the consumed letters dim and non-matching badges disappear;
   a complete label — or input that uniquely matches one badge — activates
@@ -1039,6 +1039,7 @@ failures are reported to `zv-startup.log` in the profile directory with
 | Note editor Vim mode | on | Enable Vim-style editing in library notes, reader-side notes and note tabs |
 | Note editor line numbers | on | Absolute logical line numbers with the current number highlighted; requires note Vim mode |
 | Reader page progress | Briefly after navigation | `12/34 · 35%` in the mode indicator; can be Off, transient, or always visible |
+| Hint label case | Lowercase | Case of the badges shown in Visual, Cursor and link-hint mode (`a b c` vs `A B C`). Typing is case-insensitive |
 | Scroll mode | Constant-speed scrolling | Step / Constant-speed / Accelerating — only the active mode's parameters are shown |
 | Scroll step | 60 px | Pixels scrolled per `j`/`k`/`H`/`L` keypress (step mode; count prefixes like `3j` always use this) |
 | Scroll speed | 2000 px/s | Constant hold-scroll speed (constant-speed mode) |
