@@ -26,7 +26,7 @@ function element(tag) {
   return {
     tag, children: [], dataset: {}, style: {}, attributes: {}, listeners: {}, textContent: '',
     get value() {
-      return this._value ?? (this.tag === 'select'
+      return this._value ?? ((this.tag === 'select' || this.tag === 'menulist')
         ? (this.children.find(c => c.selected) || this.children[0])?.value || '' : '');
     },
     set value(value) { this._value = value; },
@@ -54,6 +54,8 @@ const ids = Object.fromEntries([
 ].map(([id, tag]) => [id, element(tag)]));
 const doc = {
   createElement: element,
+  createElementNS: (_ns, tag) => element(tag),   // XHTML elements
+  createXULElement: (tag) => element(tag),        // menulist / menupopup / menuitem
   getElementById: id => ids[id] || null,
   querySelectorAll: () => [],
 };
@@ -93,7 +95,7 @@ check('remapping a default tombstones its old key, surviving table/runtime reloa
   assert.equal(effective['normal:x'], 'scrollDown');
   context._zvRenderTable(context._zvLoadBindings());
   assert.equal(find('normal', 'j'), undefined);
-  assert.equal(find('normal', 'x').querySelector('select').value, 'scrollDown');
+  assert.equal(find('normal', 'x').querySelector('menulist').value, 'scrollDown');
   assert.deepEqual(plain(context._zvReadTable()), plain(effective));
 });
 
@@ -314,8 +316,9 @@ check('plugin action appears in a new binding row dropdown', () => {
   values.set(prefix + 'pluginCommands', 'BBT regenerate = Zotero.BetterBibTeX.KeyManager.fill("selected")');
   context._zvAddRow();
   const last = rows()[rows().length - 1];
-  const sel = last.querySelectorAll('select')[1];   // action select (new rows have mode select first)
-  const opts = sel.children.map((o) => o.value);
+  const sel = last.querySelectorAll('menulist')[1];   // action menulist (new rows: mode menulist first)
+  const popup = sel.children[0];                      // <menupopup>
+  const opts = popup.children.map((o) => o.value);    // <menuitem> values
   assert.ok(opts.includes('plugin:BBT regenerate'), 'plugin action in dropdown');
   assert.equal(opts[0], 'plugin:BBT regenerate', 'plugin actions listed first');
   values.delete(prefix + 'pluginCommands');

@@ -886,20 +886,20 @@ function _zvInit() {
         .filter((p) => !q || p.toLowerCase().includes(q))
         .slice(0, 200);
       if (!list.length) {
-        const d = document.createElement("div");
+        const d = _zvH("div");
         d.style.cssText = "padding: 8px; color: #888;";
         d.textContent = ZV_I18N_STR(q ? "zv.plugins.nomatch" : "zv.plugins.nofound", lang);
         resultsEl.appendChild(d);
         return;
       }
       for (const p of list) {
-        const row = document.createElement("div");
+        const row = _zvH("div");
         row.style.cssText =
           "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 8px;border-bottom:1px solid #eee;";
-        const label = document.createElement("code");
+        const label = _zvH("code");
         label.style.cssText = "font-size: 0.85em; word-break: break-all;";
         label.textContent = p;
-        const add = document.createElement("button");
+        const add = _zvH("button");
         add.textContent = ZV_I18N_STR("zv.plugins.add", lang);
         add.style.cssText = "padding: 1px 8px; flex-shrink: 0;";
         add.addEventListener("click", () => addCommand(p));
@@ -1014,26 +1014,58 @@ function _zvKeyFromDisplay(display) {
   return display.replace(/<leader>/g, " ").replace(/<space>/g, " ");
 }
 
+// The preferences pane is a XUL document, so dynamically created form
+// controls must be namespaced: HTML elements via createElementNS(XHTML, …)
+// and dropdowns as XUL <menulist> (a plain document.createElement('select')
+// produces a non-functional element with no popup).
+const ZV_XHTML_NS = "http://www.w3.org/1999/xhtml";
+const ZV_XUL_NS_URI = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
+
+/** Create an HTML element inside the (XUL) preferences document. */
+function _zvH(tag) {
+  return document.createElementNS(ZV_XHTML_NS, tag);
+}
+
+/** Create a XUL element (menulist / menupopup / menuitem). */
+function _zvX(tag) {
+  return typeof document.createXULElement === "function"
+    ? document.createXULElement(tag)
+    : document.createElementNS(ZV_XUL_NS_URI, tag);
+}
+
+/** Build a XUL <menulist> from value/label pairs. */
+function _zvMakeMenulist(options, selectedValue) {
+  const ml = _zvX("menulist");
+  const popup = _zvX("menupopup");
+  for (const [value, label] of options) {
+    const item = _zvX("menuitem");
+    item.setAttribute("value", value);
+    item.setAttribute("label", label);
+    item.value = value;
+    popup.appendChild(item);
+  }
+  ml.appendChild(popup);
+  ml.value = selectedValue;
+  return ml;
+}
+
 function _zvMakeRow(mode, key, action, isNew) {
   const lang = ZV_I18N_CURRENT_LANG();
-  const tr = document.createElement("tr");
+  const tr = _zvH("tr");
   tr.style.borderBottom = "1px solid #eee";
   tr.dataset.mode = mode || "normal";   // CSS [data-mode=...] handles colouring
 
   // Mode cell
-  const tdMode = document.createElement("td");
+  const tdMode = _zvH("td");
   tdMode.style.cssText = "padding:5px 10px;font-family:monospace;text-transform:uppercase;font-size:.85em;font-weight:bold;";
 
   if (isNew) {
-    const modeSel = document.createElement("select");
+    const modeSel = _zvMakeMenulist(
+      ["normal", "visual", "cursor", "insert", "main"].map((m) => [m, m]),
+      mode
+    );
     modeSel.style.cssText = "padding:2px 4px;font-family:monospace;";
-    for (const m of ["normal", "visual", "cursor", "insert", "main"]) {
-      const o = document.createElement("option");
-      o.value = m; o.textContent = m;
-      if (m === mode) o.selected = true;
-      modeSel.appendChild(o);
-    }
-    modeSel.addEventListener("change", () => {
+    modeSel.addEventListener("command", () => {
       tr.dataset.mode = modeSel.value;   // CSS re-colours via [data-mode]
       _zvReadTable();
     });
@@ -1045,39 +1077,36 @@ function _zvMakeRow(mode, key, action, isNew) {
   tr.appendChild(tdMode);
 
   // Key cell
-  const tdKey   = document.createElement("td");
+  const tdKey   = _zvH("td");
   tdKey.style.cssText = "padding:5px 10px;";
-  const keyInput = document.createElement("input");
+  const keyInput = _zvH("input");
   keyInput.type  = "text";
   keyInput.value = _zvKeyToDisplay(key);   // ' ff' → '<space>ff'
   keyInput.style.cssText = "font-family:monospace;width:120px;padding:2px 4px;";
   keyInput.addEventListener("input", _zvReadTable);
   tdKey.appendChild(keyInput);
-  const error = document.createElement("small");
+  const error = _zvH("small");
   error.className = "zv-binding-error";
   error.style.cssText = "display:block;max-width:240px;";
   tdKey.appendChild(error);
   tr.appendChild(tdKey);
 
   // Action cell
-  const tdAct   = document.createElement("td");
+  const tdAct   = _zvH("td");
   tdAct.style.cssText = "padding:5px 10px;";
-  const actSel  = document.createElement("select");
-  actSel.style.cssText = "width:100%;padding:2px 4px;";
-  actSel.addEventListener("change", _zvReadTable);
-  for (const a of _zvAllActions()) {
-    const o = document.createElement("option");
-    o.value = a; o.textContent = _zvActionLabel(a, lang);
-    if (a === action) o.selected = true;
-    actSel.appendChild(o);
-  }
+  const actSel  = _zvMakeMenulist(
+    _zvAllActions().map((a) => [a, _zvActionLabel(a, lang)]),
+    action
+  );
+  actSel.style.cssText = "width:100%;";
+  actSel.addEventListener("command", _zvReadTable);
   tdAct.appendChild(actSel);
   tr.appendChild(tdAct);
 
   // Delete cell
-  const tdDel = document.createElement("td");
+  const tdDel = _zvH("td");
   tdDel.style.cssText = "padding:5px 6px;text-align:center;";
-  const delBtn = document.createElement("button");
+  const delBtn = _zvH("button");
   delBtn.textContent = "×";
   delBtn.className = "zv-unbind-button";
   delBtn.title = ZV_I18N_STR("zv.bindings.unbind", lang);
@@ -1102,8 +1131,10 @@ function _zvRenderTable(bindings) {
 function _zvAddRow() {
   const tbody = document.getElementById("zv-bindings-body");
   if (!tbody) return;
-  tbody.appendChild(_zvMakeRow("normal", "", "scrollDown", true));
+  const row = _zvMakeRow("normal", "", "scrollDown", true);
+  tbody.appendChild(row);
   _zvReadTable();
+  try { row.scrollIntoView({ block: "nearest" }); } catch (_) {}
 }
 
 /** Validate the notation actually emitted by _keyString, without changing case. */
@@ -1148,8 +1179,8 @@ function _zvReadTable() {
   const seen = new Map();
   for (const tr of tbody.querySelectorAll("tr")) {
     const keyInput = tr.querySelector("input");
-    const actSel   = tr.querySelectorAll("select")[tr.dataset.newRow ? 1 : 0];
-    const modeSel  = tr.dataset.newRow ? tr.querySelector("select") : null;
+    const actSel   = tr.querySelectorAll("menulist")[tr.dataset.newRow ? 1 : 0];
+    const modeSel  = tr.dataset.newRow ? tr.querySelector("menulist") : null;
     const modeTd   = tr.querySelector("td:first-child");
 
     const mode   = modeSel ? modeSel.value : (modeTd?.textContent.trim().toLowerCase() || "");
@@ -1195,12 +1226,13 @@ function _zvApplyBindingFilter() {
     let hay = String(tr.dataset.mode || "");
     const keyInput = tr.querySelector("input");
     if (keyInput) hay += " " + keyInput.value;
-    const sel = tr.querySelector("select");
+    const sel = tr.querySelector("menulist");
     if (sel) {
       hay += " " + String(sel.value || "");
       try {
-        const opt = sel.options && sel.options[sel.selectedIndex];
-        if (opt) hay += " " + opt.textContent;
+        const item = sel.selectedItem
+          || (sel.children || []).find((c) => c.value === sel.value);
+        if (item) hay += " " + (item.label || item.getAttribute?.("label") || "");
       } catch (_) {}
     }
     tr.style.display = (!q || hay.toLowerCase().includes(q)) ? "" : "none";
