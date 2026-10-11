@@ -291,12 +291,16 @@ check('globals browser lists plugin namespaces, skips Zotero core', () => {
   context.Zotero.Items = { get() {} };                          // core → excluded
   class KeyManager { fill() {} regenerate_key() {} }            // methods on prototype
   context.Zotero.BetterBibTeX = { KeyManager: new KeyManager() };
+  // main-window plain-object plugin global (e.g. window.ZoteroAnkiCards)
+  context.Zotero.getMainWindow = () => ({ ZoteroAnkiCards: { generate() {}, sync() {} } });
   const calls = context._zvDiscoverPluginCalls();
   assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.fill'), 'prototype method listed');
   assert.ok(calls.includes('Zotero.BetterBibTeX.KeyManager.regenerate_key'));
+  assert.ok(calls.includes('window.ZoteroAnkiCards.generate'), 'main-window global listed');
   assert.ok(!calls.includes('Zotero.Items.get'));
   delete context.Zotero.Items;
   delete context.Zotero.BetterBibTeX;
+  delete context.Zotero.getMainWindow;
 });
 
 check('keybindings search hides non-matching rows only', () => {

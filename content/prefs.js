@@ -452,21 +452,28 @@ function _zvObjectKeys(obj) {
   const keys = new Set();
   let o = obj;
   let depth = 0;
-  while (o && o !== Object.prototype && o !== Function.prototype && depth < 4) {
+  while (o && depth < 4) {
     let names = [];
     try { names = Object.getOwnPropertyNames(o); } catch (_) { names = []; }
     for (const k of names) keys.add(k);
-    try { o = Object.getPrototypeOf(o); } catch (_) { break; }
+    let next = null;
+    try { next = Object.getPrototypeOf(o); } catch (_) { break; }
+    // Stop before the realm's Object.prototype (its own prototype is null),
+    // compared structurally so it works across sandbox realms.
+    if (next === null || Object.getPrototypeOf(next) === null) break;
+    o = next;
     depth++;
   }
   return keys;
 }
 
 /**
- * Discover callable paths on plugin-provided `Zotero.*` namespaces (any
- * namespace not in ZV_CORE_ZOTERO_NAMESPACES), walking nested objects and
- * their prototype methods up to a few levels. Returns a sorted array of dotted
- * paths like "Zotero.BetterBibTeX.KeyManager.fill".
+ * Discover callable paths on plugin-provided namespaces, walking nested
+ * objects and their prototype methods up to a few levels. Scans two roots:
+ *   - `Zotero.*` namespaces not part of Zotero core (e.g. Zotero.BetterBibTeX)
+ *   - main-window globals that look like plugin namespaces — plain objects
+ *     with callable members (e.g. window.ZoteroAnkiCards)
+ * Returns a sorted array of dotted paths like "Zotero.BetterBibTeX.KeyManager.fill".
  */
 function _zvDiscoverPluginCalls() {
   const results = [];
@@ -490,14 +497,42 @@ function _zvDiscoverPluginCalls() {
       }
     }
   };
+
+  // 1. Zotero.* namespaces that aren't Zotero core (own names, enumerable or not).
   try {
-    for (const k of Object.keys(Zotero)) {
+    for (const k of Object.getOwnPropertyNames(Zotero)) {
       if (ZV_CORE_ZOTERO_NAMESPACES.has(k) || k.startsWith("_") || !/^[A-Z]/.test(k)) continue;
       let v;
       try { v = Zotero[k]; } catch (_) { continue; }
       if (v && typeof v === "object") walk("Zotero." + k, v, 1);
     }
   } catch (_) {}
+
+  // 2. Main-window globals that look like plugin namespaces: plain objects
+  //    (object literals) with callable members — avoids the Web API surface.
+  const WINDOW_SKIP = new Set([
+    "Zotero", "Services", "Components", "ChromeUtils", "ChromeWorker", "Cu", "Cc", "Ci",
+    "XPCOMUtils", "PathUtils", "IOUtils", "Localization", "XMLSerializer", "Worker",
+    "JSON", "Math", "Reflect", "Intl", "Atomics", "WebAssembly", "console",
+  ]);
+  try {
+    const win = (typeof Zotero.getMainWindow === "function") ? Zotero.getMainWindow() : null;
+    if (win) {
+      for (const k of Object.getOwnPropertyNames(win)) {
+        if (k.startsWith("_") || !/^[A-Z]/.test(k) || WINDOW_SKIP.has(k)) continue;
+        let v;
+        try { v = win[k]; } catch (_) { continue; }
+        if (!v || typeof v !== "object") continue;
+        // Plain object (object literal)? Its prototype's prototype is null in
+        // any realm; class instances / DOM objects have a deeper chain.
+        let proto;
+        try { proto = Object.getPrototypeOf(v); } catch (_) { continue; }
+        if (!(proto && Object.getPrototypeOf(proto) === null)) continue;
+        walk("window." + k, v, 1);
+      }
+    }
+  } catch (_) {}
+
   results.sort();
   return results;
 }
