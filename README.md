@@ -878,6 +878,11 @@ Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to t
 - Chord bindings are shown with the portable `<leader>` placeholder; pick the
   actual **Leader key** under Keybindings. It defaults to Space (`<leader>ff`),
   and can be set to Comma, Semicolon or Backslash.
+- **Leader options popup (Spacekeys):** when you press the leader key, a small
+  popup shows the chords available in the current window (library vs PDF
+  reader); pressing the next key narrows it down, like
+  [obsidian-spacekeys](https://github.com/jlumpe/obsidian-spacekeys). On by
+  default; toggle it under Settings → Vim Mode → Modes.
 - Click **+ Add binding** to add a new row; click **×** and then **Apply
   bindings** to truly unbind it, including a default key.
 - Click **Apply bindings** to save keybinding changes.
@@ -1073,6 +1078,7 @@ failures are reported to `zv-startup.log` in the profile directory with
 | Note editor line numbers | on | Absolute logical line numbers with the current number highlighted; requires note Vim mode |
 | Reader page progress | Briefly after navigation | `12/34 · 35%` in the mode indicator; can be Off, transient, or always visible |
 | Hint label case | Lowercase | Case of the badges shown in Visual, Cursor and link-hint mode (`a b c` vs `A B C`). Typing is case-insensitive |
+| Leader options popup (Spacekeys) | on | When you press the leader key, a popup lists the chords available in the current window; keep typing to narrow them down. Turn off to hide it |
 | Scroll mode | Constant-speed scrolling | Step / Constant-speed / Accelerating — only the active mode's parameters are shown |
 | Scroll step | 60 px | Pixels scrolled per `j`/`k`/`H`/`L` keypress (step mode; count prefixes like `3j` always use this) |
 | Scroll speed | 2000 px/s | Constant hold-scroll speed (constant-speed mode) |

@@ -27,6 +27,8 @@ Object.assign(ZoteroVim, {
 
     const mainWinState = {
       mode: 'main',
+      win,                  // for the leader-options popup (Spacekeys)
+      _spacekeysEl: null,
       keyBuffer: '',
       countBuffer: '',
       keyTimeout: null,
@@ -126,6 +128,7 @@ Object.assign(ZoteroVim, {
       win.document.removeEventListener('keydown', keyHandler, true);
       this._closeFuzzyPicker(win, mainWinState);
       this._closeMainNotesLayout(win, mainWinState);
+      this._hideSpacekeys(mainWinState);
       this._clearMainContextNoteListener(mainWinState);
       clearTimeout(mainWinState.keyTimeout);
       clearTimeout(mainWinState._statusTimer);

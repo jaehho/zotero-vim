@@ -448,6 +448,145 @@ var ZoteroVim = {
     return typeof action === 'string' && action.startsWith('plugin:');
   },
 
+  // ── Leader-options popup (Spacekeys) ────────────────────────────────────────
+  // When the leader key is pressed, a small popup lists the chords that can
+  // follow, updating as more keys are typed (like jlumpe/obsidian-spacekeys).
+
+  /** Whether the leader-options popup is enabled (default on). */
+  isSpacekeysEnabled() {
+    return this.getPref('spacekeys.enabled', true) !== false;
+  },
+
+  /** Short labels for the actions shown in the leader popup. */
+  SPACEKEYS_LABELS: {
+    mainFuzzyAll: 'Fuzzy picker — all items',
+    mainFuzzyCollection: 'Fuzzy picker — collection',
+    mainTabPick: 'Tab picker',
+    mainNotesLayout: 'Notes layout',
+    mainYankCitekey: 'Copy citekey',
+    mainOpenPDF: 'Open selected item’s PDF',
+    mainClosePDF: 'Close PDF tab',
+    mainFocusSearch: 'Focus search bar',
+    mainFocusLeft: 'Focus left pane',
+    mainFocusRight: 'Focus right pane',
+    mainFocusItems: 'Focus item list',
+    mainFocusTree: 'Focus collections',
+    mainPrevTab: 'Previous tab',
+    mainNextTab: 'Next tab',
+    toggleReaderSidebarOutline: 'Outline explorer',
+    toggleReaderSplitHorizontal: 'Split: horizontal',
+    toggleReaderSplitVertical: 'Split: vertical',
+    toggleReaderSpread: 'Two-page view',
+    toggleReaderSpreadParity: 'Odd/even spreads',
+    toggleMarksExplorer: 'Marks explorer',
+    fuzzyTOC: 'Table of contents',
+    focusReaderSplitLeft: 'Focus left pane',
+    focusReaderSplitRight: 'Focus right pane',
+    focusReaderSplitUp: 'Focus upper pane',
+    focusReaderSplitDown: 'Focus lower pane',
+    regenerateBibtexKey: 'Better BibTeX: regenerate key',
+  },
+
+  _spacekeysLabel(action) {
+    if (typeof action === 'string' && action.startsWith('plugin:')) {
+      return 'Plugin: ' + action.slice('plugin:'.length);
+    }
+    if (this.SPACEKEYS_LABELS && this.SPACEKEYS_LABELS[action]) {
+      return this.SPACEKEYS_LABELS[action];
+    }
+    return String(action).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  },
+
+  _spacekeysDoc(state) {
+    try {
+      const win = state.activePdfWin || state.pdfWin || state.win || null;
+      return win ? win.document : null;
+    } catch (_) { return null; }
+  },
+
+  /** Chords matching `modePrefix + buffer`, as { rest, label } rows. */
+  _spacekeysRows(modePrefix, buffer) {
+    const prefix = modePrefix + buffer;
+    const bindings = this.getBindings();
+    const rows = [];
+    for (const [key, action] of Object.entries(bindings)) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      if (!rest) continue;
+      rows.push({ rest, label: this._spacekeysLabel(action) });
+    }
+    rows.sort((a, b) => (a.rest < b.rest ? -1 : 1));
+    return rows;
+  },
+
+  /** Show/update the leader-options popup for the current key buffer. */
+  _updateSpacekeys(state, modePrefix) {
+    try {
+      if (!this.isSpacekeysEnabled()) { this._hideSpacekeys(state); return; }
+      const buffer = state.keyBuffer || '';
+      const leader = this.getLeaderKey();
+      if (!buffer || buffer.charAt(0) !== leader) { this._hideSpacekeys(state); return; }
+      const rows = this._spacekeysRows(modePrefix, buffer);
+      if (!rows.length) { this._hideSpacekeys(state); return; }
+      this._renderSpacekeys(state, buffer, rows);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _updateSpacekeys error: ' + e);
+    }
+  },
+
+  _renderSpacekeys(state, buffer, rows) {
+    const doc = this._spacekeysDoc(state);
+    if (!doc) return;
+    const H = 'http://www.w3.org/1999/xhtml';
+    let el = state._spacekeysEl;
+    if (!el || !el.isConnected) {
+      el = doc.createElementNS(H, 'div');
+      el.id = 'zv-spacekeys';
+      el.style.cssText =
+        'position:fixed;left:12px;bottom:12px;z-index:99998;' +
+        'background:rgba(30,30,46,0.96);color:#cdd6f4;border:1px solid #45475a;' +
+        'border-radius:6px;padding:6px 10px;font:12px/1.5 monospace;max-width:48vw;' +
+        'box-shadow:0 8px 24px rgba(0,0,0,0.5);pointer-events:none;';
+      (doc.body || doc.documentElement).appendChild(el);
+      state._spacekeysEl = el;
+    }
+    while (el.firstChild) el.removeChild(el.firstChild);
+
+    const header = doc.createElementNS(H, 'div');
+    header.style.cssText = 'color:#89b4fa;font-weight:bold;margin-bottom:4px;';
+    header.textContent = buffer.replace(/ /g, '␣');
+    el.appendChild(header);
+
+    const grid = doc.createElementNS(H, 'div');
+    grid.style.cssText =
+      'display:grid;grid-template-columns:max-content 1fr;column-gap:12px;row-gap:1px;align-items:baseline;';
+    for (const r of rows) {
+      const kc = doc.createElementNS(H, 'div');
+      kc.style.cssText = 'color:#f9e2af;font-weight:bold;white-space:nowrap;';
+      kc.textContent = r.rest.charAt(0) === ' ' ? 'space' : r.rest.charAt(0);
+      if (r.rest.length > 1) {
+        const more = doc.createElementNS(H, 'span');
+        more.style.cssText = 'color:#6c7086;font-weight:normal;';
+        more.textContent = r.rest.slice(1);
+        kc.appendChild(more);
+      }
+      const lc = doc.createElementNS(H, 'div');
+      lc.style.cssText = 'color:#cdd6f4;';
+      lc.textContent = r.label;
+      grid.appendChild(kc);
+      grid.appendChild(lc);
+    }
+    el.appendChild(grid);
+  },
+
+  _hideSpacekeys(state) {
+    try {
+      const el = state._spacekeysEl;
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    } catch (_) {}
+    state._spacekeysEl = null;
+  },
+
   /**
    * Run a user plugin command by evaluating its expression with the Zotero
    * chrome globals in scope, so it can call another plugin's public API.
@@ -852,6 +991,7 @@ var ZoteroVim = {
       this._stopSmoothHoldScroll(state, pdfWin);
       this._closeTOCPicker(state);
       this._clearLinkHints(state);
+      this._hideSpacekeys(state);
       this._closeReaderOutlineExplorer(state);
       clearInterval(state._pdfViewSyncTimer);
       this._restoreReaderKeyForwarding(reader, state);
@@ -1334,6 +1474,7 @@ var ZoteroVim = {
     }
     if (mode === 'cursor') this._ensureCursorCaret(state, state.pdfWin);
     this._updateIndicator(state);
+    this._hideSpacekeys(state);
   },
 
   /** Refresh the mode indicator text (mode + any pending key buffer). */
@@ -1887,17 +2028,20 @@ var ZoteroVim = {
       const count = state.countBuffer ? parseInt(state.countBuffer, 10) : 0;
       state.countBuffer = '';
       this._updateIndicator(state);   // clear buffer display before action
+      this._updateSpacekeys(state, modePrefix);
       state.executeAction(bindings[modePrefix + buffer], count);
       return;
     }
     if (exact && longerPossible.length > 0) {
       state.keyBuffer = buffer;
       this._updateIndicator(state);
+      this._updateSpacekeys(state, modePrefix);
       state.keyTimeout = setTimeout(() => {
         state.keyBuffer = '';
         const count = state.countBuffer ? parseInt(state.countBuffer, 10) : 0;
         state.countBuffer = '';
         this._updateIndicator(state);
+        this._updateSpacekeys(state, modePrefix);
         state.executeAction(exact, count);
       }, 800);
       return;
@@ -1905,16 +2049,19 @@ var ZoteroVim = {
     if (!exact && possible.length > 0) {
       state.keyBuffer = buffer;
       this._updateIndicator(state);   // show pending buffer (e.g. "z" waiting for next key)
+      this._updateSpacekeys(state, modePrefix);
       state.keyTimeout = setTimeout(() => {
         state.keyBuffer = '';
         state.countBuffer = '';
         this._updateIndicator(state);
+        this._updateSpacekeys(state, modePrefix);
       }, 1200);
       return;
     }
     state.keyBuffer = '';
     state.countBuffer = '';
     this._updateIndicator(state);
+    this._updateSpacekeys(state, modePrefix);
   },
 
   _keyString(event) {

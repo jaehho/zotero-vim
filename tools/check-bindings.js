@@ -337,4 +337,17 @@ check('plugin action appears in a new binding row dropdown', () => {
   values.delete(prefix + 'pluginCommands');
 });
 
+check('leader-options popup rows + labels', () => {
+  assert.equal(z.isSpacekeysEnabled(), true);                       // default on
+  const mainRows = z._spacekeysRows('main:', ' ').map((r) => r.rest);
+  assert.ok(mainRows.includes('ff') && mainRows.includes('fb'));
+  assert.ok(mainRows.includes(' '));                                // <leader><space>
+  const readerRows = z._spacekeysRows('normal:', ' ').map((r) => r.rest);
+  assert.ok(readerRows.includes('e') && readerRows.includes('ff'));
+  assert.equal(z._spacekeysRows('main:', ' f').map((r) => r.rest).join(','), 'b,f');
+  assert.equal(z._spacekeysRows('normal:', ' z').length, 0);        // no such chord
+  assert.match(z._spacekeysLabel('mainFuzzyAll'), /Fuzzy picker/);
+  assert.equal(z._spacekeysLabel('plugin:Foo.bar'), 'Plugin: Foo.bar');
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

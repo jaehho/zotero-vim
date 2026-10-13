@@ -823,6 +823,11 @@ function _zvInit() {
         );
       });
     }
+    const spacekeysCb = document.getElementById("zv-spacekeys-enabled");
+    if (spacekeysCb) {
+      spacekeysCb.checked = _zvGet("spacekeys.enabled", true);
+      _zvSaveCheckbox(spacekeysCb, "spacekeys.enabled", modesStatus);
+    }
     const hintCaseSelect = document.getElementById("zv-hint-case");
     if (hintCaseSelect) {
       const hintCase = _zvGet("hintCase", "lower");
