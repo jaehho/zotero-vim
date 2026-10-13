@@ -5953,12 +5953,30 @@ Object.assign(ZoteroVim, {
     };
     results.addEventListener('mousemove', onMouseMove);
 
+    // Focus the PDF view and the input, and trap focus inside the picker while
+    // it's open, so nav keys work without needing to click the dialog first.
+    const focusInput = () => {
+      try { pdfWin.focus(); } catch (_) {}
+      try { input.focus({ preventScroll: true }); }
+      catch (_) { try { input.focus(); } catch (_) {} }
+    };
+    const onTOCFocusIn = (ev) => {
+      if (!state.tocPickerOpen) return;
+      const t = ev.target;
+      if (t === input || (overlay.contains && overlay.contains(t))) return;
+      focusInput();
+    };
+    try { pdfWin.document.addEventListener('focusin', onTOCFocusIn, true); } catch (_) {}
+
     state._tocPickerCleanup = () => {
       try { input.removeEventListener('input', onInput); } catch (_) {}
       try { results.removeEventListener('mousemove', onMouseMove); } catch (_) {}
+      try { pdfWin.document.removeEventListener('focusin', onTOCFocusIn, true); } catch (_) {}
     };
 
-    setTimeout(() => { try { input.focus(); } catch (_) {} }, 30);
+    focusInput();
+    setTimeout(focusInput, 30);
+    setTimeout(focusInput, 150);
 
     try {
       const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;

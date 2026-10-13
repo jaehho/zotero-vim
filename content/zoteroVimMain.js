@@ -4331,12 +4331,33 @@ Object.assign(ZoteroVim, {
 
     input.addEventListener('input', onInput);
 
+    // Focus the main window AND the input, and keep focus trapped inside the
+    // picker while it is open.  Without this, opening the picker from a reader
+    // tab leaves focus inside the reader's <browser>/iframe, so keydown events
+    // never reach the main window's listeners and nav keys do nothing until the
+    // user clicks the picker.
+    const focusInput = () => {
+      try { win.focus(); } catch (_) {}
+      try { input.focus({ preventScroll: true }); }
+      catch (_) { try { input.focus(); } catch (_) {} }
+    };
+    const onPickerFocusIn = (ev) => {
+      if (!winState.pickerOpen) return;
+      const t = ev.target;
+      if (t === input || (overlay.contains && overlay.contains(t))) return;
+      focusInput();
+    };
+    try { win.document.addEventListener('focusin', onPickerFocusIn, true); } catch (_) {}
+
     winState._pickerCleanup = () => {
       try { input.removeEventListener('input', onInput); } catch (_) {}
+      try { win.document.removeEventListener('focusin', onPickerFocusIn, true); } catch (_) {}
       clearTimeout(winState._pickerYTimer);
     };
 
-    setTimeout(() => { try { input.focus(); } catch (_) {} }, 30);
+    focusInput();
+    setTimeout(focusInput, 30);
+    setTimeout(focusInput, 150);
 
     // ── Load items ──────────────────────────────────────────────────────────
     try {
