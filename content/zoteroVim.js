@@ -2022,6 +2022,11 @@ var ZoteroVim = {
     clearTimeout(state.keyTimeout);
     state.keyTimeout = null;
     const longerPossible = possible.filter(k => k.length > modePrefix.length + buffer.length);
+    // Leader chords get a much longer window so the Spacekeys popup stays up
+    // while the user decides what to press.
+    const leader = this.getLeaderKey();
+    const leaderChord = buffer.length > 0 && buffer.charAt(0) === leader;
+    const pendingTimeout = leaderChord ? 10000 : 1200;
 
     if (exact && longerPossible.length === 0) {
       state.keyBuffer = '';
@@ -2043,7 +2048,7 @@ var ZoteroVim = {
         this._updateIndicator(state);
         this._updateSpacekeys(state, modePrefix);
         state.executeAction(exact, count);
-      }, 800);
+      }, leaderChord ? 10000 : 800);
       return;
     }
     if (!exact && possible.length > 0) {
@@ -2055,7 +2060,7 @@ var ZoteroVim = {
         state.countBuffer = '';
         this._updateIndicator(state);
         this._updateSpacekeys(state, modePrefix);
-      }, 1200);
+      }, pendingTimeout);
       return;
     }
     state.keyBuffer = '';
