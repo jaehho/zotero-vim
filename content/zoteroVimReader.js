@@ -6061,13 +6061,22 @@ Object.assign(ZoteroVim, {
         this._selectTOCPickerItem(state, pdfWin);
         return;
       }
-      if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) {
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+      let letter = String(k || '').toLowerCase();
+      if (!/^[a-z]$/.test(letter)) {
+        const m = /^Key([A-Z])$/.exec(String(e.code || ''));
+        if (m) letter = m[1].toLowerCase();
+      }
+      if (letter.length === 1 && letter.charCodeAt(0) < 32) {
+        letter = { 10: 'j', 11: 'k', 14: 'n', 16: 'p' }[letter.charCodeAt(0)] || letter;
+      }
+      if (k === 'ArrowDown' || (ctrlOrMeta && (letter === 'n' || letter === 'j'))) {
         e.preventDefault(); e.stopPropagation();
         state._tocPickerSelected = Math.min(state._tocPickerSelected + 1, maxIdx);
         this._renderTOCPickerResults(state);
         return;
       }
-      if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) {
+      if (k === 'ArrowUp' || (ctrlOrMeta && (letter === 'p' || letter === 'k'))) {
         e.preventDefault(); e.stopPropagation();
         state._tocPickerSelected = Math.max(state._tocPickerSelected - 1, 0);
         this._renderTOCPickerResults(state);

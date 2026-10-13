@@ -4639,8 +4639,20 @@ Object.assign(ZoteroVim, {
       this._mainOpenPDF(win, winState);
       return;
     }
-    const isCtrlDown = e.ctrlKey && (keyLower === 'n' || keyLower === 'j' || code === 'KeyN' || code === 'KeyJ');
-    const isCtrlUp = e.ctrlKey && (keyLower === 'p' || keyLower === 'k' || code === 'KeyP' || code === 'KeyK');
+    // Resolve the pressed letter from e.key, e.code, or a control character
+    // (macOS can deliver Ctrl+letter as \n / \u000B with no usable key/code),
+    // and accept Cmd as well as Ctrl.
+    const ctrlOrMeta = e.ctrlKey || e.metaKey;
+    let letter = keyLower;
+    if (!/^[a-z]$/.test(letter)) {
+      const m = /^Key([A-Z])$/.exec(code);
+      if (m) letter = m[1].toLowerCase();
+    }
+    if (letter.length === 1 && letter.charCodeAt(0) < 32) {
+      letter = { 10: 'j', 11: 'k', 14: 'n', 16: 'p', 8: 'h', 9: 'i', 13: 'm' }[letter.charCodeAt(0)] || letter;
+    }
+    const isCtrlDown = ctrlOrMeta && (letter === 'n' || letter === 'j');
+    const isCtrlUp = ctrlOrMeta && (letter === 'p' || letter === 'k');
 
     if (k === 'ArrowDown' || isCtrlDown) {
       e.preventDefault(); e.stopPropagation();
