@@ -4331,6 +4331,22 @@ Object.assign(ZoteroVim, {
 
     input.addEventListener('input', onInput);
 
+    // Mouse-driven selection: use mousemove on the container and only update
+    // when the hovered row changes.  A per-row mouseenter would re-fire on the
+    // freshly-created rows after every re-render and yank the keyboard
+    // selection to wherever the (stationary) cursor is.
+    const onMouseMove = (ev) => {
+      let row = ev.target;
+      while (row && row.parentNode !== results) row = row.parentNode;
+      if (!row || row.parentNode !== results) return;
+      const idx = Array.from(results.children).indexOf(row);
+      if (idx >= 0 && idx !== winState._pickerSelected) {
+        winState._pickerSelected = idx;
+        this._renderPickerResults(winState);
+      }
+    };
+    results.addEventListener('mousemove', onMouseMove);
+
     // Focus the main window AND the input, and keep focus trapped inside the
     // picker while it is open.  Without this, opening the picker from a reader
     // tab leaves focus inside the reader's <browser>/iframe, so keydown events
@@ -4351,6 +4367,7 @@ Object.assign(ZoteroVim, {
 
     winState._pickerCleanup = () => {
       try { input.removeEventListener('input', onInput); } catch (_) {}
+      try { results.removeEventListener('mousemove', onMouseMove); } catch (_) {}
       try { win.document.removeEventListener('focusin', onPickerFocusIn, true); } catch (_) {}
       clearTimeout(winState._pickerYTimer);
     };
@@ -4783,10 +4800,6 @@ Object.assign(ZoteroVim, {
       row.addEventListener('click', () => {
         winState._pickerSelected = i;
         this._pickerSelectItem(win, winState);
-      });
-      row.addEventListener('mouseenter', () => {
-        winState._pickerSelected = i;
-        this._renderPickerResults(winState);
       });
     });
 
