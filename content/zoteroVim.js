@@ -1813,6 +1813,20 @@ var ZoteroVim = {
     const keyStr = this._keyString(event);
     if (!keyStr) return;
 
+    // Escape cancels a pending leader chord and hides the options popup.
+    if (keyStr === 'escape' && state.keyBuffer
+        && state.keyBuffer.charAt(0) === this.getLeaderKey()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      state.keyBuffer = '';
+      state.countBuffer = '';
+      clearTimeout(state.keyTimeout);
+      state.keyTimeout = null;
+      this._updateIndicator(state);
+      this._hideSpacekeys(state);
+      return;
+    }
+
     // Cursor f/F/t/T consumes the next literal character rather than looking
     // it up as another binding. Escape cancels the pending find in place.
     if (state.mode === 'cursor' && state.cursorFindPending) {
@@ -1939,6 +1953,7 @@ var ZoteroVim = {
       state.countBuffer = '';
       clearTimeout(state.keyTimeout);
       state.keyTimeout = null;
+      this._updateSpacekeys(state, modePrefix);   // buffer cleared → hide the popup
       const sp = Object.keys(bindings).filter(k => this._bindingMatchesPrefix(k, modePrefix, keyStr));
       const se = bindings[modePrefix + keyStr];
       if (sp.length === 0 && !se) return;

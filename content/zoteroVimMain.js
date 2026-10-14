@@ -220,6 +220,18 @@ Object.assign(ZoteroVim, {
     const keyStr = this._keyString(e);
     if (!keyStr) return;
 
+    // Escape cancels a pending leader chord and hides the options popup.
+    if (keyStr === 'escape' && winState.keyBuffer
+        && winState.keyBuffer.charAt(0) === this.getLeaderKey()) {
+      e.preventDefault(); e.stopPropagation();
+      winState.keyBuffer = '';
+      winState.countBuffer = '';
+      clearTimeout(winState.keyTimeout);
+      winState.keyTimeout = null;
+      this._hideSpacekeys(winState);
+      return;
+    }
+
     // Keep tab cycling responsive even when a heavy reader tab is still loading.
     // In that phase focus is often on <browser> and normal reader listeners are not ready.
     const bindings = this.getBindings();
@@ -279,6 +291,7 @@ Object.assign(ZoteroVim, {
       winState.countBuffer = '';
       clearTimeout(winState.keyTimeout);
       winState.keyTimeout = null;
+      this._updateSpacekeys(winState, modePrefix);   // buffer cleared → hide the popup
       // Try single-key fallback
       const sp = Object.keys(bindings).filter(k => this._bindingMatchesPrefix(k, modePrefix, keyStr));
       const se = bindings[modePrefix + keyStr];
