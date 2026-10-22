@@ -350,4 +350,18 @@ check('leader-options popup rows + labels', () => {
   assert.equal(z._spacekeysLabel('plugin:Foo.bar'), 'Plugin: Foo.bar');
 });
 
+check('own comment overlay is not treated as a native editable', () => {
+  assert.equal(z._isOwnOverlayNode({ id: 'zv-annotation-comment-input' }), true);
+  assert.equal(z._isOwnOverlayNode({ id: 'x', closest: (s) => (s === '#zv-annotation-comment' ? {} : null) }), true);
+  assert.equal(z._isOwnOverlayNode({ id: 'x', tagName: 'TEXTAREA' }), false);
+  assert.equal(z._isOwnOverlayNode(null), false);
+  // A real native editor is still recognized.
+  assert.equal(z._nativeEditableFocused(
+    { _iframeWindow: { document: { activeElement: { tagName: 'TEXTAREA' } } } }, null, null), true);
+  // Our overlay textarea focused → NOT native (so Escape reaches the handler).
+  assert.equal(z._nativeEditableFocused(
+    { _iframeWindow: { document: { activeElement: { tagName: 'BODY' } } } }, null,
+    { document: { activeElement: { id: 'zv-annotation-comment-input', tagName: 'TEXTAREA' } } }), false);
+});
+
 console.log('Binding preference checks passed (' + pass + ' cases).');

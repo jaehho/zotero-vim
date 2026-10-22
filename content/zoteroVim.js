@@ -1076,11 +1076,28 @@ var ZoteroVim = {
    * plugin stays completely inert — no key consumption, no focus moves — so
    * native editing works exactly as without the plugin.
    */
+  /**
+   * Whether a node belongs to this plugin's own annotation-comment overlay.
+   * That overlay is NOT a Zotero-native editor: the plugin must keep handling
+   * its keys (Escape saves & closes), so it must not count as "native editable".
+   */
+  _isOwnOverlayNode(el) {
+    try {
+      if (!el) return false;
+      if (el.id === 'zv-annotation-comment-input') return true;
+      return !!(el.closest && el.closest('#zv-annotation-comment'));
+    } catch (_) {}
+    return false;
+  },
+
   _nativeEditableFocused(reader, event, pdfWin) {
     try {
-      if (this._isEditableNode(this._realEventTarget(event))) return true;
-      if (this._isEditableNode(this._deepActiveElement(reader?._iframeWindow?.document))) return true;
-      if (this._isEditableNode(this._deepActiveElement(pdfWin?.document))) return true;
+      const t = this._realEventTarget(event);
+      if (this._isEditableNode(t) && !this._isOwnOverlayNode(t)) return true;
+      const a1 = this._deepActiveElement(reader?._iframeWindow?.document);
+      if (this._isEditableNode(a1) && !this._isOwnOverlayNode(a1)) return true;
+      const a2 = this._deepActiveElement(pdfWin?.document);
+      if (this._isEditableNode(a2) && !this._isOwnOverlayNode(a2)) return true;
     } catch (_) {}
     return false;
   },
