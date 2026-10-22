@@ -5205,6 +5205,17 @@ Object.assign(ZoteroVim, {
     // Debounced autosave after every keystroke (2 s).
     ta.addEventListener('input', () => this._scheduleAnnotationCommentAutosave(state));
 
+    // Escape closes the overlay directly from the textarea, independent of the
+    // reader key handler (which can be gated by focus checks).  This makes
+    // Esc reliable even if another handler would otherwise swallow it.
+    ta.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      try { zvLogFile('[ZoteroVim] overlay: Escape → save & close'); } catch (_) {}
+      this._exitAnnotationInsert(state, state.reader);
+    });
+
     state._commentOverlay = overlay;
     state._commentOverlayInput = ta;
     return overlay;

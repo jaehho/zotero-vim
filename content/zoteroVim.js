@@ -1994,11 +1994,14 @@ var ZoteroVim = {
     state._composing = false;
     state._composingSince = 0;
     const hadOverlay = !!(state._commentOverlay || state._commentOverlayInput);
+    // Return to Normal mode immediately (this also invalidates the insert
+    // session and clears any pending watchdog), so the plugin can't be left
+    // stuck in Insert while the comment save awaits an item load.
+    this._setMode(state, 'normal');
     let saved = true;
     if (hadOverlay) {
       try { saved = await this._saveAndCloseAnnotationCommentOverlay(state); } catch (_) {}
     }
-    this._setMode(state, 'normal');
     this._restoreAnnotationDeletionFlag(state, reader);
     try {
       const targetWin = this._activeReaderPdfWin?.(reader) || state.activePdfWin || state.pdfWin;
