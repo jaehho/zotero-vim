@@ -5218,6 +5218,43 @@ Object.assign(ZoteroVim, {
 
     state._commentOverlay = overlay;
     state._commentOverlayInput = ta;
+
+    // Cross-plugin integration (e.g. zotero-omnisearch).  The comment input is
+    // exposed on the shared Zotero object and announced with an event so other
+    // plugins can attach (e.g. Omnisearch's suggestions).  Restored from the
+    // original zotero-vim `_zvCommentOverlayInput` integration.
+    try {
+      Zotero._zvCommentOverlayInput = ta;
+      Zotero._zvCommentOverlayDoc = doc;
+    } catch (_) {}
+    const notifyOverlayCreated = () => {
+      try {
+        const CE = pdfWin.CustomEvent
+          || (typeof CustomEvent !== 'undefined' ? CustomEvent : null);
+        const dispatch = (target) => {
+          if (CE) {
+            target.dispatchEvent(new CE('zotero-vim-overlay-created', {
+              bubbles: true,
+              cancelable: false,
+              detail: { textarea: ta },
+            }));
+          } else {
+            const evt = doc.createEvent('CustomEvent');
+            evt.initCustomEvent('zotero-vim-overlay-created', true, false, { textarea: ta });
+            target.dispatchEvent(evt);
+          }
+        };
+        dispatch(ta);
+        dispatch(doc);
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] overlay-created event error: ' + e);
+      }
+    };
+    // Retry: other plugins may attach their listener shortly after us.
+    notifyOverlayCreated();
+    setTimeout(notifyOverlayCreated, 100);
+    setTimeout(notifyOverlayCreated, 400);
+
     return overlay;
   },
 
@@ -5293,6 +5330,10 @@ Object.assign(ZoteroVim, {
     } catch (_) {}
     state._commentOverlay = null;
     state._commentOverlayInput = null;
+    try {
+      Zotero._zvCommentOverlayInput = null;
+      Zotero._zvCommentOverlayDoc = null;
+    } catch (_) {}
     clearTimeout(state._commentAutosaveTimer);
     state._commentAutosaveTimer = null;
     this._disarmAnnotationPopupGuard(state);
