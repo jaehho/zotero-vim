@@ -5464,6 +5464,9 @@ Object.assign(ZoteroVim, {
    *      overlay and returns to normal mode; a 2 s autosave is a safety net.
    */
   async _enterAnnotationInsertMode(state, reader, opts = null) {
+    // The comment overlay is an Insert-mode surface; make sure the reader is
+    // actually in Insert so no normal-mode binding can fire while typing.
+    if (state.mode !== 'insert') this._setMode(state, 'insert');
     const ir = reader._internalReader;
     const readerWin = reader._iframeWindow;
     const Cu = Components.utils;

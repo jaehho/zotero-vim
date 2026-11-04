@@ -222,4 +222,27 @@ check('page progress is compact and supports off, transient and always modes', (
   assert.equal(indicatorEl.style.display, 'block');
 });
 
+check('typing while the comment overlay is open is never Normal mode', () => {
+  z._nativeEditableFocused = () => false;
+  z._smoothHoldSpecForEvent = () => null;
+  z._updateIndicator = () => {};
+  const actions = [];
+  const overlayInput = { isConnected: true, tagName: 'TEXTAREA' };
+  const state = {
+    mode: 'normal',                       // drifted mode must not matter
+    keyBuffer: '', countBuffer: '',
+    _commentOverlayInput: overlayInput,
+    pdfWin: {},
+  };
+  state.executeAction = (action) => actions.push(action);
+  z._onKeyDown({
+    key: 'v',
+    target: overlayInput,
+    preventDefault() {},
+    stopImmediatePropagation() {},
+  }, {}, state, {});
+  assert.equal(actions.includes('enterVisual'), false,
+    'v must not enter Visual while the overlay is open');
+});
+
 console.log('Reader text checks passed (' + pass + ' cases).');

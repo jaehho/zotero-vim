@@ -1793,7 +1793,11 @@ var ZoteroVim = {
     }
 
     // Insert mode: pass through except explicitly bound single-key shortcuts.
-    if (state.mode === 'insert') {
+    // If the annotation comment overlay is open, treat the keyboard as Insert
+    // regardless of the nominal mode: the user is typing a comment, so
+    // normal-mode bindings (v, d, j, …) must never fire.
+    const commentOverlayOpen = !!(state._commentOverlayInput && state._commentOverlayInput.isConnected);
+    if (state.mode === 'insert' || commentOverlayOpen) {
       const k = this._keyString(event);
       const action = this.getBindings()['insert:' + k];
       if (action) {
@@ -1803,13 +1807,13 @@ var ZoteroVim = {
         else this._executeAction(action, reader, state, pdfWin);
         return;
       }
-      // While the plugin's own comment overlay is focused, keep Zotero's
+      // While the plugin's own comment overlay is open, keep Zotero's
       // same-window capture listener from also acting on the key (Enter
       // opens the annotation popup, Backspace deletes the annotation).
       // stopImmediatePropagation without preventDefault: the textarea still
       // receives the native keystroke.
       const t = event.target;
-      if (state._commentOverlayInput && t === state._commentOverlayInput) {
+      if (commentOverlayOpen && t === state._commentOverlayInput) {
         event.stopImmediatePropagation();
       }
       return;
