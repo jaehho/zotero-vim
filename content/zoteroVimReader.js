@@ -5255,49 +5255,19 @@ Object.assign(ZoteroVim, {
     setTimeout(notifyOverlayCreated, 100);
     setTimeout(notifyOverlayCreated, 400);
 
-    // Omnisearch's autocomplete attaches to this textarea and, while its
-    // suggestion panel is open, consumes Escape (stopImmediatePropagation) to
-    // dismiss the panel — and its panel lives in the MAIN window, so keys can
-    // be routed there instead of this iframe.  Handle Escape ourselves in the
-    // capture phase on the PDF document *and* the main window, so one Escape
-    // always closes the overlay.
-    const onEscapeAnywhere = (ev) => {
+    // Generic, self-contained Escape handling: capture Escape on our own
+    // document so the overlay closes regardless of other listeners on the
+    // textarea.  (Deliberately knows nothing about any other plugin.)
+    const onDocEscape = (ev) => {
       if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
       if (!state._commentOverlayInput) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
       this._exitAnnotationInsert(state, state.reader);
     };
-    const escapeDocs = [doc];
-    let mainDoc = null;
-    try { mainDoc = Zotero.getMainWindow?.()?.document || null; } catch (_) {}
-    if (mainDoc && mainDoc !== doc) escapeDocs.push(mainDoc);
-    for (const d of escapeDocs) {
-      try { d.addEventListener('keydown', onEscapeAnywhere, true); } catch (_) {}
-    }
-
-    // If Omnisearch's suggestion panel (or anything else) takes focus, pull it
-    // back to the textarea so typing keeps working — arrow/Enter navigation is
-    // handled on the textarea by Omnisearch itself.
-    const onFocusIn = (ev) => {
-      if (!state._commentOverlayInput) return;
-      const t = ev.target;
-      if (!t || t === ta) return;
-      let inOmniPanel = false;
-      try { inOmniPanel = !!(t.closest && t.closest('#omnisearch-autocomplete-panel')); } catch (_) {}
-      if (inOmniPanel) {
-        setTimeout(() => {
-          if (state._commentOverlayInput === ta) { try { ta.focus(); } catch (_) {} }
-        }, 0);
-      }
-    };
-    try { mainDoc?.addEventListener('focusin', onFocusIn, true); } catch (_) {}
-
+    try { doc.addEventListener('keydown', onDocEscape, true); } catch (_) {}
     state._commentOverlayEscapeCleanup = () => {
-      for (const d of escapeDocs) {
-        try { d.removeEventListener('keydown', onEscapeAnywhere, true); } catch (_) {}
-      }
-      try { mainDoc?.removeEventListener('focusin', onFocusIn, true); } catch (_) {}
+      try { doc.removeEventListener('keydown', onDocEscape, true); } catch (_) {}
     };
 
     return overlay;
