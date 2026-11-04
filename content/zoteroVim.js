@@ -2400,6 +2400,11 @@ var ZoteroVim = {
             if (this._selectedAnnotationKey(state, reader)) {
               this._enterAnnotationInsertMode(state, reader)
                 .catch(e => Zotero.debug('[ZoteroVim] _enterAnnotationInsertMode error: ' + e));
+            } else if (this._hasTextSelection(pdfWin)) {
+              // Text is highlighted (mouse or Cmd+A) but no annotation exists
+              // yet: create a note from the selection and open the comment
+              // overlay, exactly like `i` in Visual mode.
+              this._addNote(state, reader, pdfWin);
             }
           }
           break;

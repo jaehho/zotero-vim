@@ -3834,6 +3834,16 @@ Object.assign(ZoteroVim, {
     this._createAnnotationFromSelection(reader, state, pdfWin, 'highlight', color, opts);
   },
 
+  /** Whether the PDF view currently has a non-collapsed text selection. */
+  _hasTextSelection(pdfWin) {
+    try {
+      const sel = pdfWin?.getSelection?.();
+      return !!(sel && !sel.isCollapsed && sel.rangeCount > 0);
+    } catch (_) {
+      return false;
+    }
+  },
+
   _addNote(state, reader, pdfWin) {
     const noteColor = this.getDefaultHighlightColor();
     this._showStatus(state, '▶ note', 800);

@@ -245,4 +245,15 @@ check('typing while the comment overlay is open is never Normal mode', () => {
     'v must not enter Visual while the overlay is open');
 });
 
+check('text selection detection (native highlight)', () => {
+  assert.equal(z._hasTextSelection({
+    getSelection: () => ({ isCollapsed: false, rangeCount: 1 }),
+  }), true);
+  assert.equal(z._hasTextSelection({
+    getSelection: () => ({ isCollapsed: true, rangeCount: 1 }),
+  }), false);
+  assert.equal(z._hasTextSelection({}), false);
+  assert.equal(z._hasTextSelection(null), false);
+});
+
 console.log('Reader text checks passed (' + pass + ' cases).');
