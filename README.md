@@ -232,8 +232,8 @@ by their text. Then:
 | `↑` / `↓` (or `Ctrl+n` / `Ctrl+p`, `Ctrl+j` / `Ctrl+k`) | Move selection up / down |
 | `Enter` | Select the item in the item list / jump to the selected tab |
 | `Ctrl+o` | Open the selected item's PDF (items picker only) |
-| `y` | Copy the selected item's full citation to the clipboard |
-| `yy` | Copy the selected item's citekey to the clipboard |
+| `Ctrl+y` | Copy the selected item's full citation to the clipboard |
+| `Ctrl+y` `Ctrl+y` | Copy the selected item's citekey to the clipboard |
 | `Escape` | Close the picker |
 
 The **tab picker** (`<space>bj`) uses the same interface for the currently

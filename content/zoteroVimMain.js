@@ -4304,7 +4304,7 @@ Object.assign(ZoteroVim, {
       'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
     hintBar.textContent = scope === 'tabs'
       ? 'Type hint letter (empty query) or search title  ·  Ctrl+j/k navigate  ·  Enter select  ·  Esc close'
-      : 'Ctrl+j/k navigate  ·  Enter select  ·  Ctrl+o open PDF  ·  y yank citation  ·  yy yank citekey  ·  Esc close';
+      : 'Ctrl+j/k navigate  ·  Enter select  ·  Ctrl+o open PDF  ·  Ctrl+y yank citation  ·  Ctrl+y ×2 yank citekey  ·  Esc close';
 
     inputWrap.appendChild(input);
     modal.appendChild(inputWrap);
@@ -4687,8 +4687,10 @@ Object.assign(ZoteroVim, {
         }
       }
     }
-    // y = yank full citation; yy = yank citekey only
-    if (k === 'y') {
+    // Ctrl+y = yank full citation; Ctrl+y Ctrl+y = yank citekey only.
+    // A bare 'y' must type into the search box — intercepting it made any
+    // query containing 'y' (e.g. "provably") yank and close the picker.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && letter === 'y') {
       if (winState._pickerScope === 'tabs') {
         e.stopPropagation();
         return;
