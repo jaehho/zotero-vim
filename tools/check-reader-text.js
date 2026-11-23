@@ -256,33 +256,36 @@ check('text selection detection (native highlight)', () => {
   assert.equal(z._hasTextSelection(null), false);
 });
 
-check('selecting a new annotation does not navigate or focus the sidebar', () => {
-  const updates = [];
+check('selecting a new annotation keeps the viewport where it was', () => {
+  const container = { scrollTop: 123, scrollLeft: 7 };
+  let args = null;
   const reader = {
-    _iframeWindow: {},
+    _iframeWindow: { document: {} },
     _internalReader: {
-      _updateState(state) { updates.push(state); },
-      setSelectedAnnotations() {
-        throw new Error('must not call setSelectedAnnotations when _updateState exists');
+      _lastView: { _iframeWindow: { document: { getElementById: () => container } } },
+      setSelectedAnnotations(...all) {
+        args = all;
+        // Simulate the reader navigating to (centring) the annotation.
+        container.scrollTop = 999;
+        container.scrollLeft = 999;
       },
     },
   };
-  assert.equal(z._selectAnnotationQuietly(reader, 'ABCD1234'), true);
-  assert.equal(updates.length, 1);
-  assert.equal(updates[0].selectedAnnotationIDs.join(','), 'ABCD1234');
+  assert.equal(z._selectAnnotationQuietly(reader, 'KEY'), true);
+  assert.equal(args[0].join(','), 'KEY');
+  assert.equal(args.length, 1,
+    'no triggeredFromView flag: it focuses the sidebar comment field');
+  assert.equal(container.scrollTop, 123, 'scroll position restored');
+  assert.equal(container.scrollLeft, 7);
 
-  // Older readers without _updateState: selection flagged as from the view
-  // (no navigation), still a single selection.
-  let args = null;
+  // Readers without setSelectedAnnotations: state-only fallback.
+  const updates = [];
   const legacy = {
     _iframeWindow: {},
-    _internalReader: {
-      setSelectedAnnotations(...all) { args = all; },
-    },
+    _internalReader: { _updateState(state) { updates.push(state); } },
   };
-  assert.equal(z._selectAnnotationQuietly(legacy, 'KEY2'), true);
-  assert.equal(args[0].join(','), 'KEY2');
-  assert.equal(args[1], true);
+  assert.equal(z._selectAnnotationQuietly(legacy, 'K2'), true);
+  assert.equal(updates[0].selectedAnnotationIDs.join(','), 'K2');
 
   assert.equal(z._selectAnnotationQuietly({}, 'X'), false);
   assert.equal(z._selectAnnotationQuietly(null, 'X'), false);

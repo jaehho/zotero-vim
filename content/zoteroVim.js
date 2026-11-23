@@ -2012,6 +2012,11 @@ var ZoteroVim = {
       targetWin?.focus();
     } catch (_) {}
     if (hadOverlay) {
+      // Zotero's reader clears the annotation selection on Escape before our
+      // handler runs. Re-select after saving so the annotation you just
+      // annotated stays visibly selected (scroll position is preserved).
+      const key = state.lastAnnotationKey;
+      if (key) this._selectAnnotationQuietly(reader, key);
       this._showStatus(state, saved ? '✓ saved' : '✗ save failed', saved ? 1200 : 2500);
     }
   },

@@ -3923,29 +3923,59 @@ Object.assign(ZoteroVim, {
    * selection was built programmatically and that event didn't fire.
    */
   /**
-   * Mark an annotation selected without navigating to it or moving focus.
+   * Select an annotation without letting Zotero move the viewport.
    *
-   * Zotero's setSelectedAnnotations() either navigates (centring the PDF) or,
-   * when flagged as coming from the view, focuses the sidebar comment field
-   * of the selected annotation. Both fight the plugin's own comment overlay:
-   * the sidebar steals focus and the watchdog hands the session over. Updating
-   * the reader's selection state directly gives the same selection box and
-   * sidebar highlight without either side effect.
+   * setSelectedAnnotations() is what makes the annotation visibly selected
+   * (selection box in the PDF and highlighted row in the sidebar), but it also
+   * navigates to the annotation, centring it. Capture the scroll container
+   * position, select, then put the position back. The navigation's smooth
+   * scroll is cancelled by assigning scrollTop/scrollLeft.
    */
   _selectAnnotationQuietly(reader, key) {
     try {
       const ir = reader?._internalReader;
-      if (!ir) return false;
+      const readerWin = reader?._iframeWindow;
+      if (!ir || !readerWin) return false;
+
+      let container = null;
+      let top = 0;
+      let left = 0;
+      try {
+        const doc = ir._lastView?._iframeWindow?.document
+          || reader._primaryView?._iframeWindow?.document
+          || readerWin.document;
+        container = doc?.getElementById?.('viewerContainer')
+          || doc?.querySelector?.('#viewerContainer');
+        if (container) {
+          top = container.scrollTop;
+          left = container.scrollLeft;
+        }
+      } catch (_) {}
+
+      const restoreScroll = () => {
+        if (!container) return;
+        try {
+          container.scrollTop = top;
+          container.scrollLeft = left;
+        } catch (_) {}
+      };
+
+      if (typeof ir.setSelectedAnnotations === 'function') {
+        ir.setSelectedAnnotations(Components.utils.cloneInto([key], readerWin));
+        restoreScroll();
+        // Re-assert after the reader has processed the selection: its
+        // navigation starts a smooth scroll that must be cancelled.
+        setTimeout(restoreScroll, 0);
+        setTimeout(restoreScroll, 60);
+        return true;
+      }
+
+      // Fallback when the selection API is missing: only the reader state.
       if (typeof ir._updateState === 'function') {
         ir._updateState({ selectedAnnotationIDs: [key] });
         return true;
       }
-      const readerWin = reader?._iframeWindow;
-      if (!readerWin || typeof ir.setSelectedAnnotations !== 'function') return false;
-      // Fallback for readers without _updateState: selection flagged as from
-      // the view skips navigation (but may focus the sidebar comment field).
-      ir.setSelectedAnnotations(Components.utils.cloneInto([key], readerWin), true);
-      return true;
+      return false;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _selectAnnotationQuietly error: ' + e);
       return false;
