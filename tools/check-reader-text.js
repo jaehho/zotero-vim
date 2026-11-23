@@ -256,4 +256,20 @@ check('text selection detection (native highlight)', () => {
   assert.equal(z._hasTextSelection(null), false);
 });
 
+check('selecting a new annotation does not navigate the PDF', () => {
+  let args = null;
+  const reader = {
+    _iframeWindow: {},
+    _internalReader: {
+      setSelectedAnnotations(...all) { args = all; },
+    },
+  };
+  assert.equal(z._selectAnnotationQuietly(reader, 'ABCD1234'), true);
+  assert.equal(args[0].join(','), 'ABCD1234');
+  assert.equal(args[1], true,
+    'triggeredFromView=true is what stops setSelectedAnnotations from centring');
+  assert.equal(z._selectAnnotationQuietly({}, 'X'), false);
+  assert.equal(z._selectAnnotationQuietly(null, 'X'), false);
+});
+
 console.log('Reader text checks passed (' + pass + ' cases).');

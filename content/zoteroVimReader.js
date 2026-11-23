@@ -3905,14 +3905,7 @@ Object.assign(ZoteroVim, {
       setTimeout(() => {
         this._setMode(state, 'normal');
         try { state.pdfWin?.focus(); } catch (_) {}
-        try {
-          const Cu = Components.utils;
-          const readerWin = reader._iframeWindow;
-          const ir = reader._internalReader;
-          if (typeof ir?.setSelectedAnnotations === 'function' && readerWin) {
-            ir.setSelectedAnnotations(Cu.cloneInto([item.key], readerWin));
-          }
-        } catch (_) {}
+        this._selectAnnotationQuietly(reader, item.key);
       }, 100);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _createAnnotationFromParams error: ' + e);
@@ -3927,6 +3920,28 @@ Object.assign(ZoteroVim, {
    * This bypasses renderTextSelectionPopup entirely — useful when the
    * selection was built programmatically and that event didn't fire.
    */
+  /**
+   * Mark an annotation selected without asking the reader to navigate to it.
+   *
+   * Zotero's setSelectedAnnotations() calls `_lastView.navigate({annotationID})`
+   * unless the selection is flagged as coming from the view, and navigating
+   * centres the PDF on the annotation. After creating an annotation right where
+   * the user already is, that jumps the viewport for no reason; passing true
+   * keeps the selection box and sidebar entry in sync without scrolling.
+   */
+  _selectAnnotationQuietly(reader, key) {
+    try {
+      const ir = reader?._internalReader;
+      const readerWin = reader?._iframeWindow;
+      if (!ir || !readerWin || typeof ir.setSelectedAnnotations !== 'function') return false;
+      ir.setSelectedAnnotations(Components.utils.cloneInto([key], readerWin), true);
+      return true;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _selectAnnotationQuietly error: ' + e);
+      return false;
+    }
+  },
+
   async _createAnnotationFromSelection(reader, state, pdfWin, type, color, opts = null) {
     Zotero.debug('[ZoteroVim] _createAnnotation: start type=' + type + ' color=' + color);
     const sel = pdfWin.getSelection?.();
@@ -4120,14 +4135,7 @@ Object.assign(ZoteroVim, {
       setTimeout(() => {
         this._setMode(state, 'normal');
         try { pdfWin.focus(); } catch (_) {}
-        try {
-          const Cu = Components.utils;
-          const readerWin = reader._iframeWindow;
-          const ir = reader._internalReader;
-          if (typeof ir?.setSelectedAnnotations === 'function' && readerWin) {
-            ir.setSelectedAnnotations(Cu.cloneInto([annotItem.key], readerWin));
-          }
-        } catch (_) {}
+        this._selectAnnotationQuietly(reader, annotItem.key);
       }, 100);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _createAnnotationFromSelection error: ' + e);
@@ -5516,12 +5524,17 @@ Object.assign(ZoteroVim, {
     }
 
     // Navigate: selects the annotation (selection box) and does NOT open
-    // Zotero's popup.
-    try {
-      if (typeof ir?.navigate === 'function' && readerWin) {
-        ir.navigate(Cu.cloneInto({ annotationID: key }, readerWin));
-      }
-    } catch (_) {}
+    // Zotero's popup. Skipped when the annotation was just created at the
+    // current scroll position, so the viewport doesn't jump to centre it.
+    if (opts?.skipNavigate) {
+      this._selectAnnotationQuietly(reader, key);
+    } else {
+      try {
+        if (typeof ir?.navigate === 'function' && readerWin) {
+          ir.navigate(Cu.cloneInto({ annotationID: key }, readerWin));
+        }
+      } catch (_) {}
+    }
 
     // Guard against Zotero's Backspace-deletes-annotation behavior while
     // forwarded keys still reach its KeyboardManager.  Stash the previous
@@ -5582,7 +5595,11 @@ Object.assign(ZoteroVim, {
     try {
       state.lastAnnotationKey = annotationKey;
       if (state.mode !== 'insert') this._setMode(state, 'insert');
-      await this._enterAnnotationInsertMode(state, reader, { initialDelayMs: 150 });
+      await this._enterAnnotationInsertMode(state, reader, {
+        initialDelayMs: 150,
+        // The annotation was just created here; don't re-centre the PDF.
+        skipNavigate: true,
+      });
     } catch (e) {
       Zotero.debug('[ZoteroVim] _enterInsertForAnnotation error: ' + e);
     }
