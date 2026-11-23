@@ -3834,7 +3834,13 @@ Object.assign(ZoteroVim, {
       const focused = Number.isInteger(cv.selection?.focused) ? cv.selection.focused : -1;
       if (focused >= 0 && cv.getRow?.(focused)) return focused;
 
-      const selectedCollectionID = cv.getSelectedCollection?.(true);
+      // Zotero 10 removed the singular accessor for multi-row selections.
+      let selectedCollectionIDs = cv.getSelectedCollections?.(true);
+      if (!Array.isArray(selectedCollectionIDs)) {
+        const one = cv.getSelectedCollection?.(true);
+        selectedCollectionIDs = one ? [one] : [];
+      }
+      const selectedCollectionID = selectedCollectionIDs[0] || null;
       if (selectedCollectionID) {
         const selectedIdx = cv.getRowIndexByID?.('C' + selectedCollectionID);
         if (typeof selectedIdx === 'number' && selectedIdx >= 0) return selectedIdx;
@@ -4256,6 +4262,62 @@ Object.assign(ZoteroVim, {
 
   // ── Fuzzy picker ──────────────────────────────────────────────────────────
 
+  /**
+   * Items for `<leader>fb` (fuzzy picker — current collection).
+   *
+   * Zotero 10 removed CollectionTree#getSelectedCollection() for multi-row
+   * selections: it throws instead of returning a collection. Use the plural
+   * accessor and union the selected collections. If the selected row is not a
+   * collection (library, saved search, feed, …), use the items the item list is
+   * currently showing — that is what "current" means for those rows.
+   */
+  async _collectionPickerItems(win, libID) {
+    const zp = win?.ZoteroPane;
+    const cv = zp?.collectionsView;
+
+    let collections = [];
+    try {
+      if (typeof cv?.getSelectedCollections === 'function') {
+        collections = cv.getSelectedCollections() || [];
+      } else if (typeof cv?.getSelectedCollection === 'function') {
+        // Pre-Zotero-10 fallback (single selection only).
+        const one = cv.getSelectedCollection();
+        if (one) collections = [one];
+      } else if (typeof zp?.getSelectedCollections === 'function') {
+        collections = zp.getSelectedCollections() || [];
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _collectionPickerItems: selected collections: ' + e);
+    }
+    collections = collections.filter(c => c && typeof c.getChildItems === 'function');
+
+    if (collections.length) {
+      // Union of the selected collections, without duplicates.
+      const seen = new Set();
+      const items = [];
+      for (const coll of collections) {
+        let children = [];
+        try { children = coll.getChildItems(false, false) || []; } catch (_) {}
+        for (const item of Array.from(children)) {
+          if (!item || seen.has(item.id)) continue;
+          seen.add(item.id);
+          items.push(item);
+        }
+      }
+      return items;
+    }
+
+    // Library / saved search / feed / unfiled:
+    // use the rows currently in the item list, if any.
+    const rows = zp?.itemsView?.rowProvider?.rows || zp?.itemsView?._rows;
+    if (Array.isArray(rows) && rows.length) {
+      const items = rows.map(row => row?.ref).filter(Boolean);
+      if (items.length) return items;
+    }
+
+    return Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
+  },
+
   async _openFuzzyPicker(win, winState, scope) {
     if (winState.pickerOpen) return;
     if (winState.notesLayoutOpen) this._closeMainNotesLayout(win, winState);
@@ -4400,11 +4462,7 @@ Object.assign(ZoteroVim, {
         const libID = Zotero.Libraries.userLibraryID;
         let items;
         if (scope === 'collection') {
-          const cv   = win.ZoteroPane.collectionsView;
-          const coll = cv?.getSelectedCollection?.();
-          // getChildItems is synchronous; getAll is async - must await
-          items = coll ? Array.from(coll.getChildItems(false, false) || [])
-                       : Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
+          items = await this._collectionPickerItems(win, libID);
         } else {
           // onlyTopLevel=true avoids duplicates from child items; deleted=false
           items = Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
