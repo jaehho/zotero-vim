@@ -4311,7 +4311,10 @@ Object.assign(ZoteroVim, {
     // use the rows currently in the item list, if any.
     const rows = zp?.itemsView?.rowProvider?.rows || zp?.itemsView?._rows;
     if (Array.isArray(rows) && rows.length) {
-      const items = rows.map(row => row?.ref).filter(Boolean);
+      const items = rows
+        .filter(row => row && row.isObjectRow !== false
+          && row.ref && typeof row.ref.isAttachment === 'function')
+        .map(row => row.ref);
       if (items.length) return items;
     }
 

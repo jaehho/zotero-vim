@@ -66,7 +66,12 @@ async function check(label, fn) {
     const win = {
       ZoteroPane: {
         collectionsView: { getSelectedCollections: () => [] },
-        itemsView: { rowProvider: { rows: [{ ref: a }, { ref: null }, { ref: c }] } },
+        itemsView: { rowProvider: { rows: [
+          { ref: a },
+          { ref: null },
+          { ref: { libraryID: 1 }, isObjectRow: false },  // library header
+          { ref: c },
+        ] } },
       },
     };
     const items = await plugin._collectionPickerItems(win, 1);
