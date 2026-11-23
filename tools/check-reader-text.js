@@ -256,18 +256,34 @@ check('text selection detection (native highlight)', () => {
   assert.equal(z._hasTextSelection(null), false);
 });
 
-check('selecting a new annotation does not navigate the PDF', () => {
-  let args = null;
+check('selecting a new annotation does not navigate or focus the sidebar', () => {
+  const updates = [];
   const reader = {
+    _iframeWindow: {},
+    _internalReader: {
+      _updateState(state) { updates.push(state); },
+      setSelectedAnnotations() {
+        throw new Error('must not call setSelectedAnnotations when _updateState exists');
+      },
+    },
+  };
+  assert.equal(z._selectAnnotationQuietly(reader, 'ABCD1234'), true);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].selectedAnnotationIDs.join(','), 'ABCD1234');
+
+  // Older readers without _updateState: selection flagged as from the view
+  // (no navigation), still a single selection.
+  let args = null;
+  const legacy = {
     _iframeWindow: {},
     _internalReader: {
       setSelectedAnnotations(...all) { args = all; },
     },
   };
-  assert.equal(z._selectAnnotationQuietly(reader, 'ABCD1234'), true);
-  assert.equal(args[0].join(','), 'ABCD1234');
-  assert.equal(args[1], true,
-    'triggeredFromView=true is what stops setSelectedAnnotations from centring');
+  assert.equal(z._selectAnnotationQuietly(legacy, 'KEY2'), true);
+  assert.equal(args[0].join(','), 'KEY2');
+  assert.equal(args[1], true);
+
   assert.equal(z._selectAnnotationQuietly({}, 'X'), false);
   assert.equal(z._selectAnnotationQuietly(null, 'X'), false);
 });

@@ -3897,6 +3897,8 @@ Object.assign(ZoteroVim, {
       await item.saveTx();
       Zotero.debug('[ZoteroVim] Created ' + type + ' id=' + item.id + ' color=' + color);
       state.lastAnnotationKey = item.key;
+      // Created here: pressing `i` must not re-centre the PDF on it.
+      state._freshAnnotationKey = item.key;
       this._showStatus(state, '✓ annotated', 1200);
       if (opts?.focusComment) {
         this._enterInsertForAnnotation(state, reader, item.key);
@@ -3921,19 +3923,27 @@ Object.assign(ZoteroVim, {
    * selection was built programmatically and that event didn't fire.
    */
   /**
-   * Mark an annotation selected without asking the reader to navigate to it.
+   * Mark an annotation selected without navigating to it or moving focus.
    *
-   * Zotero's setSelectedAnnotations() calls `_lastView.navigate({annotationID})`
-   * unless the selection is flagged as coming from the view, and navigating
-   * centres the PDF on the annotation. After creating an annotation right where
-   * the user already is, that jumps the viewport for no reason; passing true
-   * keeps the selection box and sidebar entry in sync without scrolling.
+   * Zotero's setSelectedAnnotations() either navigates (centring the PDF) or,
+   * when flagged as coming from the view, focuses the sidebar comment field
+   * of the selected annotation. Both fight the plugin's own comment overlay:
+   * the sidebar steals focus and the watchdog hands the session over. Updating
+   * the reader's selection state directly gives the same selection box and
+   * sidebar highlight without either side effect.
    */
   _selectAnnotationQuietly(reader, key) {
     try {
       const ir = reader?._internalReader;
+      if (!ir) return false;
+      if (typeof ir._updateState === 'function') {
+        ir._updateState({ selectedAnnotationIDs: [key] });
+        return true;
+      }
       const readerWin = reader?._iframeWindow;
-      if (!ir || !readerWin || typeof ir.setSelectedAnnotations !== 'function') return false;
+      if (!readerWin || typeof ir.setSelectedAnnotations !== 'function') return false;
+      // Fallback for readers without _updateState: selection flagged as from
+      // the view skips navigation (but may focus the sidebar comment field).
       ir.setSelectedAnnotations(Components.utils.cloneInto([key], readerWin), true);
       return true;
     } catch (e) {
@@ -4126,6 +4136,8 @@ Object.assign(ZoteroVim, {
                    ' pages=' + pageGroups.map(g => g.pageIndex + 1).join('+'));
 
       state.lastAnnotationKey = annotItem.key;
+      // Created here: pressing `i` must not re-centre the PDF on it.
+      state._freshAnnotationKey = annotItem.key;
       this._showStatus(state, '✓ annotated', 1200);
       try { pdfWin.getSelection()?.removeAllRanges(); } catch (_) {}
       if (opts?.focusComment) {
@@ -5525,8 +5537,10 @@ Object.assign(ZoteroVim, {
 
     // Navigate: selects the annotation (selection box) and does NOT open
     // Zotero's popup. Skipped when the annotation was just created at the
-    // current scroll position, so the viewport doesn't jump to centre it.
-    if (opts?.skipNavigate) {
+    // current scroll position, so the viewport doesn't jump to centre it (and
+    // so the selection can't steal focus into the sidebar comment field).
+    const fresh = state._freshAnnotationKey === key;
+    if (opts?.skipNavigate || fresh) {
       this._selectAnnotationQuietly(reader, key);
     } else {
       try {
