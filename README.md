@@ -683,8 +683,8 @@ bracket chord without jumping.
 | `[m` / `]m` | Jump to the previous / next saved mark |
 | `Enter` | Open the selected annotation's comment field for editing |
 | `i` | Enter Insert mode **and** focus the annotation comment field |
-| `y` | Copy the annotation's **highlighted text** to the clipboard, or — if no annotation is selected — the parent item's **full bibliographic reference** |
-| `yy` | Copy the annotation's **comment text** to the clipboard, or — if no annotation is selected — the parent item's **BetterBibTeX citekey** |
+| `y` | Copy the annotation's **highlighted text** to the clipboard; for a note/text annotation, copy its **body**. With no annotation selected — the parent item's **full bibliographic reference** |
+| `yy` | Copy the annotation's **comment text** to the clipboard; with no annotation selected — the parent item's **BetterBibTeX citekey** |
 | `dd` | Delete the selected annotation |
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
@@ -692,6 +692,27 @@ bracket chord without jumping.
 | `zl` | Change annotation colour → Blue |
 | `zp` | Change annotation colour → Purple |
 | `.` | Repeat the last annotation change (highlight/note, delete or recolour) |
+
+The existing `z` colour bindings are unchanged. The rest of the eight-colour
+palette, the underline variants and the style conversions live on a separate
+`<leader>a` group so no old key moves:
+
+| Key | Action |
+|-----|--------|
+| `<leader>ay` / `aY` | Restyle selected annotation → yellow highlight / underline |
+| `<leader>ar` / `aR` | Red highlight / underline |
+| `<leader>ag` / `aG` | Green highlight / underline |
+| `<leader>ab` / `aB` | Blue highlight / underline |
+| `<leader>ap` / `aP` | Purple highlight / underline |
+| `<leader>am` / `aM` | Magenta highlight / underline |
+| `<leader>ao` / `aO` | Orange highlight / underline |
+| `<leader>as` / `aS` | Gray highlight / underline |
+| `<leader>ah` | Convert the selected highlight/underline to a **highlight** (keeps its colour) |
+| `<leader>au` | Convert the selected highlight/underline to an **underline** (keeps its colour) |
+| `<leader>at` | Recolour a **text annotation** black |
+
+Type conversions are saved on the same Zotero item (links, tags and comments
+survive) and repaint immediately in every open pane of the attachment.
 
 > **Tip:** `y` vs `yy` — the plugin waits up to 800 ms for the second `y`
 > before firing the single-`y` action. Typing `yy` quickly always wins.
@@ -803,6 +824,11 @@ sentence hints (then to Normal mode).
 | `za` | Add a **note** annotation (creates highlight + opens comment editor) |
 | `i` | Same as `za` (quick note + enter Insert on comment) |
 | `.` | Repeat the last annotation-changing action on the current target/selection |
+
+The `a` palette adds the other colours and the underline variants without
+moving any `z` key. Lowercase creates a highlight; uppercase creates an
+underline: `ay/aY`, `ar/aR`, `ag/aG`, `ab/aB`, `ap/aP`, `am/aM`, `ao/aO`,
+`as/aS` (magenta, orange and gray have no `z` binding).
 
 #### Copying text
 

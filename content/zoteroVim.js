@@ -34,11 +34,14 @@ var ZoteroVim = {
   ],
 
   COLORS: {
-    yellow: '#ffd400',
-    red:    '#ff6666',
-    green:  '#5fb236',
-    blue:   '#2ea8e5',
-    purple: '#a28ae5',
+    yellow:  '#ffd400',
+    red:     '#ff6666',
+    green:   '#5fb236',
+    blue:    '#2ea8e5',
+    purple:  '#a28ae5',
+    magenta: '#e56eee',
+    orange:  '#f19837',
+    gray:    '#aaaaaa',
   },
 
   DEFAULT_BINDINGS: {
@@ -132,6 +135,28 @@ var ZoteroVim = {
     'normal: o':   'mainOpenPDF',
     'normal: q':   'mainClosePDF',
     'normal: m':   'toggleMarksExplorer',
+    // Annotation palette aliases — a leader group so the existing z bindings
+    // above stay untouched. Existing colours are aliases; the three new
+    // colours have no z binding. Uppercase always means underline.
+    'normal: ay':  'highlightYellow',
+    'normal: aY':  'underlineYellow',
+    'normal: ar':  'highlightRed',
+    'normal: aR':  'underlineRed',
+    'normal: ag':  'highlightGreen',
+    'normal: aG':  'underlineGreen',
+    'normal: ab':  'highlightBlue',
+    'normal: aB':  'underlineBlue',
+    'normal: ap':  'highlightPurple',
+    'normal: aP':  'underlinePurple',
+    'normal: am':  'highlightMagenta',
+    'normal: aM':  'underlineMagenta',
+    'normal: ao':  'highlightOrange',
+    'normal: aO':  'underlineOrange',
+    'normal: as':  'highlightGray',
+    'normal: aS':  'underlineGray',
+    'normal: ah':  'restyleHighlight',
+    'normal: au':  'restyleUnderline',
+    'normal: at':  'recolorBlack',
 
     // Visual mode — selection extension
     'visual:j':       'extendDown',
@@ -157,6 +182,24 @@ var ZoteroVim = {
     'visual:zg':      'highlightGreen',
     'visual:zl':      'highlightBlue',
     'visual:zp':      'highlightPurple',
+    // Palette aliases in Visual mode (a = annotation/apply). Uppercase =
+    // underline. These are additive; the z chords above are unchanged.
+    'visual:ay':      'highlightYellow',
+    'visual:aY':      'underlineYellow',
+    'visual:ar':      'highlightRed',
+    'visual:aR':      'underlineRed',
+    'visual:ag':      'highlightGreen',
+    'visual:aG':      'underlineGreen',
+    'visual:ab':      'highlightBlue',
+    'visual:aB':      'underlineBlue',
+    'visual:ap':      'highlightPurple',
+    'visual:aP':      'underlinePurple',
+    'visual:am':      'highlightMagenta',
+    'visual:aM':      'underlineMagenta',
+    'visual:ao':      'highlightOrange',
+    'visual:aO':      'underlineOrange',
+    'visual:as':      'highlightGray',
+    'visual:aS':      'underlineGray',
     'visual:za':      'addNote',
     'visual:i':       'addNote',
     'visual:y':       'copySelection',
@@ -589,6 +632,26 @@ var ZoteroVim = {
     focusReaderSplitDown: 'Focus lower pane',
     regenerateBibtexKey: 'Better BibTeX: regenerate key',
     showShortcutHelp: 'Shortcut reference',
+    // Annotation palette (<leader>a…)
+    highlightYellow: 'Highlight — yellow',
+    underlineYellow: 'Underline — yellow',
+    highlightRed: 'Highlight — red',
+    underlineRed: 'Underline — red',
+    highlightGreen: 'Highlight — green',
+    underlineGreen: 'Underline — green',
+    highlightBlue: 'Highlight — blue',
+    underlineBlue: 'Underline — blue',
+    highlightPurple: 'Highlight — purple',
+    underlinePurple: 'Underline — purple',
+    highlightMagenta: 'Highlight — magenta',
+    underlineMagenta: 'Underline — magenta',
+    highlightOrange: 'Highlight — orange',
+    underlineOrange: 'Underline — orange',
+    highlightGray: 'Highlight — gray',
+    underlineGray: 'Underline — gray',
+    restyleHighlight: 'Convert to highlight',
+    restyleUnderline: 'Convert to underline',
+    recolorBlack: 'Recolour text annotation black',
   },
 
   _spacekeysLabel(action) {
@@ -2484,6 +2547,15 @@ var ZoteroVim = {
 
   // ── Action dispatcher ─────────────────────────────────────────────────────
 
+  /** Map an action name to its annotation style, if it is a palette action. */
+  _annotationStyleForAction(action) {
+    if (action === 'recolorBlack') return { type: 'recolor', color: '#000000' };
+    const match = /^(highlight|underline|recolor)([A-Z][a-z]+)$/.exec(action);
+    const colorName = match?.[2].toLowerCase();
+    return Object.hasOwn(this.COLORS, colorName)
+      ? { type: match[1], color: this.COLORS[colorName] } : null;
+  },
+
   _executeAction(action, reader, state, pdfWin, count = 0) {
     try {
       state._readerJumpRequest = null;
@@ -2525,16 +2597,68 @@ var ZoteroVim = {
         return;
       }
 
-      if ([
-        'deleteAnnotation', 'recolorYellow', 'recolorRed', 'recolorGreen',
-        'recolorBlue', 'recolorPurple', 'highlightYellow', 'highlightRed',
-        'highlightGreen', 'highlightBlue', 'highlightPurple', 'addNote',
-      ].includes(action) && this._readerChangeTargetAvailable(
-        action,
-        reader,
-        state,
-        pdfWin
-      )) {
+      // Annotation palette: in Visual mode (and any non-Normal mode) the
+      // colour chords create a new highlight/underline on the selection; in
+      // Normal mode they restyle the selected annotation in place.
+      const style = this._annotationStyleForAction(action);
+      if (style) {
+        const { type, color } = style;
+        if (action === 'recolorBlack') {
+          const target = this._annotationStyleTarget(state, reader);
+          if (!target || target.annotationType !== 'text') {
+            this._showStatus(state, this._isZhLocale()
+              ? '✗ 仅文本标注可改为黑色' : '✗ Only text annotations can be black', 1800);
+            return;
+          }
+          state.lastReaderChange = { action, count };
+          return this._styleAnnotation(state, reader, target, color, null);
+        }
+        if (type === 'recolor') {
+          // The five original z bindings keep their jump-key behaviour.
+          if (this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
+            state.lastReaderChange = { action, count };
+          }
+          return this._recolorAnnotation(state, reader, color);
+        }
+        if (state.mode !== 'normal') {
+          if (this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
+            state.lastReaderChange = { action, count };
+          }
+          return this._annotateSelection(state, reader, pdfWin, type, color);
+        }
+        const target = this._annotationStyleTarget(state, reader);
+        if (!target) {
+          this._showStatus(state, this._isZhLocale()
+            ? '✗ 请先选中一个可编辑的标注' : '✗ Select an editable annotation', 2000);
+          return;
+        }
+        // Text annotations only support colour changes, never a type change.
+        const recolor = target.annotationType === 'text';
+        if (!recolor && !this._canConvertAnnotation(target)) {
+          this._showStatus(state, this._isZhLocale()
+            ? '请选择一条高亮或下划线' : 'Select a highlight or underline', 1800);
+          return;
+        }
+        state.lastReaderChange = { action, count };
+        return this._styleAnnotation(state, reader, target, color, recolor ? null : type);
+      }
+
+      // Explicit highlight ↔ underline conversion, keeping the current colour.
+      if (action === 'restyleHighlight' || action === 'restyleUnderline') {
+        const target = this._annotationStyleTarget(state, reader);
+        if (!target || !this._canConvertAnnotation(target)) {
+          this._showStatus(state, this._isZhLocale()
+            ? '请选择一条高亮或下划线' : 'Select a highlight or underline', 1800);
+          return;
+        }
+        const type = action === 'restyleHighlight' ? 'highlight' : 'underline';
+        state.lastReaderChange = { action, count };
+        return this._styleAnnotation(state, reader, target,
+          target.annotationColor || this.getDefaultHighlightColor(), type);
+      }
+
+      if ((action === 'deleteAnnotation' || action === 'addNote')
+          && this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
         state.lastReaderChange = { action, count };
       }
 
@@ -2547,8 +2671,8 @@ var ZoteroVim = {
       // count; `G`/`gg` with a count jump to that page number.
       const n = Math.max(1, count || 1);
 
-      // Scrolling / page navigation clears any active annotation selection so that
-      // zb (recolorBlue) correctly falls through to the scroll-to-bottom path.
+      // Scrolling and page navigation clear the plugin's last annotation jump
+      // so z recolours only act after an explicit annotation jump.
       const clearAnnotation = () => { state.lastAnnotationKey = null; };
 
       // While the PDF document is still loading there is nothing rendered to
@@ -2685,11 +2809,6 @@ var ZoteroVim = {
           }
           break;
         case 'deleteAnnotation':  this._deleteAnnotation(state, reader);                        break;
-        case 'recolorYellow':   this._recolorAnnotation(state, reader, this.COLORS.yellow); break;
-        case 'recolorRed':      this._recolorAnnotation(state, reader, this.COLORS.red);    break;
-        case 'recolorGreen':    this._recolorAnnotation(state, reader, this.COLORS.green);  break;
-        case 'recolorBlue':     this._recolorAnnotation(state, reader, this.COLORS.blue);   break;
-        case 'recolorPurple':   this._recolorAnnotation(state, reader, this.COLORS.purple); break;
         case 'filterYellow':    this._filterByColor(state, reader, this.COLORS.yellow); break;
         case 'filterRed':       this._filterByColor(state, reader, this.COLORS.red);    break;
         case 'filterGreen':     this._filterByColor(state, reader, this.COLORS.green);  break;
@@ -2775,11 +2894,6 @@ var ZoteroVim = {
           this._selectVisualTextObject(state, pdfWin, '{');
           break;
 
-        case 'highlightYellow':  this._highlight(state, reader, pdfWin, this.COLORS.yellow);  break;
-        case 'highlightRed':     this._highlight(state, reader, pdfWin, this.COLORS.red);     break;
-        case 'highlightGreen':   this._highlight(state, reader, pdfWin, this.COLORS.green);   break;
-        case 'highlightBlue':    this._highlight(state, reader, pdfWin, this.COLORS.blue);    break;
-        case 'highlightPurple':  this._highlight(state, reader, pdfWin, this.COLORS.purple);  break;
         case 'addNote':          this._addNote(state, reader, pdfWin);                         break;
         case 'copySelection':    this._copySelection(state, pdfWin);                           break;
         case 'translateSelection':

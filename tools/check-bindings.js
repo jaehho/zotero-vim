@@ -260,6 +260,59 @@ check('restored original reader bindings: f, zb, zl', () => {
   assert.equal(typeof z._clearLinkHints, 'function');
 });
 
+check('eight-colour palette keeps every existing z binding and adds leader aliases', () => {
+  const b = z.DEFAULT_BINDINGS;
+  assert.equal(Object.keys(z.COLORS).length, 8);
+  // Existing z muscle memory: unchanged.
+  assert.equal(b['normal:zy'], 'recolorYellow');
+  assert.equal(b['normal:zr'], 'recolorRed');
+  assert.equal(b['normal:zg'], 'recolorGreen');
+  assert.equal(b['normal:zl'], 'recolorBlue');
+  assert.equal(b['normal:zp'], 'recolorPurple');
+  assert.equal(b['normal:zb'], 'scrollBottom');
+  assert.equal(b['normal:zt'], 'scrollTop');
+  assert.equal(b['normal:zz'], 'scrollCenter');
+  assert.equal(b['normal:zo'], 'zoomOut');
+  assert.equal(b['normal:zi'], 'zoomIn');
+  assert.equal(b['normal:z0'], 'zoomReset');
+  assert.equal(b['normal:Zy'], 'filterYellow');
+  assert.equal(b['normal:Za'], 'filterClear');
+  assert.equal(b['visual:zy'], 'highlightYellow');
+  assert.equal(b['visual:zl'], 'highlightBlue');
+  // New colours and underlines are exposed without taking a z prefix.
+  for (const [key, action] of [
+    ['ay', 'highlightYellow'], ['aY', 'underlineYellow'],
+    ['ar', 'highlightRed'], ['aR', 'underlineRed'],
+    ['ag', 'highlightGreen'], ['aG', 'underlineGreen'],
+    ['ab', 'highlightBlue'], ['aB', 'underlineBlue'],
+    ['ap', 'highlightPurple'], ['aP', 'underlinePurple'],
+    ['am', 'highlightMagenta'], ['aM', 'underlineMagenta'],
+    ['ao', 'highlightOrange'], ['aO', 'underlineOrange'],
+    ['as', 'highlightGray'], ['aS', 'underlineGray'],
+    ['ah', 'restyleHighlight'], ['au', 'restyleUnderline'], ['at', 'recolorBlack'],
+  ]) {
+    assert.equal(b['normal: ' + key], action, 'normal <leader>' + key);
+  }
+  for (const key of ['zm', 'zM', 'zs', 'zS', 'zO']) {
+    assert.equal(b['normal:' + key], undefined, 'new palette colour must not use z' + key);
+  }
+  assert.ok(b['visual:am'] && b['visual:aM'] && b['visual:as'] && b['visual:aS']);
+  // Style dispatcher covers all eight colours plus text-annotation black.
+  assert.deepEqual(plain(z._annotationStyleForAction('underlineOrange')),
+    { type: 'underline', color: z.COLORS.orange });
+  assert.deepEqual(plain(z._annotationStyleForAction('recolorBlack')),
+    { type: 'recolor', color: '#000000' });
+  assert.equal(z._annotationStyleForAction('scrollDown'), null);
+  // Spacekeys lists the new leader group as soon as <leader>a is typed.
+  const rows = z._spacekeysRows('normal:', ' a').map((r) => r.rest);
+  for (const key of ['y', 'Y', 'r', 'R', 'g', 'G', 'b', 'B', 'p', 'P',
+    'm', 'M', 'o', 'O', 's', 'S', 'h', 'u', 't']) {
+    assert.ok(rows.includes(key), '<leader>a' + key);
+  }
+  assert.match(z._spacekeysLabel('highlightMagenta'), /magenta/i);
+  assert.match(z._spacekeysLabel('restyleUnderline'), /underline/i);
+});
+
 check('hint label case preference switches the alphabet (default lower)', () => {
   assert.equal(z.getHintCase(), 'lower');                       // default
   assert.equal(z._hintAlphabet(), z._hintAlphabet().toLowerCase());

@@ -149,7 +149,7 @@ check('viw leaves hint picking and resolves as a Visual text object', () => {
 check('dot repeats only the last annotation-changing reader action', () => {
   z._handleReaderSidebarAction = () => false;
   const calls = [];
-  z._highlight = (_state, _reader, _win, color) => calls.push(color);
+  z._annotateSelection = (_state, _reader, _win, type, color) => calls.push(color);
   const state = { mode: 'visual', lastReaderChange: null,
     selectionParams: { annotation: {} } };
   const reader = {};
@@ -476,4 +476,165 @@ check('PDF find options toggle with Ctrl+j/k/l and return focus after Enter', ()
   assert.equal(hints.every(hint => hint.removed === true || hint.remove), true);
 });
 
-console.log('Reader text checks passed (' + pass + ' cases).');
+async function checkAnnotationStyleSelection() {
+  const mark = { key: 'MARK', annotationType: 'highlight', annotationColor: z.COLORS.yellow,
+    annotationText: 'Some  text\nnext', annotationComment: 'Keep me',
+    annotationPosition: '{"pageIndex":0}' };
+  const box = { key: 'BOX', annotationType: 'text', annotationColor: z.COLORS.red,
+    annotationComment: 'Line one\nLine two' };
+  const note = { key: 'NOTE', annotationType: 'note', annotationComment: 'A note\n  Indented' };
+  const saved = [];
+  for (const item of [mark, box, note]) {
+    item.save = async () => saved.push([item.key, item.annotationType, item.annotationColor]);
+  }
+  const native = { selectedAnnotationIDs: ['MARK'] };
+  const reader = { itemID: 11, _internalReader: { _state: native },
+    _iframeWindow: {}, setAnnotations: async () => {} };
+  const state = { mode: 'normal', lastAnnotationKey: null };
+  const copied = [];
+  const { Items, DB } = context.Zotero;
+  const { classes, interfaces } = context.Components;
+  context.Components.classes = { '@mozilla.org/widget/clipboardhelper;1': {
+    getService: () => ({ copyString: text => copied.push(text) }),
+  } };
+  context.Components.interfaces = {};
+  context.Zotero.Items = { get: () => ({ getAnnotations: () => [mark, box, note] }) };
+  context.Zotero.DB = { executeTransaction: async fn => fn() };
+  try {
+    await z._executeAction('highlightYellow', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'highlight', z.COLORS.yellow]);
+    await z._executeAction('underlineYellow', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'underline', z.COLORS.yellow]);
+    await z._executeAction('highlightYellow', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'highlight', z.COLORS.yellow]);
+    await z._executeAction('underlineMagenta', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'underline', z.COLORS.magenta]);
+    assert.equal(mark.annotationComment, 'Keep me');
+    assert.equal(state.lastReaderChange.action, 'underlineMagenta');
+    await z._executeAction('highlightGray', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'highlight', z.COLORS.gray]);
+    await z._executeAction('restyleUnderline', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'underline', z.COLORS.gray]);
+    await z._executeAction('restyleHighlight', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['MARK', 'highlight', z.COLORS.gray]);
+
+    native.selectedAnnotationIDs = ['BOX'];
+    await z._executeAction('highlightOrange', reader, state, {});
+    await z._executeAction('underlineOrange', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['BOX', 'text', z.COLORS.orange]);
+    assert.equal(saved.length, 9);
+    await z._executeAction('recolorBlack', reader, state, {});
+    assert.deepEqual(saved.at(-1), ['BOX', 'text', '#000000']);
+
+    z._yankAnnotation(state, reader);
+    z._yankAnnotationComment(state, reader);
+    native.selectedAnnotationIDs = ['NOTE'];
+    z._yankAnnotation(state, reader);
+    native.selectedAnnotationIDs = ['MARK'];
+    z._yankAnnotation(state, reader);
+    assert.deepEqual(copied, [
+      'Line one\nLine two', 'Line one Line two', 'A note\n  Indented', 'Some text next',
+    ]);
+
+    // Not a text annotation: black is a no-op.
+    native.selectedAnnotationIDs = ['MARK'];
+    await z._executeAction('recolorBlack', reader, state, {});
+    // Empty native selection and no jump key: nothing to restyle.
+    native.selectedAnnotationIDs = [];
+    await z._executeAction('highlightGray', reader, state, {});
+    // Multiple native selections are ambiguous.
+    native.selectedAnnotationIDs = ['MARK', 'BOX'];
+    await z._executeAction('highlightGray', reader, state, {});
+    native.selectedAnnotationIDs = ['MARK'];
+    mark.annotationIsExternal = true;
+    await z._executeAction('highlightOrange', reader, state, {});
+    assert.equal(saved.length, 10);
+
+    // With no annotation selected, y/yy keep the original parent fallbacks.
+    let citations = 0, citekeys = 0;
+    const citation = z._yankParentCitation, citekey = z._yankParentCitekey;
+    z._yankParentCitation = () => { citations++; };
+    z._yankParentCitekey = () => { citekeys++; };
+    native.selectedAnnotationIDs = [];
+    z._yankAnnotation(state, reader);
+    z._yankAnnotationComment(state, reader);
+    z._yankParentCitation = citation;
+    z._yankParentCitekey = citekey;
+    assert.deepEqual([citations, citekeys], [1, 1]);
+  } finally {
+    Object.assign(context.Components, { classes, interfaces });
+    Object.assign(context.Zotero, { Items, DB });
+  }
+}
+
+async function checkAnnotationTypeRepaint() {
+  const saved = [], paints = [], thumbnails = [], clones = [];
+  let published = null;
+  const item = { key: 'MARK', annotationType: 'highlight', annotationColor: z.COLORS.yellow,
+    annotationPosition: JSON.stringify({ pageIndex: 3, rects: [[1, 2, 3, 4]],
+      nextPageRects: [[5, 6, 7, 8]] }), save: async () => saved.push(item.annotationType) };
+  const view = name => ({ _iframeWindow: { name },
+    _render: pages => {
+      assert.equal(published, item.annotationType, 'publish the committed type before painting');
+      paints.push([name, Array.from(pages), published]);
+    },
+    _pdfThumbnails: { render: (pages, onlyRendered) => {
+      assert.equal(onlyRendered, true);
+      thumbnails.push([name, Array.from(pages)]);
+    } },
+  });
+  const primary = view('primary'), secondary = view('secondary'), another = view('another');
+  const reader = { itemID: 11, _iframeWindow: { name: 'reader' }, _internalReader: {
+    _primaryView: primary, _secondaryView: secondary,
+    _getActiveView: isPrimary => isPrimary ? primary : secondary,
+  }, setAnnotations: async items => { published = items[0].annotationType; } };
+  const secondReader = { ...reader, _iframeWindow: { name: 'another-reader' },
+    _internalReader: { _primaryView: another } };
+  const { DB } = context.Zotero;
+  const { cloneInto } = context.Components.utils;
+  const state = {};
+  context.Zotero.DB = { executeTransaction: async fn => fn() };
+  context.Components.utils.cloneInto = (pages, win) => {
+    clones.push(win.name);
+    return Array.from(pages);
+  };
+  z._readerState.set('repaint-other', { reader: secondReader });
+  z._readerState.set('repaint-unrelated', { reader: { itemID: 12,
+    setAnnotations() { throw Error('unrelated attachment'); } } });
+  try {
+    await z._styleAnnotation(state, reader, item, z.COLORS.yellow, 'underline');
+    assert.deepEqual(saved, ['underline']);
+    assert.deepEqual(paints, [
+      ['primary', [3, 4], 'underline'], ['secondary', [3, 4], 'underline'],
+      ['another', [3, 4], 'underline'],
+    ]);
+    assert.deepEqual(clones, ['reader', 'another-reader']);
+    assert.equal(thumbnails.length, 3);
+
+    await z._styleAnnotation(state, reader, item, z.COLORS.orange, 'underline');
+    assert.equal(paints.length, 3, 'colour-only changes use Zotero notification rendering');
+    await z._styleAnnotation(state, reader, item, z.COLORS.orange, 'highlight');
+    assert.deepEqual(paints.slice(3), [
+      ['primary', [3, 4], 'highlight'], ['secondary', [3, 4], 'highlight'],
+      ['another', [3, 4], 'highlight'],
+    ]);
+
+    context.Zotero.DB.executeTransaction = async () => { throw Error('failed save'); };
+    await z._styleAnnotation(state, reader, item, z.COLORS.orange, 'underline');
+    assert.equal(paints.length, 6, 'failed writes must not publish or repaint');
+  } finally {
+    context.Zotero.DB = DB;
+    context.Components.utils.cloneInto = cloneInto;
+    z._readerState.delete('repaint-other');
+    z._readerState.delete('repaint-unrelated');
+  }
+}
+
+checkAnnotationStyleSelection().then(async () => {
+  pass++;
+  console.log('  ok  Annotation styles update the selected item and copy note bodies');
+  await checkAnnotationTypeRepaint();
+  pass++;
+  console.log('  ok  Same-colour type conversions repaint committed pages in every reader pane');
+  console.log('Reader text checks passed (' + pass + ' cases).');
+}).catch(error => { console.error(error); process.exitCode = 1; });

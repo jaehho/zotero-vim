@@ -87,6 +87,66 @@ The library feature reuses the local fuzzy picker (choices + form modes) and
 the local status/indicator styling instead of upstream's theme/settings help
 modules.
 
+## Ported annotation palette, restyling and annotation copy
+
+Ported from upstream `e9fffc2`, `6fac890`, `99b32b8` and `0b2baef`, adapted to
+this build's simpler Spacekeys popup and its local `z` bindings.
+
+| Feature | Where |
+|---------|-------|
+| Eight-colour palette (yellow, red, green, blue, purple, magenta, orange, gray) | `COLORS` in `zoteroVim.js`; prefs colour dropdown + i18n |
+| Highlight/underline creation with an explicit type | `_annotateSelection` + `_createAnnotationFromParams(..., pdfWin, ...)` in `zoteroVimReader.js` |
+| Restyle the selected annotation in place (colour and/or highlight↔underline) | `_selectedAnnotation`, `_annotationStyleTarget`, `_canConvertAnnotation`, `_styleAnnotation` |
+| Immediate repaint after a type conversion, in every pane of the attachment | `_refreshAnnotationType` |
+| `y` copies selected markup text or a note/text annotation body; `yy` copies the comment; text annotations can be recoloured black | `_yankAnnotation`, `_yankAnnotationComment`, `_copyAnnotationText` |
+| Explicit restyle actions (`restyleHighlight`, `restyleUnderline`, `recolorBlack`) | dispatcher + `<leader>ah/au/at` |
+
+### Existing `z` bindings are untouched
+
+`normal` `zy/zr/zg/zl/zp` still recolour yellow/red/green/blue/purple,
+`zb` still scrolls to the page bottom, `zt/zz` scroll, `zi/zo/z0` zoom,
+`Zy/Zr/Zg/Zb/Zp` filter and `Za` clears; `visual` `zy/zr/zg/zl/zp` still create
+those highlights. No default key was moved or re-pointed. The five normal
+`recolor*` actions keep using the original jump-key path
+(`_recolorAnnotation`), so `[`/`]` + `zy` behaves exactly as before.
+
+### How the new colours are exposed
+
+A new `<leader>a` group in Normal mode exposes all eight colours, both
+highlight and underline (`ay/aY`, `ar/aR`, …, `as/aS`; gray uses `s` so it
+does not collide with green `g`), plus `ah` (convert to highlight), `au`
+(convert to underline) and `at` (recolour a text annotation black). In Visual
+mode the same `a`-prefixed chords create the annotation (`am`/`aM` etc.).
+Because the group is a leader/`a` prefix rather than `z…`, no existing `z`
+chord changes meaning and no new colour claims a `z` key.
+
+The actions are therefore visible in:
+
+- the Preferences keybinding/action dropdown (synced tables in `prefs.js` and
+  `i18n.js`);
+- the `<leader>` Spacekeys popup (`normal: a…`) via `SPACEKEYS_LABELS`;
+- the searchable shortcut reference / command palette (`zoteroVimHelp.js`,
+  including new Highlight/Underline/Restyle groups);
+- the reader's `:` palette for Normal mode, because each action is bound.
+
+### Adaptations and omissions
+
+- This build has no `keymapLabels.js`, no theme/settings/help modules and no
+  upstream-style z-prefixed Spacekeys popup. The palette therefore uses the
+  local leader popup and local label tables instead of upstream's machinery.
+- Upstream's `z…` default remaps (`zY`, `zb`=blue, `zm`, `zs`, …) were **not**
+  imported because they would move this build's `z` muscle memory. The new
+  colours use the free `a` group described above.
+- The upstream ordered-Visual (`_orderedVisual`) guards do not exist here; the
+  annotation helpers were adapted to this build's `_freshAnnotationKey`,
+  `_selectAnnotationQuietly` and `_hasTextSelection` flow.
+- `y`/`yy` retain the original local fallbacks (parent citation / citekey)
+  when nothing is selected, which upstream removed.
+- Upstream's `tools/check-spacekeys.js` fixture targets its own popup and was
+  not imported. Equivalent coverage was added to `tools/check-bindings.js`
+  (unchanged z keys, new leader rows) and `tools/check-reader-text.js`
+  (restyle, text-annotation black, note copying, multi-pane repaint).
+
 ## Verifying
 
 ```bash

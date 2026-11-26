@@ -104,7 +104,7 @@ Object.assign(ZoteroVim, {
 
   /** Record dot-repeat only when the requested mutation has a real target. */
   _readerChangeTargetAvailable(action, reader, state, pdfWin) {
-    if (/^(highlight|addNote)/.test(action)) {
+    if (/^(highlight|underline|restyle|addNote)/.test(action)) {
       if (state?.selectionParams?.annotation) return true;
       if (Date.now() - (this._lastSelectionTS || 0) < 10000
           && this._lastSelectionParams?.annotation) return true;
@@ -4901,7 +4901,7 @@ Object.assign(ZoteroVim, {
   // ── Annotation helpers ────────────────────────────────────────────────────
 
   /**
-   * Highlight the current selection.
+   * Create a highlight or underline on the current selection.
    *
    * When Zotero's renderTextSelectionPopup has fired we have pre-computed
    * position data (params.annotation).  We use that data but create the
@@ -4911,25 +4911,20 @@ Object.assign(ZoteroVim, {
    * When no params are available (keyboard-built selection) we compute the
    * PDF-coordinate rects ourselves via _createAnnotationFromSelection.
    */
-  _highlight(state, reader, pdfWin, color, opts = null) {
+  _annotateSelection(state, reader, pdfWin, type, color, opts = null) {
     // Brief flash confirms the action fired (disappears when ✓/✗ arrives).
     const colorName = Object.entries(this.COLORS).find(([, v]) => v === color)?.[0] || color;
-    this._showStatus(state, '▶ ' + colorName, 800);
-    Zotero.debug('[ZoteroVim] _highlight: color=' + color + ' (' + colorName + ')');
+    this._showStatus(state, '▶ ' + (opts?.focusComment ? 'note' : colorName), 800);
 
     const params = state.selectionParams ||
       (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null);
-    Zotero.debug('[ZoteroVim] _highlight: hasParams=' + !!(params?.annotation) +
-                 ' selText="' + (pdfWin.getSelection?.()?.toString?.() || '').slice(0, 40) + '"');
     if (params?.annotation) {
       state.selectionParams     = null;
       this._lastSelectionParams = null;
-      Zotero.debug('[ZoteroVim] _highlight: using params path, ann.text="' +
-                   (params.annotation.text || '').slice(0, 40) + '"');
-      this._createAnnotationFromParams(state, reader, params.annotation, 'highlight', color, opts);
-      return;
+      return this._createAnnotationFromParams(state, reader, pdfWin, params.annotation,
+        type, color, opts);
     }
-    this._createAnnotationFromSelection(reader, state, pdfWin, 'highlight', color, opts);
+    return this._createAnnotationFromSelection(reader, state, pdfWin, type, color, opts);
   },
 
   /** Whether the PDF view currently has a non-collapsed text selection. */
@@ -4943,22 +4938,8 @@ Object.assign(ZoteroVim, {
   },
 
   _addNote(state, reader, pdfWin) {
-    const noteColor = this.getDefaultHighlightColor();
-    this._showStatus(state, '▶ note', 800);
-    const params = state.selectionParams ||
-      (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null);
-    if (params?.annotation) {
-      state.selectionParams     = null;
-      this._lastSelectionParams = null;
-      // Zotero's text-selection "add note" workflow is highlight + comment.
-      this._createAnnotationFromParams(state, reader, params.annotation, 'highlight', noteColor, {
-        focusComment: true,
-      });
-      return;
-    }
-    this._createAnnotationFromSelection(reader, state, pdfWin, 'highlight', noteColor, {
-      focusComment: true,
-    });
+    return this._annotateSelection(state, reader, pdfWin, 'highlight',
+      this.getDefaultHighlightColor(), { focusComment: true });
   },
 
   /**
@@ -4968,7 +4949,7 @@ Object.assign(ZoteroVim, {
    *
    * ann — the params.annotation object: { type, color, text, sortIndex, position }
    */
-  async _createAnnotationFromParams(state, reader, ann, type, color, opts = null) {
+  async _createAnnotationFromParams(state, reader, pdfWin, ann, type, color, opts = null) {
     try {
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment'); return; }
@@ -5003,8 +4984,9 @@ Object.assign(ZoteroVim, {
         return;
       }
       setTimeout(() => {
+        if (pdfWin && state.activePdfWin && state.activePdfWin !== pdfWin) return;
         this._setMode(state, 'normal');
-        try { state.pdfWin?.focus(); } catch (_) {}
+        try { (pdfWin || state.pdfWin)?.focus(); } catch (_) {}
         this._selectAnnotationQuietly(reader, item.key);
       }, 100);
     } catch (e) {
@@ -7233,8 +7215,9 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Change the colour of the currently-selected annotation (zy/zr/zg/zb/zp in
-   * normal mode after [ / ] navigation).
+   * Change the colour of the currently-selected annotation (zy/zr/zg/zl/zp in
+   * normal mode after [ / ] navigation).  This keeps the original jump-key
+   * behaviour; the palette aliases use the shared style engine below.
    */
   async _recolorAnnotation(state, reader, color) {
     const key = state.lastAnnotationKey;
@@ -7255,6 +7238,104 @@ Object.assign(ZoteroVim, {
     } catch (e) {
       Zotero.debug('[ZoteroVim] _recolorAnnotation error: ' + e);
       this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
+    }
+  },
+
+  /**
+   * Resolve one selected annotation.  Zotero's native one-item selection wins;
+   * otherwise fall back to the annotation reached with [ / ] so the original
+   * jump-then-recolour workflow keeps working.
+   */
+  _selectedAnnotation(state, reader) {
+    if (!reader?.itemID) return null;
+    try {
+      const ids = reader._internalReader?._state?.selectedAnnotationIDs;
+      const key = Array.isArray(ids) && ids.length === 1 ? ids[0] : state.lastAnnotationKey;
+      if (!key) return null;
+      const attachment = Zotero.Items.get(reader.itemID);
+      return attachment?.getAnnotations().find(item => item.key === key && !item.deleted) || null;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _selectedAnnotation: ' + e);
+      return null;
+    }
+  },
+
+  /** Resolve the selected annotation only if its style can be edited. */
+  _annotationStyleTarget(state, reader) {
+    if (reader?._internalReader?._state?.readOnly) return null;
+    const target = this._selectedAnnotation(state, reader);
+    return target && !target.annotationIsExternal && target.isEditable?.() !== false
+      ? target : null;
+  },
+
+  _canConvertAnnotation(item) {
+    return item.annotationType === 'highlight' || item.annotationType === 'underline';
+  },
+
+  /** Apply style to the same Zotero item so links, tags and comments keep their identity. */
+  async _styleAnnotation(state, reader, target, color, type) {
+    try {
+      let typeChanged = false;
+      await Zotero.DB.executeTransaction(async () => {
+        if (target.deleted || target.isEditable?.() === false) {
+          throw new Error(this._isZhLocale() ? '标注已不可编辑' : 'Annotation is no longer editable');
+        }
+        if (type && this._canConvertAnnotation(target)) {
+          typeChanged = target.annotationType !== type;
+          target.annotationType = type;
+        }
+        if (color) target.annotationColor = color;
+        await target.save();
+      });
+
+      if (typeChanged) await this._refreshAnnotationType(reader, target);
+
+      const colorName = color === '#000000' ? (this._isZhLocale() ? '黑色' : 'black')
+        : Object.entries(this.COLORS).find(([, value]) => value === color)?.[0];
+      this._showStatus(state, '✓ → ' + colorName, 1200);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _styleAnnotation error: ' + e);
+      this._showStatus(state, '✗ ' + (e.message || String(e)).slice(0, 45), 3000);
+    }
+  },
+
+  /**
+   * Repaint a saved type change in every open view of this attachment.
+   * Zotero's view diff omits annotation type, so same-colour conversions can
+   * leave the PDF painted with the old style until another event redraws it.
+   */
+  async _refreshAnnotationType(reader, target) {
+    const readers = new Set([reader]);
+    for (const state of this._readerState.values()) {
+      if (state.reader?.itemID === reader.itemID) readers.add(state.reader);
+    }
+    for (const owner of readers) {
+      try {
+        if (!owner._internalReader) continue;
+        // Publish the saved item before repainting. Notifier delivery alone may
+        // still be converting it to reader JSON when the transaction resolves.
+        await owner.setAnnotations([target]);
+        const position = JSON.parse(target.annotationPosition);
+        if (!Number.isInteger(position.pageIndex) || position.pageIndex < 0) continue;
+        const pageIndexes = [position.pageIndex];
+        if (position.nextPageRects?.length) pageIndexes.push(position.pageIndex + 1);
+        const internal = owner._internalReader;
+        const views = new Set([internal?._primaryView, internal?._secondaryView,
+          internal?._getActiveView?.(true), internal?._getActiveView?.(false)]);
+        const pages = Components.utils.cloneInto(pageIndexes, owner._iframeWindow);
+        for (const view of views) {
+          if (!view?._iframeWindow) continue;
+          try {
+            if (typeof view._render === 'function') view._render(pages);
+            else view._renderAnnotations?.();
+            view._pdfThumbnails?.render(pages, true);
+          } catch (e) {
+            Zotero.debug('[ZoteroVim] repaint annotation type: ' + e);
+          }
+        }
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] refresh annotation type: ' + e);
+      }
     }
   },
 
@@ -7280,71 +7361,58 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Yank the highlighted text of the currently-selected annotation (y in normal
-   * mode after [ / ] navigation).  Applies the same post-processing as
-   * _copySelection: NFKC ligature normalization + newline → space.
+   * y — copy the selected markup text, or the body of a note/text annotation.
+   * With no annotation selected, keep the original parent-citation fallback.
    */
   _yankAnnotation(state, reader) {
-    const key = state.lastAnnotationKey;
-    if (!key) {
+    const target = this._selectedAnnotation(state, reader);
+    if (!target) {
       // No annotation selected → yank the parent item's full bibliographic
       // reference (original zotero-vim behaviour).
       this._yankParentCitation(state, reader);
       return;
     }
-    try {
-      const attachment = Zotero.Items.get(reader.itemID);
-      if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
-
-      const annotations = attachment.getAnnotations();
-      const target = annotations.find(a => a.key === key);
-      if (!target) { this._showStatus(state, '✗ annotation not found', 2000); return; }
-
-      let text = target.annotationText || '';
-      if (!text) { this._showStatus(state, '✗ annotation has no text', 2000); return; }
-
-      text = text.normalize('NFKC').replace(/\n/g, ' ').replace(/ {2,}/g, ' ').trim();
-
-      const clipboardHelper = Components.classes['@mozilla.org/widget/clipboardhelper;1']
-        .getService(Components.interfaces.nsIClipboardHelper);
-      clipboardHelper.copyString(text);
-
-      this._showStatus(state, '✓ copied ' + text.length + ' chars', 1500);
-      Zotero.debug('[ZoteroVim] yankAnnotation key=' + key + ' len=' + text.length);
-    } catch (e) {
-      Zotero.debug('[ZoteroVim] _yankAnnotation error: ' + e);
-      this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
-    }
+    this._copyAnnotationText(state, target, false);
   },
 
   /**
-   * yy in normal mode — copy the comment text of the selected annotation.
+   * yy — copy the selected annotation's comment.  With no annotation selected,
+   * keep the original BetterBibTeX citekey fallback.
    */
   _yankAnnotationComment(state, reader) {
-    const key = state.lastAnnotationKey;
-    if (!key) {
-      // No annotation selected → yank the parent item's BetterBibTeX citekey.
+    const target = this._selectedAnnotation(state, reader);
+    if (!target) {
       this._yankParentCitekey(state, reader);
       return;
     }
+    this._copyAnnotationText(state, target, true);
+  },
+
+  /**
+   * Copy an annotation's text.  Note and text-annotation bodies keep their
+   * original line breaks; highlight excerpts use the usual NFKC and
+   * newline→space normalization.
+   */
+  _copyAnnotationText(state, target, commentOnly) {
+    const zh = this._isZhLocale();
     try {
-      const attachment = Zotero.Items.get(reader.itemID);
-      if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
-
-      const annotations = attachment.getAnnotations();
-      const target = annotations.find(a => a.key === key);
-      if (!target) { this._showStatus(state, '✗ annotation not found', 2000); return; }
-
-      const comment = (target.annotationComment || '').trim();
-      if (!comment) { this._showStatus(state, '✗ annotation has no comment', 2000); return; }
-
-      const text = comment.normalize('NFKC').replace(/\n/g, ' ').replace(/ {2,}/g, ' ').trim();
+      const body = target.annotationType === 'note' || target.annotationType === 'text';
+      const source = commentOnly || body ? target.annotationComment : target.annotationText;
+      const text = !commentOnly && body ? source || ''
+        : (source || '').normalize('NFKC').replace(/\n/g, ' ').replace(/ {2,}/g, ' ').trim();
+      if (!text.trim()) {
+        this._showStatus(state, commentOnly
+          ? (zh ? '✗ 标注没有注释可复制' : '✗ Annotation has no comment to copy')
+          : (zh ? '✗ 标注没有可复制的内容' : '✗ Annotation has no text to copy'), 2000);
+        return;
+      }
       Components.classes['@mozilla.org/widget/clipboardhelper;1']
         .getService(Components.interfaces.nsIClipboardHelper).copyString(text);
-      this._showStatus(state, '✓ copied comment (' + text.length + ' chars)', 1500);
-      Zotero.debug('[ZoteroVim] yankAnnotationComment key=' + key + ' len=' + text.length);
+      this._showStatus(state, zh ? '✓ 已复制 ' + text.length + ' 个字符'
+        : '✓ copied ' + text.length + ' chars', 1500);
+      Zotero.debug('[ZoteroVim] yankAnnotation key=' + target.key + ' len=' + text.length);
     } catch (e) {
-      Zotero.debug('[ZoteroVim] _yankAnnotationComment error: ' + e);
+      Zotero.debug('[ZoteroVim] _yankAnnotation error: ' + e);
       this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
     }
   },
