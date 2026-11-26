@@ -63,6 +63,8 @@ Object.assign(ZoteroVim, {
       filterClear: 'Clear annotation colour filter',
       enterVisual: 'Enter Visual mode',
       enterCursor: 'Enter Cursor mode',
+      flashCursor: 'Flash: locate visible text in Cursor mode',
+      flashVisual: 'Flash: select visible text in Visual mode',
       enterInsert: 'Enter Insert mode',
       exitMode: 'Exit to Normal mode',
       extendDown: 'Extend selection down',
@@ -248,6 +250,8 @@ Object.assign(ZoteroVim, {
       filterClear: '清除标注颜色筛选',
       enterVisual: '进入可视模式',
       enterCursor: '进入光标模式',
+      flashCursor: 'Flash：定位可见文字并进入光标模式',
+      flashVisual: 'Flash：选中可见文字并进入可视模式',
       enterInsert: '进入插入模式',
       exitMode: '退出到普通模式',
       extendDown: '向下扩展选区',
@@ -727,6 +731,8 @@ Object.assign(ZoteroVim, {
       ]) actions.add(action);
       const viewer = sourceWin.PDFViewerApplication?.pdfViewer;
       if (viewer?.pagesCount) {
+        if (this.isModeEnabled('cursor')) actions.add('flashCursor');
+        if (this.isModeEnabled('visual')) actions.add('flashVisual');
         for (const [method, action] of [
           ['toggleHorizontalSplit', 'toggleReaderSplitHorizontal'],
           ['toggleVerticalSplit', 'toggleReaderSplitVertical'],

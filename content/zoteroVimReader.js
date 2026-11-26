@@ -105,8 +105,8 @@ Object.assign(ZoteroVim, {
   /** Record dot-repeat only when the requested mutation has a real target. */
   _readerChangeTargetAvailable(action, reader, state, pdfWin) {
     if (/^(highlight|underline|restyle|addNote)/.test(action)) {
-      if (state?.selectionParams?.annotation) return true;
-      if (Date.now() - (this._lastSelectionTS || 0) < 10000
+      if (!state?._flashSelection && state?.selectionParams?.annotation) return true;
+      if (!state?._flashSelection && Date.now() - (this._lastSelectionTS || 0) < 10000
           && this._lastSelectionParams?.annotation) return true;
       try {
         const selection = pdfWin?.getSelection?.();
@@ -3711,7 +3711,9 @@ Object.assign(ZoteroVim, {
    */
   _createHintBadge(doc, label, textNode, offset, targetRect = null) {
     let badgeLeft, badgeTop, badgeHeight;
-    if (!textNode && targetRect) {
+    if (targetRect) {
+      // A supplied rect (link hints, Flash matches) is the exact visible
+      // target; measuring a single character would miss a wrapped match.
       badgeLeft = targetRect.left;
       badgeTop = targetRect.top;
       badgeHeight = targetRect.height;
@@ -3780,23 +3782,25 @@ Object.assign(ZoteroVim, {
    * which badges are currently visible, otherwise filtering would make the
    * remaining badges drift.
    */
-  _layoutHintBadges(doc, badges) {
+  _layoutHintBadges(doc, badges, measure = true) {
     let lineTop = null;
     let prevRight = -Infinity;
     let prevBottom = -Infinity;
     for (const b of badges) {
       let { left, top, height } = b;
-      try {
-        const r = doc.createRange();
-        r.setStart(b.textNode, b.offset);
-        r.setEnd(b.textNode, Math.min(b.offset + 1, b.textNode.length));
-        const rects = r.getClientRects();
-        if (rects.length > 0) {
-          left = rects[0].left;
-          top = rects[0].top;
-          height = rects[0].height;
-        }
-      } catch (_) {}
+      if (measure) {
+        try {
+          const r = doc.createRange();
+          r.setStart(b.textNode, b.offset);
+          r.setEnd(b.textNode, Math.min(b.offset + 1, b.textNode.length));
+          const rects = r.getClientRects();
+          if (rects.length > 0) {
+            left = rects[0].left;
+            top = rects[0].top;
+            height = rects[0].height;
+          }
+        } catch (_) {}
+      }
       const badgeH = Math.max(16, height + 6);
       const badgeW = Math.max(12, b.label.length * 7 + 8);
       if (lineTop === null || Math.abs(top - lineTop) > 6) {
@@ -3961,10 +3965,20 @@ Object.assign(ZoteroVim, {
       if (focusNode.nodeType === 3 && focusNode.length > 0) {
         const r   = doc.createRange();
         const off = Math.min(focusOffset, focusNode.length - 1);
+        r.setStart(focusNode, focusOffset);
+        r.collapse(true);
+        const caret = r.getBoundingClientRect?.();
+        if (caret?.height > 0) rect = caret;
         r.setStart(focusNode, off);
         r.setEnd(focusNode, off + 1);
         const rects = r.getClientRects();
-        if (rects.length > 0) rect = rects[0];
+        if (!rect && rects.length) {
+          rect = rects[0];
+          if (focusOffset === focusNode.length) {
+            rect = { left: rect.right, right: rect.right, top: rect.top,
+              bottom: rect.bottom, height: rect.height };
+          }
+        }
       }
     } catch (_) {}
     if (!rect) {
@@ -4916,8 +4930,8 @@ Object.assign(ZoteroVim, {
     const colorName = Object.entries(this.COLORS).find(([, v]) => v === color)?.[0] || color;
     this._showStatus(state, '▶ ' + (opts?.focusComment ? 'note' : colorName), 800);
 
-    const params = state.selectionParams ||
-      (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null);
+    const params = state._flashSelection ? null : (state.selectionParams ||
+      (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null));
     if (params?.annotation) {
       state.selectionParams     = null;
       this._lastSelectionParams = null;

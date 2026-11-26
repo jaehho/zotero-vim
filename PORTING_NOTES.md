@@ -37,7 +37,7 @@ switcher, `zv-startup.log` diagnostics, and the `tools/check-*.js` harness.
 |---------|-------|
 | Zoom `zi` / `zo` / `z0` | bindings + `_zoomIn/_zoomOut/_zoomReset` in `zoteroVimReader.js` |
 | Reader `y`/`yy` fallback to parent bibliographic reference / citekey | `zoteroVimReader.js` (`_yankParentCitation`, `_quickCopy`, `_yankParentCitekey`) |
-| `Shift+V` cursor-mode alias (plus uses `c`) | `normal:V` binding |
+| `Shift+V` cursor-mode alias (plus uses `c`) | superseded by Flash: `V` → `flashVisual`, `C` → `flashCursor` |
 | Configurable **Leader key** (Space / `,` / `;` / `\`) | `getLeaderKey()` + `_applyLeader()` in `zoteroVim.js`; dropdown in prefs |
 | **Count prefixes in library pane** toggle (frees `1`–`9` for Zotero tagging) | guard in `zoteroVimMain.js`; checkbox in prefs |
 | **Fuzzy Table-of-Contents picker** (`<leader><space>` in the reader) | `_openTOCPicker` + helpers in `zoteroVimReader.js`; `fuzzyTOC` binding/action |
@@ -50,6 +50,29 @@ Add-on identity is kept: id `zotero-vim@zotero-vim` and the Codeberg
 homepage/update URL, so existing users keep receiving updates. The Zotero-facing
 **display name is "Vim Mode"** (add-on list and preferences tab). Version bumped
 to **2.0.0**.
+
+### Flash text selection (`V` / `C`)
+
+Ported from upstream `8256da0` (`content/zoteroVimFlash.js`), with the
+self-contained index/target refinements from `d0aff56`. The file reuses this
+tree's helpers instead of duplicating them:
+
+- text layout/reading order: `_orderSpanItems()` / `_readingOrderKeys()`
+- visible geometry: `_flashViewport()`, `_flashRectVisible()`, `_flashLabels()`,
+  `_pdfTextHasGap()` (from `zoteroVimLinks.js`, ported in `365975a`)
+- hint badges: `_createHintBadge()`, `_layoutHintBadges()` (now accept a
+  pre-measured target rect / `measure = false`)
+
+`d0aff56`'s reading-order rewrite (`_readingOrderKeys(doc, state)`,
+`_orderedReaderVisual`, `_readerVisualEndpoints`, `_applyReaderVisualSelection`,
+`_readerAnchoredTokenEndpoints`) is **not** imported: this tree keeps its
+existing Visual/Cursor selection core, so Flash maps its result onto
+`selection.setBaseAndExtent()` plus `state.visualCursor` as `8256da0` did.
+`V`/`C` are rebound from the old `Enter Cursor` aliases; `c` still enters Cursor
+mode. `Esc` restores the pre-Flash selection and
+`state._flashSelection` suppresses stale native selection-popup parameters when
+the Flash range is annotated.
+
 
 ### How the leader key works
 

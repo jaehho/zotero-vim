@@ -239,6 +239,8 @@ const ZV_I18N_ACTION_LABELS = {
   clearSearch:              "清除 / 关闭搜索",
   enterVisual:              "进入可视模式",
   enterCursor:              "进入光标模式（c）",
+  flashCursor:              "Flash：定位可见文字并进入光标模式（C）",
+  flashVisual:              "Flash：选中可见文字并进入可视模式（V）",
   enterInsert:              "进入插入模式（选中标注时聚焦其注释）",
   exitMode:                 "退出到普通模式",
   extendDown:               "扩展选择 — 向下（行）",

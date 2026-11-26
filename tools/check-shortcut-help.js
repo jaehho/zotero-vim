@@ -38,7 +38,7 @@ function fixture() {
     console,
   });
   for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimLinks.js',
-    'zoteroVimMain.js', 'zoteroVimFocus.js', 'zoteroVimSearch.js',
+    'zoteroVimFlash.js', 'zoteroVimMain.js', 'zoteroVimFocus.js', 'zoteroVimSearch.js',
     'zoteroVimHelp.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'content', name), 'utf8'), context);
   }
@@ -67,7 +67,11 @@ function fixture() {
       get firstChild() { return this.children[0]; },
       get isConnected() { return this === doc.body || !!this.parentNode?.isConnected; },
       appendChild(node) { this.children.push(node); node.parentNode = this; },
-      removeChild(node) { this.children.splice(this.children.indexOf(node), 1); node.parentNode = null; },
+      removeChild(node) {
+        this.children.splice(this.children.indexOf(node), 1);
+        node.parentNode = null;
+        if (node.contains(doc.activeElement)) doc.activeElement = doc.body;
+      },
       remove() { this.parentNode?.removeChild(this); },
       setAttribute(name, value) { this.attrs[name] = value; },
       removeAttribute(name) { delete this.attrs[name]; },
@@ -192,6 +196,142 @@ check('bare / keeps document search and Insert mode keeps native typing', () => 
   f.main._contextNoteMode = 'insert';
   f.noteKey(' '); f.noteKey('/');
   assert.equal(f.z._shortcutHelpForWindow(f.win), null);
+});
+
+check('Flash V/C selects visible text, keeps the Visual anchor and restores on Esc', () => {
+  const f = fixture();
+  const { secondary, state, z } = f;
+  const doc = secondary.document;
+  const rect = { left: 50, right: 135, top: 100, bottom: 110, width: 85, height: 10 };
+  const textLayer = { opacity: '0.2' };
+  const node = { nodeType: 3, data: 'before matching after last', length: 26,
+    isConnected: true, ownerDocument: doc,
+    parentElement: { closest: selector => selector === '.textLayer' ? textLayer : null } };
+  const span = { firstChild: node, closest: () => null, getBoundingClientRect: () => rect };
+  const sel = secondary.getSelection();
+  doc.createElement = tag => {
+    const element = doc.createElementNS('', tag);
+    element.style.setProperty = (property, value) => { element.style[property] = value; };
+    return element;
+  };
+  doc.querySelectorAll = selector => selector === '.textLayer span' ? [span] : [];
+  doc.createRange = () => ({
+    setStart(node, offset) { this.startContainer = node; this.startOffset = offset; },
+    setEnd(node, offset) { this.endContainer = node; this.endOffset = offset; },
+    collapse() { this.setEnd(this.startContainer, this.startOffset); this.collapsed = true; },
+    getBoundingClientRect: () => rect,
+    getClientRects: () => [rect],
+  });
+  Object.assign(secondary, { innerWidth: 500, innerHeight: 500,
+    PDFViewerApplication: { pdfViewer: { pagesCount: 1 } },
+    getComputedStyle: element => ({ opacity: element.opacity || '1' }) });
+
+  sel.setBaseAndExtent(node, 6, node, 2);
+  f.pdfKey('V', secondary);
+  const ui = state._readerFlash;
+  assert(ui, 'V opens Flash');
+  assert.equal(ui.pdfWin, secondary);
+  assert.equal(ui.input.placeholder, 'Type visible text');
+  assert.equal(ui.status.textContent, '0 matches');
+  assert.equal(state.mode, 'normal');
+  assert(z._readerConsumesKey(state, 's', secondary));
+  assert(!z._readerConsumesKey(state, 's', f.pdf));
+
+  ui.input.value = 'matching';
+  ui.input.emit('input');
+  assert.equal(ui.badges.length, 1);
+  assert.equal(ui.status.textContent, '1 match');
+  f.pdfKey(ui.badges[0].label, secondary);
+  assert(!state._readerFlash);
+  assert.equal(state.mode, 'visual');
+  assert.equal(sel.anchorNode, node);
+  assert.equal(sel.anchorOffset, 7);
+  assert.equal(sel.focusOffset, 15);
+  assert.equal(sel.anchorOffset < sel.focusOffset, true);
+
+  // Visual V re-opens Flash and moves only the active end.
+  f.pdfKey('V', secondary);
+  const repeat = state._readerFlash;
+  assert(repeat, 'V extends in Visual mode');
+  assert.equal(repeat.preview.className, 'zv-flash-selection-preview');
+  assert('data-zv-flash-preview' in doc.documentElement.attrs);
+  assert.equal(repeat.preview.children[0].className, 'zv-flash-selection-rect');
+  assert.equal(repeat.preview.style['--zv-flash-text-layer-opacity'], textLayer.opacity);
+  // Esc restores the selection the query interrupted.
+  f.pdfKey('Escape', secondary);
+  assert(!state._readerFlash);
+  assert(!repeat.preview.isConnected);
+  assert(!('data-zv-flash-preview' in doc.documentElement.attrs));
+  assert.equal(state.mode, 'visual');
+  assert.deepEqual([sel.anchorOffset, sel.focusOffset], [7, 15]);
+
+  f.pdfKey('V', secondary);
+  const extend = state._readerFlash;
+  extend.input.value = 'after';
+  extend.input.emit('input');
+  assert.equal(extend.badges.length, 1);
+  f.pdfKey(extend.badges[0].label, secondary);
+  assert.equal(state.mode, 'visual');
+  assert.equal(sel.anchorOffset, 7);
+  assert.equal(sel.focusOffset, 21);
+  assert.equal(state._flashSelection.anchor.start.offset, 7);
+
+  // Leaving Visual mode drops the Flash range marker, so z/y act again.
+  z._setMode(state, 'normal');
+  assert.equal(state._flashSelection, null);
+
+  // C places the caret at the start of the match instead of selecting it.
+  f.pdfKey('C', secondary);
+  const located = state._readerFlash;
+  assert(located, 'C opens Flash');
+  located.input.value = 'before';
+  located.input.emit('input');
+  assert.equal(located.badges.length, 1);
+  f.pdfKey(located.badges[0].label, secondary);
+  assert(!state._readerFlash);
+  assert.equal(state.mode, 'cursor');
+  assert.equal(sel.anchorNode, node);
+  assert.equal(sel.anchorOffset, 0);
+  assert.equal(sel.focusOffset, 0);
+  f.pdfKey('Escape', secondary);
+  assert.equal(state.mode, 'normal');
+});
+
+check('Flash Enter takes the nearest match and ignores the query mid-edit', () => {
+  const f = fixture();
+  const { secondary, state, z } = f;
+  const doc = secondary.document;
+  const rect = { left: 50, right: 135, top: 100, bottom: 110, width: 85, height: 10 };
+  const node = { nodeType: 3, data: 'alpha beta gamma', length: 16, isConnected: true,
+    ownerDocument: doc, parentElement: { closest: () => null } };
+  const span = { firstChild: node, closest: () => null, getBoundingClientRect: () => rect };
+  doc.createElement = tag => {
+    const element = doc.createElementNS('', tag);
+    element.style.setProperty = (property, value) => { element.style[property] = value; };
+    return element;
+  };
+  doc.querySelectorAll = selector => selector === '.textLayer span' ? [span] : [];
+  doc.createRange = () => ({
+    setStart(node, offset) { this.startContainer = node; this.startOffset = offset; },
+    setEnd(node, offset) { this.endContainer = node; this.endOffset = offset; },
+    collapse() { this.setEnd(this.startContainer, this.startOffset); this.collapsed = true; },
+    getBoundingClientRect: () => rect,
+    getClientRects: () => [rect],
+  });
+  Object.assign(secondary, { innerWidth: 500, innerHeight: 500,
+    PDFViewerApplication: { pdfViewer: { pagesCount: 1 } } });
+  z._getScrollContainer = () => null;
+
+  f.pdfKey('V', secondary);
+  const ui = state._readerFlash;
+  ui.input.value = 'a';
+  ui.input.emit('input');
+  assert.equal(ui.badges.length, 3);
+  const enter = f.pdfKey('Enter', secondary);
+  assert(enter.defaultPrevented);
+  assert(!state._readerFlash);
+  assert.equal(state.mode, 'visual');
+  assert(secondary.getSelection().anchorOffset < secondary.getSelection().focusOffset);
 });
 
 check('shortcut reference follows current remaps, tombstones and leader notation', () => {

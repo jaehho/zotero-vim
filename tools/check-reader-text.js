@@ -12,7 +12,7 @@ const context = vm.createContext({
   setTimeout: () => 1,
   clearTimeout() {},
 });
-for (const name of ['zoteroVim.js', 'zoteroVimReader.js']) {
+for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimLinks.js', 'zoteroVimFlash.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'content', name), 'utf8'), context);
 }
 const z = context.ZoteroVim;
@@ -47,6 +47,91 @@ check('character finds map targets across adjacent PDF text spans', () => {
   const target = z._cursorFindTarget([first, second], first, 1, 'f', 'y', 1);
   assert.equal(target.node, second);
   assert.equal(target.offset, 1);
+});
+
+function rect(left, right, top = 0) {
+  return { left, right, top, bottom: top + 10, width: right - left, height: 10 };
+}
+
+check('Flash maps ligatures, partial phrases, combining marks and punctuation to DOM offsets', () => {
+  const nodes = [text('ﬂow'), text('matching, banana e'), text('\u0301lan')];
+  const index = z._buildFlashIndex(nodes.map((node, i) => ({ node,
+    rect: [rect(0, 12), rect(18, 100), rect(100, 121)][i], pageIdx: 0, colIdx: 0 })));
+  const verify = (query, startNode, startOffset, endNode, endOffset) => {
+    const matches = Array.from(z._flashMatches(index, query));
+    assert.equal(matches.length, 1, query);
+    assert.equal(matches[0].start.node, startNode);
+    assert.equal(matches[0].start.offset, startOffset);
+    assert.equal(matches[0].end.node, endNode);
+    assert.equal(matches[0].end.offset, endOffset);
+  };
+  verify('f', nodes[0], 0, nodes[0], 3);
+  verify('ow mat', nodes[0], 0, nodes[1], 8);
+  verify(',', nodes[1], 8, nodes[1], 9);
+  verify('ana', nodes[1], 10, nodes[1], 16);
+  verify('é', nodes[1], 17, nodes[2], 4);
+  assert.equal(Array.from(z._flashMatches(index, 'Matching')).length, 0);
+});
+
+check('Flash skips invisible PDF format characters and blank word segments', () => {
+  const soft = text('co\u00ADoperate');
+  const marks = text('\u200B \u200Fnext');
+  const index = z._buildFlashIndex([
+    { node: soft, rect: rect(0, 60), pageIdx: 0, colIdx: 0 },
+    { node: marks, rect: rect(66, 120), pageIdx: 0, colIdx: 0 },
+  ]);
+  assert(!index.text.includes('\u00AD'));
+  assert(index.text.startsWith('cooperate'));
+  const matches = Array.from(z._flashMatches(index, 'next'));
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].start.node, marks);
+  assert.equal(matches[0].start.offset, 3);
+});
+
+check('Flash labels reserve every raw continuation and stay prefix-free', () => {
+  const index = z._buildFlashIndex([{ node: text('banana boats') }]);
+  const continuations = new Set();
+  assert.equal(Array.from(z._flashMatches(index, 'a', continuations)).length, 2);
+  assert.deepEqual([...continuations].sort(),
+    [z._hintKey('n'), z._hintKey('t')].sort());
+  continuations.clear();
+  Array.from(z._flashMatches(index, 'banana ', continuations));
+  assert.deepEqual([...continuations], [z._hintKey('b')]);
+  const alphabet = z._hintAlphabet();
+  const excluded = new Set([...alphabet].slice(1));
+  const labels = z._flashLabels(48, excluded);
+  assert.equal(new Set(labels).size, 48);
+  assert(labels.every(label => label.startsWith(alphabet[0]) && label.length === 3));
+});
+
+check('Flash visual endpoints keep the anchoring word whole', () => {
+  const word = text('anchor');
+  const before = text('before ');
+  const after = text(' after');
+  const nodes = [before, word, after];
+  for (const [i, node] of nodes.entries()) {
+    node.compareDocumentPosition = other => {
+      const j = nodes.indexOf(other);
+      return i < j ? 4 : 2;
+    };
+  }
+  const anchor = { start: { node: word, offset: 0 }, end: { node: word, offset: 6 } };
+  const forward = z._flashVisualEndpoints(anchor,
+    { start: { node: after, offset: 1 }, end: { node: after, offset: 6 } });
+  assert.equal(forward.anchor.node, word);
+  assert.equal(forward.anchor.offset, 0);
+  assert.equal(forward.focus.node, after);
+  assert.equal(forward.focus.offset, 6);
+  const backward = z._flashVisualEndpoints(anchor,
+    { start: { node: before, offset: 0 }, end: { node: before, offset: 6 } });
+  assert.equal(backward.anchor.node, word);
+  assert.equal(backward.anchor.offset, 6);
+  assert.equal(backward.focus.node, before);
+  assert.equal(backward.focus.offset, 0);
+  const toEnd = z._flashVisualEndpoints(anchor,
+    { start: { node: word, offset: 2 }, end: { node: word, offset: 4 } });
+  assert.equal(toEnd.focus.node, word);
+  assert.equal(toEnd.focus.offset, 6);
 });
 
 check('reader word lookup supports Unicode letters, marks, digits and underscore', () => {

@@ -19,6 +19,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
         foreach ($source in @(
             'bootstrap.js', 'content/i18n.js', 'content/zoteroVim.js',
             'content/zoteroVimReader.js', 'content/zoteroVimLinks.js',
+            'content/zoteroVimFlash.js',
             'content/zoteroVimMain.js',
             'content/zoteroVimFocus.js',
             'content/zoteroVimSearch.js',

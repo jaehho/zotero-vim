@@ -7,8 +7,8 @@ annotate, search and edit rich-text notes without touching the mouse.
 
 > This version is built on the modular [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus)
 > codebase by ZorroStardust, plus the zoom, configurable leader-key, library
-> count-prefix toggle, `Shift+V` cursor alias and reader `y`/`yy` fallback from
-> the original Zotero Vim.
+> count-prefix toggle and reader `y`/`yy` fallback from the original Zotero Vim.
+> Flash text selection (`V` / `C`) is ported from Zotero Vim Plus.
 
 ![Brief Demo Video (no audio)](BriefDemoVideo.gif)
 
@@ -723,7 +723,22 @@ survive) and repaint immediately in every open pane of the attachment.
 |-----|--------|
 | `v` | Enter Visual mode |
 | `c` | Enter Cursor mode |
+| `V` | **Flash** — type part of a visible word or phrase, pick a hint to select the match |
+| `C` | **Flash** — place a caret at the start of a visible match |
 | `i` | Enter Insert mode |
+
+#### Flash text selection
+
+`V` opens a small query box for the PDF text layer. Type part of any visible
+word or phrase; yellow hint badges appear on every match. Type a badge label
+(or click it) to select the whole match, or press `Enter` to select the match
+nearest the centre of the viewport. `Esc` closes Flash and restores the
+selection you had before.
+
+`C` works the same way but leaves a caret at the start of the match in Cursor
+mode. Inside Visual mode, `V` moves the active end of the selection to the match
+while keeping the original anchor, so `V`, `j`/`w`, `y`, `zy` and `i` keep
+working on the result.
 
 ---
 

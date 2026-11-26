@@ -106,7 +106,8 @@ var ZoteroVim = {
     'normal:Za':      'filterClear',
     'normal:v':       'enterVisual',
     'normal:c':       'enterCursor',
-    'normal:V':       'enterCursor',   // original zotero-vim alias (Shift+V)
+    'normal:V':       'flashVisual',   // Flash: select visible text (Shift+V)
+    'normal:C':       'flashCursor',   // Flash: locate visible text (Shift+C)
     'normal:i':       'enterInsert',
     'normal:J':       'mainPrevTab',
     'normal:K':       'mainNextTab',
@@ -210,6 +211,8 @@ var ZoteroVim = {
     // Visual mode — swap anchor/focus
     'visual:o':       'swapVisualEnds',
     'visual:.':       'repeatLastChange',
+    // Visual mode — Flash moves the active end, keeping the anchor
+    'visual:V':       'flashVisual',
     // Visual mode — exit
     'visual:v':       'exitMode',
     'visual:escape':  'exitMode',
@@ -231,6 +234,7 @@ var ZoteroVim = {
     'cursor:T':       'cursorTillBackward',
     'cursor:*':       'searchWordForward',
     'cursor:#':       'searchWordBackward',
+    'cursor:C':       'flashCursor',
     'cursor:v':       'cursorToVisual',
     'cursor:escape':  'exitMode',
 
@@ -947,6 +951,9 @@ var ZoteroVim = {
       state = [...this._readerState.values()][0];
     }
 
+    // A native popup from before the Flash query must not take over its input.
+    if (state?._readerFlash) return;
+
     // Always cache at the plugin level — this covers cases where the
     // per-reader state lookup returns null.
     this._lastSelectionParams = params;
@@ -1150,6 +1157,7 @@ var ZoteroVim = {
 
     state.cleanup = () => {
       this._closeShortcutHelp?.(state, false);
+      this._closeReaderFlash?.(state, false);
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
       this._clearReaderFocusCue?.(state);
@@ -1264,6 +1272,7 @@ var ZoteroVim = {
         '#zv-toc-picker-overlay',
         '#zv-marks-explorer',
         '#zv-translation-popup',
+        '#zv-flash-panel',
       ].join(','));
     } catch (_) {}
     return false;
@@ -1341,6 +1350,9 @@ var ZoteroVim = {
   _syncReaderPdfViewListeners(reader, state) {
     if (!state?._pdfViewHandlers) return;
     this._syncShortcutHelp?.(state);
+    if (state._readerFlash && !this._readerFlashCurrent(state)) {
+      this._closeReaderFlash(state, false);
+    }
     if (state._readerLinkHints && !this._readerLinkHintsCurrent(state, state._readerLinkHints)) {
       this._closeReaderLinkHints?.(state);
     }
@@ -1355,6 +1367,9 @@ var ZoteroVim = {
 
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
       if (wantedWins.includes(viewWin)) continue;
+      if (state._readerFlash?.pdfWin === viewWin) {
+        this._closeReaderFlash(state, false);
+      }
       if (state._translationPopup?.pdfWin === viewWin) {
         this._closeTranslationPopup(state, false);
       }
@@ -1413,6 +1428,7 @@ var ZoteroVim = {
           } catch (_) {}
         },
         scroll: () => {
+          this._refreshReaderFlash?.(state, viewWin);
           this._closeReaderLinkHints?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
@@ -1423,6 +1439,7 @@ var ZoteroVim = {
           this._showReaderProgress(state, viewWin);
         },
         resize: () => {
+          this._refreshReaderFlash?.(state, viewWin);
           this._closeReaderLinkHints?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
@@ -1567,7 +1584,8 @@ var ZoteroVim = {
           try {
             if (zv._shortcutHelpForWindow?.(reader._window
                 || reader._iframe?.ownerDocument?.defaultView)) return true;
-            if (state._translationPopup?.pdfWin === view._iframeWindow) return true;
+            if (state._translationPopup?.pdfWin === view._iframeWindow
+                || state._readerFlash?.pdfWin === view._iframeWindow) return true;
             if (state._outlinePicker?.pdfWin === view._iframeWindow
                 || zv._readerOutlineExplorerFocused(state, view._iframeWindow)) return true;
             if (state._readerLinkHints?.pdfWin === view._iframeWindow) return true;
@@ -1667,11 +1685,23 @@ var ZoteroVim = {
         // Force user-select on the text layer so programmatic selection shows.
         '.textLayer { user-select: text !important; -moz-user-select: text !important; }',
         '.textLayer span { user-select: text !important; cursor: text !important; }',
-        // Visible selection colour in both light and dark themes.
-        '.textLayer ::selection { background: rgba(0, 140, 255, 0.6) !important; color: inherit !important; }',
+        // Use the same colors for native selection and the Flash preview.
+        ':root { --zv-selection-rgb: 0, 140, 255; --zv-selection-opacity: 0.6; }',
         '@media (prefers-color-scheme: dark) {',
-        '  .textLayer ::selection { background: rgba(255, 180, 0, 0.75) !important; color: inherit !important; }',
+        '  :root { --zv-selection-rgb: 255, 180, 0; --zv-selection-opacity: 0.75; }',
         '}',
+        '.textLayer ::selection {',
+        '  background-color: rgba(var(--zv-selection-rgb), var(--zv-selection-opacity)) !important;',
+        '  color: inherit !important;',
+        '}',
+        '.textLayer ::highlight(zv-flash-selection) {',
+        '  background-color: rgba(var(--zv-selection-rgb), var(--zv-selection-opacity));',
+        '}',
+        '.zv-flash-selection-preview {',
+        '  opacity: calc(var(--zv-selection-opacity) * var(--zv-flash-text-layer-opacity, 1));',
+        '}',
+        '.zv-flash-selection-rect { background-color: rgb(var(--zv-selection-rgb)); }',
+        ':root[data-zv-flash-preview] .textLayer ::selection { background: transparent !important; }',
         // Brief outline around a followed link/heading target (link hints).
         '.page[data-zv-jump-cue]::before {',
         '  content: ""; display: block; position: absolute; inset: var(--zv-jump-cue-inset);',
@@ -1718,6 +1748,8 @@ var ZoteroVim = {
   },
 
   _setMode(state, mode) {
+    if (mode !== state.mode) this._closeReaderFlash?.(state, false);
+    if (mode !== 'visual' && mode !== 'cursor') state._flashSelection = null;
     if (state._outlinePicker && mode !== state.mode) {
       this._closeReaderOutlinePicker(state, false);
     }
@@ -2007,6 +2039,18 @@ var ZoteroVim = {
     const help = this._shortcutHelpForWindow?.(reader?._window
       || reader?._iframe?.ownerDocument?.defaultView);
     if (help) { this._onShortcutHelpKeyDown(event, help); return; }
+    if (state._readerFlash) {
+      if (state._readerFlash.pdfWin === pdfWin) {
+        if (this._readerFlashCurrent(state)) this._onReaderFlashKeyDown(event, state);
+        else {
+          this._closeReaderFlash(state, false);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+      this._closeReaderFlash(state, false);
+    }
     state.activePdfWin = pdfWin || state.activePdfWin;
 
     // TOC fuzzy picker: intercept navigation keys even while its input has
@@ -2489,6 +2533,7 @@ var ZoteroVim = {
     if (this._shortcutHelpForWindow?.(state.reader?._window
         || state.reader?._iframe?.ownerDocument?.defaultView)) return true;
     if (state._outlinePicker && (!pdfWin || state._outlinePicker.pdfWin === pdfWin)) return true;
+    if (state._readerFlash && (!pdfWin || state._readerFlash.pdfWin === pdfWin)) return true;
     if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) return true;
     if (state._translationPopup) return true;
     if (state.mode === 'insert') {
@@ -2842,6 +2887,14 @@ var ZoteroVim = {
         case 'enterCursor':
           if (this.isModeEnabled('cursor')) this._enterCursorMode(state, pdfWin);
           break;
+        case 'flashCursor':
+        case 'flashVisual': {
+          const mode = action === 'flashCursor' ? 'cursor' : 'visual';
+          if (state.mode === 'normal' || state.mode === mode) {
+            this._openReaderFlash(state, pdfWin, mode);
+          }
+          break;
+        }
         case 'enterInsert':
           if (this.isModeEnabled('insert')) {
             this._setMode(state, 'insert');
