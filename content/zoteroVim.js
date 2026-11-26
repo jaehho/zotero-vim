@@ -885,11 +885,8 @@ var ZoteroVim = {
       _tocPickerItems: [],
       _tocPickerPdfWin: null,
       _tocPickerCleanup: null,
-      // Link-hint mode (f — follow PDF hyperlink); restored from the original.
-      linkHintMode: false,
-      linkHintBuffer: '',
-      linkHintBadges: [],
-      linkHints: null,
+      // Visible-link hints (f — follow a PDF link/annotation/citation).
+      _readerLinkHints: null,
       activePdfWin: pdfWin,
       _pdfViewHandlers: new Map(),
       _pdfViewSyncTimer: null,
@@ -1147,6 +1144,9 @@ var ZoteroVim = {
 
   _syncReaderPdfViewListeners(reader, state) {
     if (!state?._pdfViewHandlers) return;
+    if (state._readerLinkHints && !this._readerLinkHintsCurrent(state, state._readerLinkHints)) {
+      this._closeReaderLinkHints?.(state);
+    }
 
     const primaryWin = reader?._internalReader?._primaryView?._iframeWindow;
     const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
@@ -1161,6 +1161,7 @@ var ZoteroVim = {
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
+      try { viewWin.removeEventListener('pointerdown', handlers.pointerdown, true); } catch (_) {}
       try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try { viewWin.document.removeEventListener('selectionchange', handlers.selection); } catch (_) {}
       try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
@@ -1174,12 +1175,16 @@ var ZoteroVim = {
       const handlers = {
         keyDown: (e) => this._onKeyDown(e, reader, state, viewWin),
         keyUp: (e) => this._onKeyUp(e, state, viewWin),
-        blur: () => {
+        blur: (event) => {
           this._stopSmoothHoldScroll(state, viewWin);
+          if (event?.target === viewWin) this._closeReaderLinkHints?.(state, viewWin);
           if (state.cursorFindPending) {
             state.cursorFindPending = null;
             this._updateIndicator(state);
           }
+        },
+        pointerdown: () => {
+          this._closeReaderLinkHints?.(state);
         },
         selection: () => {
           try {
@@ -1195,6 +1200,7 @@ var ZoteroVim = {
           } catch (_) {}
         },
         scroll: () => {
+          this._closeReaderLinkHints?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
           }
@@ -1204,6 +1210,7 @@ var ZoteroVim = {
           this._showReaderProgress(state, viewWin);
         },
         resize: () => {
+          this._closeReaderLinkHints?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
           }
@@ -1214,6 +1221,7 @@ var ZoteroVim = {
       try { viewWin.addEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.addEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.addEventListener('blur', handlers.blur, true); } catch (_) {}
+      try { viewWin.addEventListener('pointerdown', handlers.pointerdown, true); } catch (_) {}
       try { viewWin.document.addEventListener('selectionchange', handlers.selection); } catch (_) {}
       try { viewWin.addEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try {
@@ -1334,6 +1342,7 @@ var ZoteroVim = {
         const orig = view._textAnnotationFocused;
         const wrapperFn = function () {
           try {
+            if (state._readerLinkHints?.pdfWin === view._iframeWindow) return true;
             const input = state._commentOverlayInput;
             if (input?.isConnected
                 && view._iframeWindow?.document?.activeElement === input) {
@@ -1392,6 +1401,7 @@ var ZoteroVim = {
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
+      try { viewWin.removeEventListener('pointerdown', handlers.pointerdown, true); } catch (_) {}
       try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try { viewWin.document.removeEventListener('selectionchange', handlers.selection); } catch (_) {}
       try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
@@ -1431,6 +1441,18 @@ var ZoteroVim = {
         '@media (prefers-color-scheme: dark) {',
         '  .textLayer ::selection { background: rgba(255, 180, 0, 0.75) !important; color: inherit !important; }',
         '}',
+        // Brief outline around a followed link/heading target (link hints).
+        '.page[data-zv-jump-cue]::before {',
+        '  content: ""; display: block; position: absolute; inset: var(--zv-jump-cue-inset);',
+        '  pointer-events: none; z-index: 8; border-radius: 7px;',
+        '  background: rgba(68, 196, 185, 0.08); outline: 2px solid #208d86; outline-offset: 4px;',
+        '  box-shadow: 0 0 0 6px rgba(247, 255, 254, 0.78), 0 0 15px rgba(26, 119, 114, 0.25);',
+        '  animation: zv-jump-cue-fade 1.4s ease-out both;',
+        '}',
+        '@keyframes zv-jump-cue-fade { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }',
+        '@media (prefers-reduced-motion: reduce) {',
+        '  .page[data-zv-jump-cue]::before { animation: none; }',
+        '}',
         // Blinking cursor animation for visual mode.
         '@keyframes zv-cursor-blink {',
         '  0%, 100% { opacity: 1; }',
@@ -1465,6 +1487,7 @@ var ZoteroVim = {
   },
 
   _setMode(state, mode) {
+    if (mode !== state.mode) this._closeReaderLinkHints?.(state);
     if (mode !== 'normal') this._stopSmoothHoldScroll(state, state.pdfWin);
     // Leaving insert mode invalidates any insert session that is still being
     // prepared asynchronously, so an Esc during annotation-item resolution
@@ -1714,17 +1737,21 @@ var ZoteroVim = {
       return;
     }
 
-    // Link-hint mode (f): letters pick a link, Escape/Backspace navigate.
-    if (state.linkHintMode) {
-      this._onLinkHintKeyDown(event, state, pdfWin);
-      return;
-    }
-
     // While a Zotero-native editor (annotation popup / sidebar comment /
     // find input) has DOM focus, the plugin is completely inert: it must
     // never consume keys or move focus, otherwise typing in Zotero's own
-    // editors loses focus.
-    if (this._nativeEditableFocused(reader, event, pdfWin)) return;
+    // editors loses focus.  Open link hints close rather than linger.
+    if (this._nativeEditableFocused(reader, event, pdfWin)) {
+      this._closeReaderLinkHints?.(state);
+      return;
+    }
+
+    // Visible-link hints (f): labels pick a link, annotation or citation.
+    // Keys the hint system does not own fall through to normal mode after it
+    // closes, matching upstream.
+    if (state._readerLinkHints) {
+      if (this._onReaderLinkHintKeyDown(event, state, pdfWin)) return;
+    }
 
     if (state.outlineExplorerOpen) {
       if (this._onReaderOutlineExplorerKeyDown(event, reader, state, pdfWin)) {
@@ -2151,8 +2178,8 @@ var ZoteroVim = {
     if (state.marksExplorerOpen) return true;
     // The TOC fuzzy picker owns the keyboard while open.
     if (state.tocPickerOpen) return true;
-    // Link-hint mode owns the keyboard while open.
-    if (state.linkHintMode) return true;
+    // Visible-link hints own the keyboard while open.
+    if (state._readerLinkHints) return true;
     // f/F/t/T owns exactly one following key, including keys Zotero would
     // otherwise forward to its KeyboardManager (for example r/read-aloud).
     if (state.mode === 'cursor' && state.cursorFindPending) return true;
