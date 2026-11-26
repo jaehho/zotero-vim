@@ -328,8 +328,9 @@ async function test(name, run) {
     assert.equal(f.cv.selectedID, 'C2');
     assert.equal(f.doc.activeElement, f.collectionTree);
   });
-  await test('Space / opens help while bare / keeps library search', f => {
-    assert.equal(f.z.getBindings()['main: /'], 'showShortcutHelp');
+  await test('Space ? opens help; Space / keeps search focus; bare / keeps library search', f => {
+    assert.equal(f.z.getBindings()['main: ?'], 'showShortcutHelp');
+    assert.equal(f.z.getBindings()['main: /'], 'mainFocusSearch');
     assert.equal(f.z.getBindings()['normal:/'], 'openSearch');
     assert.equal(f.z.getBindings()['normal: /'], 'showShortcutHelp');
     assert.equal(f.z.getBindings()['main:/'], 'mainSearch');

@@ -589,7 +589,6 @@ whatever has focus:
 | Key | Action |
 |-----|--------|
 | `<leader><space>` | Fuzzy picker over all items in the current library (original chord) |
-| `<leader><space>` | Fuzzy picker over all items in the current library |
 | `<space>ff` | Fuzzy picker over all items in the current library |
 | `<space>fb` | Fuzzy picker over items in the current collection |
 | `<space>bj` | Open tab picker |
@@ -600,6 +599,7 @@ whatever has focus:
 | `<space>q` | Close the active PDF tab |
 | `<space>p` | Open the keyboard-driven Vim Mode settings overlay |
 | `<space>/` | Focus Zotero's search bar |
+| `<space>?` | Searchable shortcut reference (reader: `<space>/`) |
 | `/` | Filter collections / search items in the focused library pane |
 | `<space>wh` | Focus the collection tree (left pane) |
 | `<space>wl` | Focus the detail pane (right pane) |

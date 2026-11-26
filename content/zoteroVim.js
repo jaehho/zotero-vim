@@ -121,6 +121,7 @@ var ZoteroVim = {
     'normal:  ':   'fuzzyTOC',            // <leader><space> — fuzzy TOC (reader)
     'normal: p':   'openSettings',        // <leader>p — settings overlay
     'normal: /':   'showShortcutHelp',    // <leader>/ — all plugin shortcuts
+    'normal: ?':   'showShortcutHelp',    // <leader>? — same, easier on some layouts
     'normal: e':   'toggleReaderSidebarOutline',
     'normal: -':   'toggleReaderSplitHorizontal',
     'normal: |':   'toggleReaderSplitVertical',
@@ -265,7 +266,8 @@ var ZoteroVim = {
     'main: o':    'mainOpenPDF',          // <space>o   — open selected item's PDF
     'main: q':    'mainClosePDF',         // <space>q   — close active PDF tab
     'main: p':    'openSettings',         // <space>p   — settings overlay
-    'main: /':    'showShortcutHelp',     // <space>/   — all plugin shortcuts
+    'main: /':    'mainFocusSearch',      // <space>/   — focus Zotero search bar
+    'main: ?':    'showShortcutHelp',     // <space>?   — all plugin shortcuts
     'main::':     'openCommandPalette',   // :         — searchable command palette
     'main:/':     'mainSearch',           // /         — search the focused library pane
     'main: wh':   'mainFocusLeft',        // <space>wh  — focus collection tree
@@ -331,7 +333,6 @@ var ZoteroVim = {
     this.id = id;
     this.version = version;
     this.rootURI = rootURI;
-    this._migrateShortcutHelpBinding?.();
     this._registerPrefsPane();
     this._registerReaderListeners();
     Zotero.debug('[ZoteroVim] Initialized v' + version + ' on Zotero ' + (Zotero.version || '?'));

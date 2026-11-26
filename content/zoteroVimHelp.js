@@ -891,20 +891,6 @@ Object.assign(ZoteroVim, {
     return result;
   },
 
-  /** One-time migration of the old search shortcut; other overrides stay intact. */
-  _migrateShortcutHelpBinding() {
-    if (this.getPref('shortcutHelp.migrated', false)) return;
-    try {
-      const saved = JSON.parse(this.getPref('bindings', '') || '{}');
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)
-          && saved['main: /'] === 'mainFocusSearch') {
-        delete saved['main: /'];
-        this.setPref('bindings', JSON.stringify(saved));
-      }
-      this.setPref('shortcutHelp.migrated', true);
-    } catch (e) { Zotero.debug('[ZoteroVim] shortcut help migration: ' + e); }
-  },
-
   _shortcutHelpForWindow(win) {
     if (!win) return null;
     for (const state of [...this._readerState.values(), ...this._mainWindowState.values()]) {

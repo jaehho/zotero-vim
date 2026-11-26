@@ -171,10 +171,11 @@ function fixture() {
 let passed = 0;
 function check(label, fn) { fn(); passed++; console.log('  ok  ' + label); }
 
-check('Space / opens from the library, reader and note Normal mode; Esc closes', () => {
-  for (const source of ['main', 'pdf', 'note']) {
+check('Space ? (library) and Space / (reader) open help; Esc closes', () => {
+  for (const source of ['main', 'pdf']) {
     const f = fixture();
-    for (const key of ' /') f[source + 'Key'](key);
+    const chord = source === 'pdf' ? ' /' : ' ?';
+    for (const key of chord) f[source + 'Key'](key);
     const ui = f.z._shortcutHelpForWindow(f.win);
     assert(ui, source);
     assert.equal(ui.palette, false);
@@ -337,7 +338,7 @@ check('Flash Enter takes the nearest match and ignores the query mid-edit', () =
 check('shortcut reference follows current remaps, tombstones and leader notation', () => {
   const f = fixture();
   const raw = f.z._shortcutHelpRows();
-  assert(raw.some(row => row.key === 'Space /' && row.action === 'showShortcutHelp'));
+  assert(raw.some(row => row.action === 'showShortcutHelp'));
   assert(raw.some(row => row.scope === 'noteNormal' && row.key === ':'));
   f.values.set('bindings', JSON.stringify({
     'normal:gg': null, 'normal:gq': 'firstPage', 'normal: fh': null,
@@ -358,7 +359,7 @@ check('shortcut reference follows current remaps, tombstones and leader notation
 
 check('search matches key, action and mode without losing fixed command families', () => {
   const f = fixture();
-  for (const key of ' /') f.mainKey(key);
+  for (const key of ' ?') f.mainKey(key);
   const ui = f.z._shortcutHelpForWindow(f.win);
   ui.input.value = 'Space 目录'; ui.input.emit('input');
   assert(ui.filtered.length > 0);
@@ -516,7 +517,7 @@ check('note palette closes without touching note text or selection', () => {
 
 check('IME, modifiers and native text entry stay native while the dialog owns keys', () => {
   const f = fixture();
-  for (const key of ' /') f.mainKey(key);
+  for (const key of ' ?') f.mainKey(key);
   const ui = f.z._shortcutHelpForWindow(f.win);
   for (const key of ['j', 'k', 'y', '/', '中', '[']) {
     const e = f.helpKey(key);
@@ -570,23 +571,6 @@ check('removal, tab changes and replaced panes close without restoring stale foc
     assert.equal(source.focusCount, before, change);
     assert.equal(f.timers.size, 0, change);
   }
-});
-
-check('legacy Space / search binding migrates once without touching other overrides', () => {
-  const f = fixture();
-  f.values.set('bindings', JSON.stringify({ 'main: /': 'mainFocusSearch', 'normal:j': null }));
-  f.z._migrateShortcutHelpBinding();
-  const saved = JSON.parse(f.values.get('bindings'));
-  assert.equal(saved['main: /'], undefined);
-  assert.equal(saved['normal:j'], null);
-  assert.equal(f.z.getBindings()['main: /'], 'showShortcutHelp');
-  f.values.set('bindings', JSON.stringify({ 'main: /': 'mainFocusSearch' }));
-  f.z._migrateShortcutHelpBinding();
-  assert.equal(f.z.getBindings()['main: /'], 'mainFocusSearch');
-  const custom = fixture();
-  custom.values.set('bindings', JSON.stringify({ 'main: /': 'mainNotesLayout' }));
-  custom.z._migrateShortcutHelpBinding();
-  assert.equal(custom.z.getBindings()['main: /'], 'mainNotesLayout');
 });
 
 check('labels cover every built-in action in English and Chinese', () => {

@@ -1325,7 +1325,7 @@ const ZV_I18N_ACTION_LABELS = {
   toggleMarksExplorer:       "阅读器：切换标记浏览浮层（<space>m）",
   openSettings:              "打开 Vim Mode 设置（<space>p）",
   openReaderThemePicker:     "阅读器：打开 PDF 主题（f 显示提示）",
-  showShortcutHelp:          "显示插件快捷键总览（<space>/）",
+  showShortcutHelp:          "显示插件快捷键总览（<space>?）",
   openCommandPalette:        "打开可搜索的命令面板（:）",
 };
 

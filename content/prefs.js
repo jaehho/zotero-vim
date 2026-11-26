@@ -224,6 +224,7 @@ const ZV_DEFAULT_BINDINGS = {
   // Reader — <leader><space> fuzzy Table of Contents picker (original plugin)
   "normal:  ":      "fuzzyTOC",
   "normal: /":      "showShortcutHelp",
+  "normal: ?":      "showShortcutHelp",
   // Main window — <space> chords
   // The space key generates ' ' so the key part starts with a space character.
   // Displayed as <space>xx in the UI to avoid confusion.
@@ -247,7 +248,8 @@ const ZV_DEFAULT_BINDINGS = {
   "main: o":    "mainOpenPDF",
   "main: q":    "mainClosePDF",
   "main: p":    "openSettings",
-  "main: /":    "showShortcutHelp",
+  "main: /":    "mainFocusSearch",
+  "main: ?":    "showShortcutHelp",
   "main::":     "openCommandPalette",
   "main:/":     "mainSearch",
   "main: wh":   "mainFocusLeft",
@@ -473,7 +475,7 @@ const ZV_ACTION_LABELS = {
   toggleMarksExplorer:         "Reader: toggle marks explorer overlay (<space>m)",
   openSettings:                 "Open Vim Mode settings (<space>p)",
   openReaderThemePicker:        "Reader: open PDF themes (f shows hints) (<space>rt)",
-  showShortcutHelp:            "Show all plugin shortcuts (<space>/)",
+  showShortcutHelp:            "Show all plugin shortcuts (<space>?)",
   openCommandPalette:          "Open the searchable command palette (:)",
 };
 
