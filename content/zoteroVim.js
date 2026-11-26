@@ -123,6 +123,7 @@ var ZoteroVim = {
     'normal: ff':  'mainFuzzyAll',
     'normal: fb':  'mainFuzzyCollection',
     'normal: fg':  'readerCaptionPick',
+    'normal: fh':  'readerOutlinePick',
     'normal: bj':  'mainTabPick',
     'normal: n':   'mainNotesLayout',
     'normal: yy':  'mainYankCitekey',
@@ -944,6 +945,7 @@ var ZoteroVim = {
       sidebarOutlineIndex: -1,
       outlineExplorerOpen: false,
       outlineExplorerLoading: false,
+      _outlineExplorerLoad: null,
       outlineExplorerTree: null,
       outlineExplorerVisible: [],
       outlineExplorerSelected: 0,
@@ -952,8 +954,15 @@ var ZoteroVim = {
       outlineExplorerCmdBuffer: '',
       _outlineExplorerCmdTimer: null,
       _outlineExplorerOverlay: null,
+      _outlineExplorerFocused: false,
+      _outlineExplorerPdfWin: null,
+      _outlineExplorerHeader: null,
+      _outlineExplorerCleanup: null,
       _outlineExplorerList: null,
       _outlineExplorerStatus: null,
+      _outlinePicker: null,
+      _focusCue: null,
+      _readerSplitFocus: null,
       // TOC fuzzy picker (<leader><space>) — restored from the original plugin.
       tocPickerOpen: false,
       tocPickerMode: 'insert',
@@ -1056,8 +1065,12 @@ var ZoteroVim = {
     state.cleanup = () => {
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
+      this._clearReaderFocusCue?.(state);
+      state._readerSplitFocus = null;
+      this._clearReaderSplitGutters?.(state);
       this._stopSmoothHoldScroll(state, pdfWin);
       this._closeTOCPicker(state);
+      this._closeReaderOutlinePicker(state, false);
       this._closeTranslationPopup(state, false);
       this._clearLinkHints(state);
       this._hideSpacekeys(state);
@@ -1154,7 +1167,17 @@ var ZoteroVim = {
     try {
       if (!el) return false;
       if (el.id === 'zv-annotation-comment-input') return true;
-      return !!(el.closest && el.closest('#zv-annotation-comment'));
+      if (el.closest?.('#zv-annotation-comment')) return true;
+      // Our own reader overlays contain inputs the plugin itself drives; they
+      // must not be mistaken for a Zotero-native editor (which would make the
+      // plugin inert and swallow their keys).
+      return !!el.closest?.([
+        '#zv-outline-picker',
+        '#zv-outline-explorer',
+        '#zv-toc-picker-overlay',
+        '#zv-marks-explorer',
+        '#zv-translation-popup',
+      ].join(','));
     } catch (_) {}
     return false;
   },
@@ -1213,7 +1236,13 @@ var ZoteroVim = {
         Zotero.debug('[ZoteroVim] _forwardReaderKey: no pdfWin for ' + reader._instanceID);
         return;
       }
-      try { pdfWin.focus(); } catch (_) {}
+      // A chrome-level forwarded key must not move focus out of our tree or
+      // search input before the reader decides which UI owns the command.
+      const outlineFocused = state.outlineExplorerOpen
+        && this._readerOutlineExplorerFocused(state, pdfWin);
+      if (!state._outlinePicker && !outlineFocused) {
+        try { pdfWin.focus(); } catch (_) {}
+      }
       this._onKeyDown(e, reader, state, pdfWin);
     } catch (err) {
       Zotero.debug('[ZoteroVim] _forwardReaderKey error: ' + err);
@@ -1238,6 +1267,12 @@ var ZoteroVim = {
       if (wantedWins.includes(viewWin)) continue;
       if (state._translationPopup?.pdfWin === viewWin) {
         this._closeTranslationPopup(state, false);
+      }
+      if (state._outlinePicker?.pdfWin === viewWin) {
+        this._closeReaderOutlinePicker(state, false);
+      }
+      if (state._outlineExplorerPdfWin === viewWin) {
+        this._closeReaderOutlineExplorer(state);
       }
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
@@ -1321,6 +1356,12 @@ var ZoteroVim = {
 
     this._patchReaderKeyForwarding(reader, state);
     this._patchReaderTextAnnotationFocus(reader, state);
+    try { this._syncReaderSplitGutters?.(reader, state); } catch (e) {
+      Zotero.debug('[ZoteroVim] split gutter sync: ' + e);
+    }
+    try { this._syncReaderFocusCue?.(reader, state); } catch (e) {
+      Zotero.debug('[ZoteroVim] focus cue sync: ' + e);
+    }
     const progressMode = this.getReaderProgressMode();
     if (state._progressPreference !== progressMode) {
       state._progressPreference = progressMode;
@@ -1331,6 +1372,9 @@ var ZoteroVim = {
     if (progressMode === 'always'
         && !state._statusActive && state.indicatorEl?.style.display === 'none') {
       this._updateIndicator(state);
+    }
+    try { this._syncReaderSplitFocus?.(reader, state); } catch (e) {
+      Zotero.debug('[ZoteroVim] split focus sync: ' + e);
     }
   },
 
@@ -1374,7 +1418,7 @@ var ZoteroVim = {
             // PDF window), so the keystroke never reaches the KeyboardManager.
             if (zv._nativeEditableFocused(reader, event, view._iframeWindow)) return;
             const keyStr = zv._keyString(event);
-            if (zv._readerConsumesKey(state, keyStr)) return;
+            if (zv._readerConsumesKey(state, keyStr, view._iframeWindow)) return;
           } catch (_) {}
           return orig.call(view, event);
         };
@@ -1425,10 +1469,13 @@ var ZoteroVim = {
         // and caused an endless re-patch loop.
         if (patches.has(view)) continue;
         if (typeof view._textAnnotationFocused !== 'function') continue;
+        const zv = this;
         const orig = view._textAnnotationFocused;
         const wrapperFn = function () {
           try {
             if (state._translationPopup?.pdfWin === view._iframeWindow) return true;
+            if (state._outlinePicker?.pdfWin === view._iframeWindow
+                || zv._readerOutlineExplorerFocused(state, view._iframeWindow)) return true;
             if (state._readerLinkHints?.pdfWin === view._iframeWindow) return true;
             const input = state._commentOverlayInput;
             if (input?.isConnected
@@ -1483,6 +1530,7 @@ var ZoteroVim = {
   },
 
   _clearReaderPdfViewListeners(state) {
+    if (state) state._readerSplitFocus = null;
     if (!state?._pdfViewHandlers) return;
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
@@ -1575,6 +1623,9 @@ var ZoteroVim = {
   },
 
   _setMode(state, mode) {
+    if (state._outlinePicker && mode !== state.mode) {
+      this._closeReaderOutlinePicker(state, false);
+    }
     if (state._translationPopup && mode !== state.mode) {
       this._closeTranslationPopup(state, false);
     }
@@ -1666,7 +1717,10 @@ var ZoteroVim = {
       if (!state._statusActive) this._updateIndicator(state);
       return;
     }
-    state.activePdfWin = pdfWin || state.activePdfWin;
+    // Loading/zooming a background split also emits scroll. Progress must
+    // never change which pane will receive the next forwarded Vim key.
+    const active = state.activePdfWin || state.pdfWin;
+    if (pdfWin && active && pdfWin !== active) return;
     clearTimeout(state._progressTimer);
     state._progressVisible = mode === 'transient';
     if (!state._statusActive) this._updateIndicator(state);
@@ -1828,6 +1882,13 @@ var ZoteroVim = {
       return;
     }
 
+    // Heading picker: its input lives in the PDF document too, so it must be
+    // handled before the native-editable guard.
+    if (state._outlinePicker?.pdfWin === pdfWin) {
+      this._onReaderOutlinePickerKeyDown(event, state);
+      return;
+    }
+
     // While a Zotero-native editor (annotation popup / sidebar comment /
     // find input) has DOM focus, the plugin is completely inert: it must
     // never consume keys or move focus, otherwise typing in Zotero's own
@@ -1836,6 +1897,8 @@ var ZoteroVim = {
       this._closeReaderLinkHints?.(state);
       return;
     }
+
+    this._onReaderFocusCueEvent?.(state, { kind: 'pdf', win: pdfWin }, event);
 
     if (state._translationPopup) {
       this._onTranslationPopupKeyDown(event, state);
@@ -1849,7 +1912,7 @@ var ZoteroVim = {
       if (this._onReaderLinkHintKeyDown(event, state, pdfWin)) return;
     }
 
-    if (state.outlineExplorerOpen) {
+    if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) {
       if (this._onReaderOutlineExplorerKeyDown(event, reader, state, pdfWin)) {
         return;
       }
@@ -2287,8 +2350,10 @@ var ZoteroVim = {
    * whether Zotero's forwarded keydown (KeyboardManager) should be allowed to
    * handle the key too (Read Aloud, hand/pointer tools, find, …).
    */
-  _readerConsumesKey(state, keyStr) {
+  _readerConsumesKey(state, keyStr, pdfWin = null) {
     if (!keyStr) return false;
+    if (state._outlinePicker && (!pdfWin || state._outlinePicker.pdfWin === pdfWin)) return true;
+    if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) return true;
     if (state._translationPopup) return true;
     if (state.mode === 'insert') {
       if (this.getBindings()['insert:' + keyStr]) return true;
@@ -2716,7 +2781,34 @@ var ZoteroVim = {
       return true;
     }
 
-    if (!state.outlineExplorerOpen) return false;
+    if (action === 'readerOutlinePick') {
+      this._openReaderOutlinePicker(state, reader, pdfWin);
+      return true;
+    }
+
+    const outline = state._outlineExplorerOverlay;
+    if (state.outlineExplorerOpen && outline?.isConnected
+        && state._outlineExplorerPdfWin === pdfWin) {
+      if (action === 'focusReaderSplitLeft') {
+        const ir = reader?._internalReader;
+        if (this._readerOutlineExplorerFocused(state, pdfWin)
+            && ir?.splitType === 'vertical' && ir._secondaryView?._iframeWindow === pdfWin
+            && ir._primaryView?._iframeWindow) {
+          // The right tree is left of its PDF but still right of the other
+          // pane. Let normal split navigation continue one region left.
+          return false;
+        }
+        this._focusReaderOutlineExplorer(state, reader, pdfWin);
+        return true;
+      }
+      if (action === 'focusReaderSplitRight'
+          && this._readerOutlineExplorerFocused(state, pdfWin)) {
+        this._focusReaderOutlineBody(state, pdfWin);
+        return true;
+      }
+    }
+
+    if (!state.outlineExplorerOpen || !this._readerOutlineExplorerFocused(state, pdfWin)) return false;
 
     switch (action) {
       case 'scrollDown':

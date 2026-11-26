@@ -17,6 +17,7 @@ if command -v node >/dev/null 2>&1; then
   node --check content/zoteroVimReader.js
   node --check content/zoteroVimLinks.js
   node --check content/zoteroVimMain.js
+  node --check content/zoteroVimFocus.js
   node --check content/zoteroVimSearch.js
   node --check content/zoteroVimNoteDiagnostics.js
   node --check content/prefs.js
@@ -24,6 +25,8 @@ if command -v node >/dev/null 2>&1; then
   node tools/check-bindings.js
   node tools/check-library-search.js
   node tools/check-fuzzy-picker.js
+  node tools/check-reader-outline-picker.js
+  node tools/check-reader-focus.js
   node tools/check-reader-history.js
   node tools/check-reader-layout.js
   node tools/check-reader-text.js

@@ -188,9 +188,404 @@ Object.assign(ZoteroVim, {
     else this._showStatus(state, forward ? 'No later reading position' : 'No earlier reading position', 1200);
   },
 
+  // ── Heading picker and outline explorer ────────────────────────────────────
+
+  /**
+   * Track the reader's chosen region instead of comparing Gecko window wrappers.
+   * DOM focus can temporarily be on the iframe body during chrome forwarding,
+   * or .focus() can leave activeElement unchanged in restored reader frames.
+   */
+  _readerOutlineExplorerFocused(state, pdfWin = null) {
+    const overlay = state._outlineExplorerOverlay;
+    return !!(state.outlineExplorerOpen && overlay?.isConnected
+      && overlay.style.visibility !== 'hidden' && state._outlineExplorerFocused
+      && (!pdfWin || state._outlineExplorerPdfWin === pdfWin));
+  },
+
+  /** Report command ownership to the separate, read-only focus appearance layer. */
+  _setReaderOutlineExplorerFocus(state, focused) {
+    state._outlineExplorerFocused = focused;
+    if (state._outlineExplorerHeader) {
+      state._outlineExplorerHeader.textContent = this._isZhLocale() ? '目录' : 'Outline';
+    }
+    if (focused) {
+      this._setReaderFocusCueOwner?.(state, 'outline', state._outlineExplorerPdfWin);
+    } else if (state._focusCue?.owner?.kind === 'outline') {
+      this._setReaderFocusCueOwner?.(state, 'pdf', state._outlineExplorerPdfWin);
+    }
+  },
+
+  /** Explicit focus intent survives a failed DOM focus and preserves tree scroll. */
+  _focusReaderOutlineElement(state) {
+    const overlay = state._outlineExplorerOverlay;
+    if (!overlay?.isConnected) return;
+    const viewWin = state._outlineExplorerPdfWin;
+    state.activePdfWin = viewWin;
+    try { viewWin?.focus(); } catch (_) {}
+    try { overlay.focus(); } catch (_) {}
+    this._setReaderOutlineExplorerFocus(state, true);
+  },
+
+  _focusReaderOutlineBody(state, pdfWin) {
+    this._setReaderOutlineExplorerFocus(state, false);
+    this._clearReaderOutlineExplorerHintBuffer(state);
+    this._clearReaderOutlineExplorerCmdBuffer(state);
+    try { state._outlineExplorerOverlay?.blur(); } catch (_) {}
+    this._focusReaderPdfWindow(pdfWin, state);
+  },
+
+  /** Snapshot this pane before the picker takes focus; coordinates are PDF units. */
+  _readerOutlineReadingPosition(pdfWin) {
+    const viewer = pdfWin.PDFViewerApplication?.pdfViewer;
+    const location = viewer?._location;
+    const pageNumber = Number.isInteger(viewer?.currentPageNumber) && viewer.currentPageNumber > 0
+      ? viewer.currentPageNumber : Math.max(1, location?.pageNumber || 1);
+    const position = { pageIndex: pageNumber - 1, left: null, top: null, viewport: null };
+    if (location?.pageNumber === pageNumber) {
+      if (Number.isFinite(location.left)) position.left = location.left;
+      if (Number.isFinite(location.top)) position.top = location.top;
+    }
+    try {
+      const page = viewer?.getPageView?.(position.pageIndex) || viewer?._pages?.[position.pageIndex];
+      position.viewport = page?.viewport || null;
+      if (position.top === null) {
+        const container = this._getScrollContainer(pdfWin);
+        const bounds = container?.getBoundingClientRect?.();
+        const rect = page?.div?.getBoundingClientRect?.();
+        if (bounds && rect) {
+          const x = Math.max(0, bounds.left + (container.clientLeft || 0)
+            - rect.left - (page.div.clientLeft || 0));
+          const y = Math.max(0, bounds.top + (container.clientTop || 0)
+            - rect.top - (page.div.clientTop || 0));
+          const point = page.getPagePoint?.(x, y) || position.viewport?.convertToPdfPoint?.(x, y);
+          if (Number.isFinite(point?.[0])) position.left = point[0];
+          if (Number.isFinite(point?.[1])) position.top = point[1];
+        }
+      }
+    } catch (_) {} // Older/unrendered viewers can still be located by page number.
+    return position;
+  },
+
+  /** Resolve destination metadata without navigating or modifying the saved tree. */
+  async _readerOutlineHeadingPosition(entry, pdfDoc) {
+    const position = { pageIndex: Number.isInteger(entry.pageIndex) && entry.pageIndex >= 0
+      ? entry.pageIndex : null, left: null, top: null };
+    try {
+      let dest = entry.dest;
+      if (!dest && entry.url) {
+        const info = await this._resolveReaderOutlineUrlInfo(entry.url, pdfDoc);
+        if (position.pageIndex === null) position.pageIndex = info.pageIndex;
+        dest = info.dest;
+      }
+      if (typeof dest === 'string' && typeof pdfDoc?.getDestination === 'function') {
+        dest = await pdfDoc.getDestination(dest);
+      }
+      if (position.pageIndex === null) {
+        position.pageIndex = await this._resolveReaderOutlinePageIndex(entry, dest, pdfDoc);
+      }
+      if (!Array.isArray(dest)) return position;
+      const mode = dest[1]?.name;
+      const left = mode === 'XYZ' || mode === 'FitR' ? dest[2] : null;
+      const top = mode === 'XYZ' ? dest[3]
+        : mode === 'FitH' || mode === 'FitBH' ? dest[2] : mode === 'FitR' ? dest[5] : null;
+      if (Number.isFinite(left)) position.left = left;
+      if (Number.isFinite(top)) position.top = top;
+    } catch (_) {} // Broken destinations retain any usable page metadata.
+    return position;
+  },
+
+  /**
+   * Locate the last heading reached in the originating pane, across every depth.
+   * Compare page-local destinations in viewport order (including rotation).
+   * Page-only outlines degrade to page/order matching; an unknown outline starts at zero.
+   */
+  async _readerOutlineCurrentIndex(entries, pdfWin, reading) {
+    const toViewY = point => {
+      if (!Number.isFinite(point.top)) return null;
+      try {
+        const left = Number.isFinite(point.left) ? point.left : reading.left || 0;
+        const result = reading.viewport?.convertToViewportPoint?.(left, point.top);
+        if (Number.isFinite(result?.[1])) return result[1];
+      } catch (_) {}
+      return -point.top;
+    };
+    const currentY = toViewY(reading);
+    const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;
+    const positions = await Promise.all(entries.map(entry =>
+      this._readerOutlineHeadingPosition(entry, pdfDoc)));
+    let selected = -1;
+    let bestPage = -1;
+    let bestY = -Infinity;
+    let first = 0;
+    let firstPage = Infinity;
+    positions.forEach((position, index) => {
+      const page = position.pageIndex;
+      if (!Number.isInteger(page) || page < 0) return;
+      if (page < firstPage) { first = index; firstPage = page; }
+      if (page > reading.pageIndex) return;
+      let y = -Infinity;
+      if (page === reading.pageIndex && currentY !== null) {
+        y = toViewY(position) ?? -Infinity;
+        if (y > currentY + 1) return;
+      }
+      if (page > bestPage || (page === bestPage && y >= bestY)) {
+        selected = index;
+        bestPage = page;
+        bestY = y;
+      }
+    });
+    return selected >= 0 ? selected : first;
+  },
+
+  /**
+   * Both <space>fh and tree-local / open this picker in the originating PDF
+   * pane. Hiding the existing tree preserves its nodes, selection and scroll.
+   * Async results belong to this popup instance and are ignored after closing.
+   */
+  async _openReaderOutlinePicker(state, reader, pdfWin, fromOutline = false) {
+    if (state._outlinePicker) {
+      state._outlinePicker.input.focus();
+      return;
+    }
+    const app = pdfWin?.PDFViewerApplication;
+    if (!app?.pdfDocument) {
+      this._showStatus(state, app ? 'PDF is still loading'
+        : 'Title search is only available in PDF readers', 1500);
+      return;
+    }
+    const doc = pdfWin.document;
+    const h = tag => doc.createElementNS('http://www.w3.org/1999/xhtml', tag);
+    const zh = this._isZhLocale();
+    const overlay = h('div');
+    overlay.id = 'zv-outline-picker';
+    overlay.style.cssText =
+      'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.6);' +
+      'display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;';
+    const modal = h('div');
+    modal.style.cssText =
+      'width:min(680px,90%);max-height:75vh;display:flex;flex-direction:column;' +
+      'background:#1e1e2e;color:#cdd6f4;border-radius:8px;overflow:hidden;' +
+      'box-shadow:0 16px 48px rgba(0,0,0,0.6);font:13px/1.4 sans-serif;';
+    const input = h('input');
+    input.type = 'text';
+    input.placeholder = zh ? '搜索 PDF 目录标题…' : 'Search PDF headings…';
+    input.setAttribute('aria-label', input.placeholder);
+    input.style.cssText =
+      'box-sizing:border-box;width:100%;padding:12px;background:#313244;' +
+      'color:#cdd6f4;border:0;outline:none;font:inherit;flex-shrink:0;';
+    const list = h('div');
+    list.style.cssText = 'overflow:auto;min-height:0;max-height:55vh;';
+    const status = h('div');
+    status.style.cssText =
+      'padding:8px 12px;border-top:1px solid #313244;color:#a6adc8;font-size:11px;';
+    status.textContent = zh
+      ? '输入筛选 · Ctrl+j/k 或 ↑/↓ 选择 · Enter 跳转 · Esc 返回'
+      : 'Type to filter · Ctrl+j/k or ↑/↓ select · Enter jump · Esc back';
+    for (const node of [input, list, status]) modal.appendChild(node);
+    overlay.appendChild(modal);
+    const popup = {
+      overlay, input, list, status, pdfWin, reader, state, zh,
+      readingPosition: this._readerOutlineReadingPosition(pdfWin), selectionTouched: false,
+      outlineOverlay: fromOutline ? state._outlineExplorerOverlay : null,
+      outlineScrollTop: state._outlineExplorerList?.scrollTop || 0,
+      items: [], filtered: [], selected: 0, rows: [], loading: true,
+      error: '', composing: false, activating: false,
+    };
+    state._outlinePicker = popup;
+    if (popup.outlineOverlay) popup.outlineOverlay.style.visibility = 'hidden';
+    this._stopSmoothHoldScroll(state, pdfWin);
+    this._clearMarkKey(state);
+    input.addEventListener('input', () => {
+      if (state._outlinePicker !== popup) return;
+      popup.selectionTouched = true;
+      popup.selected = 0;
+      this._filterReaderOutlinePicker(popup);
+    });
+    input.addEventListener('compositionstart', () => { popup.composing = true; });
+    input.addEventListener('compositionend', () => { popup.composing = false; });
+    overlay.addEventListener('mousedown', event => {
+      if (event.target === overlay) this._closeReaderOutlinePicker(state);
+    });
+    (doc.body || doc.documentElement).appendChild(overlay);
+    this._renderReaderOutlinePicker(popup);
+    input.focus();
+    try {
+      const tree = popup.outlineOverlay && state.outlineExplorerTree
+        ? state.outlineExplorerTree : await this._fetchReaderOutlineTree(reader, pdfWin);
+      if (state._outlinePicker !== popup) return;
+      const paths = new Map();
+      popup.items = this._flattenReaderOutlineTree(tree).map(entry => {
+        const parents = paths.get(entry.parentID) || [];
+        const path = parents.concat(entry.title);
+        paths.set(entry.id, path);
+        return { entry, breadcrumb: parents.join(' › '), searchStr: path.join(' ').toLowerCase() };
+      });
+      const initial = await this._readerOutlineCurrentIndex(
+        popup.items.map(item => item.entry), pdfWin, popup.readingPosition);
+      if (state._outlinePicker !== popup) return;
+      if (!popup.selectionTouched && !popup.input.value.trim()) popup.selected = initial;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _openReaderOutlinePicker error: ' + e);
+      popup.error = zh ? '目录加载失败' : 'Error loading outline';
+    }
+    if (state._outlinePicker !== popup) return;
+    popup.loading = false;
+    this._filterReaderOutlinePicker(popup);
+  },
+
+  _filterReaderOutlinePicker(popup) {
+    const query = popup.input.value.toLowerCase().trim();
+    popup.filtered = popup.items.filter(item => {
+      let index = 0;
+      for (const char of query) {
+        const found = item.searchStr.indexOf(char, index);
+        if (found < 0) return false;
+        index = found + char.length;
+      }
+      return true;
+    });
+    popup.selected = Math.min(popup.selected, Math.max(0, popup.filtered.length - 1));
+    this._renderReaderOutlinePicker(popup);
+  },
+
+  _renderReaderOutlinePicker(popup) {
+    const doc = popup.pdfWin.document;
+    const h = tag => doc.createElementNS('http://www.w3.org/1999/xhtml', tag);
+    const list = popup.list;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    popup.rows = [];
+    if (popup.loading || popup.error || !popup.filtered.length) {
+      const message = h('div');
+      message.style.cssText = 'padding:14px;color:#a6adc8;';
+      message.textContent = popup.loading ? (popup.zh ? '正在加载目录…' : 'Loading outline…')
+        : popup.error || (popup.items.length ? (popup.zh ? '无匹配标题' : 'No matching headings')
+          : (popup.zh ? '此 PDF 没有目录' : 'No outline available for this PDF'));
+      list.appendChild(message);
+      return;
+    }
+    // Render all matches so keyboard navigation can reach every heading.
+    const fragment = doc.createDocumentFragment();
+    popup.filtered.forEach((item, index) => {
+      const row = h('div');
+      row.style.cssText = 'padding:8px 12px;border-left:3px solid transparent;cursor:pointer;';
+      const title = h('div');
+      title.textContent = item.entry.title;
+      const context = h('div');
+      context.style.cssText = 'font-size:11px;color:#a6adc8;overflow-wrap:anywhere;';
+      const page = typeof item.entry.pageIndex === 'number'
+        ? (popup.zh ? '第 ' + (item.entry.pageIndex + 1) + ' 页' : 'p. ' + (item.entry.pageIndex + 1))
+        : '';
+      context.textContent = [item.breadcrumb, page].filter(Boolean).join(' · ');
+      row.appendChild(title);
+      row.appendChild(context);
+      row.addEventListener('click', () => {
+        popup.selected = index;
+        this._activateReaderOutlinePicker(popup.state);
+      });
+      popup.rows.push(row);
+      fragment.appendChild(row);
+    });
+    list.appendChild(fragment);
+    this._updateReaderOutlinePickerSelection(popup);
+  },
+
+  /** Moving selection changes styles only; a stationary mouse cannot reset it. */
+  _updateReaderOutlinePickerSelection(popup) {
+    popup.rows.forEach((row, index) => {
+      row.style.backgroundColor = index === popup.selected ? '#313244' : 'transparent';
+      row.style.borderLeftColor = index === popup.selected ? '#89b4fa' : 'transparent';
+    });
+    const selected = popup.rows[popup.selected];
+    if (selected) {
+      selected.scrollIntoView(Components.utils.cloneInto({ block: 'nearest' }, popup.pdfWin));
+    }
+  },
+
+  _onReaderOutlinePickerKeyDown(event, state) {
+    const popup = state._outlinePicker;
+    if (!popup) return;
+    event.stopImmediatePropagation();
+    if (event.isComposing || popup.composing || event.keyCode === 229) return;
+    const key = this._keyString(event);
+    if (key === 'escape') {
+      event.preventDefault();
+      this._closeReaderOutlinePicker(state);
+    } else if (key === 'enter' || key === 'return') {
+      event.preventDefault();
+      this._activateReaderOutlinePicker(state);
+    } else if (['arrowdown', 'ctrl+j', 'ctrl+n', 'arrowup', 'ctrl+k', 'ctrl+p'].includes(key)) {
+      event.preventDefault();
+      popup.selectionTouched = true;
+      const down = ['arrowdown', 'ctrl+j', 'ctrl+n'].includes(key);
+      popup.selected = Math.max(0, Math.min(popup.filtered.length - 1,
+        popup.selected + (down ? 1 : -1)));
+      this._updateReaderOutlinePickerSelection(popup);
+    } else if (key === 'tab') {
+      event.preventDefault();
+      popup.input.focus();
+    }
+    // Text, Backspace, clipboard shortcuts and IME retain native input behavior.
+  },
+
+  async _activateReaderOutlinePicker(state) {
+    const popup = state._outlinePicker;
+    const item = popup?.filtered[popup.selected];
+    if (!item || popup.activating) return;
+    const ir = popup.reader?._internalReader;
+    if (![ir?._primaryView, ir?._secondaryView]
+      .some(view => view?._iframeWindow === popup.pdfWin)) {
+      this._closeReaderOutlinePicker(state, false);
+      return;
+    }
+    popup.activating = true;
+    const ok = await this._goToReaderOutlineEntry(popup.reader, popup.pdfWin, item.entry);
+    if (state._outlinePicker !== popup) return;
+    if (![ir?._primaryView, ir?._secondaryView]
+      .some(view => view?._iframeWindow === popup.pdfWin)) {
+      this._closeReaderOutlinePicker(state, false);
+      return;
+    }
+    popup.activating = false;
+    if (!ok) {
+      popup.status.textContent = popup.zh ? '跳转失败 · Esc 返回' : 'Jump failed · Esc back';
+      return;
+    }
+    this._closeReaderOutlinePicker(state, false);
+    this._closeReaderOutlineExplorer(state);
+    this._setMode(state, 'normal');
+    state.activePdfWin = popup.pdfWin;
+    popup.pdfWin.focus();
+    this._recordReaderHistoryPoint(popup.reader, state, popup.pdfWin);
+  },
+
+  /** Dismiss without re-rendering the saved tree or refocusing a removed pane. */
+  _closeReaderOutlinePicker(state, restoreFocus = true) {
+    const popup = state._outlinePicker;
+    if (!popup) return;
+    state._outlinePicker = null;
+    popup.overlay.remove();
+    const tree = popup.outlineOverlay;
+    if (tree && tree === state._outlineExplorerOverlay && tree.isConnected) {
+      tree.style.visibility = '';
+      if (restoreFocus) this._focusReaderOutlineElement(state);
+      if (state._outlineExplorerList) {
+        state._outlineExplorerList.scrollTop = popup.outlineScrollTop;
+      }
+    } else if (restoreFocus) {
+      popup.pdfWin.focus();
+    }
+  },
+
+
   _onReaderOutlineExplorerKeyDown(event, reader, state, pdfWin) {
     const keyStr = this._keyString(event);
     if (!keyStr) return false;
+
+    if (keyStr === '/') {
+      event.preventDefault(); event.stopImmediatePropagation();
+      this._openReaderOutlinePicker(state, reader, pdfWin, true);
+      return true;
+    }
 
     if (keyStr === 'g') {
       event.preventDefault(); event.stopPropagation();
@@ -256,10 +651,6 @@ Object.assign(ZoteroVim, {
         event.preventDefault(); event.stopPropagation();
         this._closeReaderOutlineExplorer(state, pdfWin);
         return true;
-      case 'ctrl+h':
-        event.preventDefault(); event.stopPropagation();
-        this._focusReaderOutlineExplorer(state, reader, pdfWin);
-        return true;
       default:
         return false;
     }
@@ -278,7 +669,7 @@ Object.assign(ZoteroVim, {
       await this._openReaderOutlineExplorer(state, reader, pdfWin);
       return;
     }
-    try { state._outlineExplorerOverlay?.focus?.(); } catch (_) {}
+    this._focusReaderOutlineElement(state);
     if (!state.outlineExplorerVisible?.length && !state.outlineExplorerLoading) {
       await this._loadReaderOutlineExplorer(state, reader, pdfWin);
     }
@@ -286,16 +677,25 @@ Object.assign(ZoteroVim, {
 
   async _openReaderOutlineExplorer(state, reader, pdfWin) {
     if (state.outlineExplorerOpen) return;
+    const reading = this._readerOutlineReadingPosition(pdfWin);
     state.outlineExplorerOpen = true;
     this._createReaderOutlineExplorer(state, pdfWin);
     this._renderReaderOutlineExplorer(state);
-    try { state._outlineExplorerOverlay?.focus?.(); } catch (_) {}
-    await this._loadReaderOutlineExplorer(state, reader, pdfWin);
+    this._focusReaderOutlineElement(state);
+    await this._loadReaderOutlineExplorer(state, reader, pdfWin, reading);
   },
 
   _closeReaderOutlineExplorer(state, pdfWin = null) {
+    state._outlineExplorerLoad = null;
+    if (state._outlinePicker?.outlineOverlay
+        && state._outlinePicker.outlineOverlay === state._outlineExplorerOverlay) {
+      this._closeReaderOutlinePicker(state, false);
+    }
     state.outlineExplorerOpen = false;
     state.outlineExplorerLoading = false;
+    state._outlineExplorerCleanup?.();
+    state._outlineExplorerCleanup = null;
+    this._setReaderOutlineExplorerFocus(state, false);
     this._clearReaderOutlineExplorerHintBuffer(state);
     this._clearReaderOutlineExplorerCmdBuffer(state);
     try {
@@ -303,6 +703,8 @@ Object.assign(ZoteroVim, {
       if (overlay?.parentNode) overlay.parentNode.removeChild(overlay);
     } catch (_) {}
     state._outlineExplorerOverlay = null;
+    state._outlineExplorerPdfWin = null;
+    state._outlineExplorerHeader = null;
     state._outlineExplorerList = null;
     state._outlineExplorerStatus = null;
     state.outlineExplorerVisible = [];
@@ -325,11 +727,12 @@ Object.assign(ZoteroVim, {
     overlay.style.cssText =
       'position:fixed;top:0;left:0;bottom:0;width:320px;z-index:99998;' +
       'background:rgba(24,24,37,0.96);color:#cdd6f4;border-right:1px solid #313244;' +
-      'display:flex;flex-direction:column;box-shadow:12px 0 40px rgba(0,0,0,0.35);font:13px/1.35 monospace;';
+      'outline:none!important;display:flex;flex-direction:column;' +
+      'box-shadow:12px 0 40px rgba(0,0,0,0.35);font:13px/1.35 monospace;';
 
     const header = h('div');
     header.style.cssText = 'padding:12px 14px;border-bottom:1px solid #313244;font-weight:bold;letter-spacing:0.04em;';
-    header.textContent = 'Outline Explorer';
+    header.textContent = 'Outline';
 
     const list = h('div');
     list.style.cssText = 'flex:1;overflow:auto;padding:8px 0;';
@@ -337,40 +740,93 @@ Object.assign(ZoteroVim, {
     const status = h('div');
     status.style.cssText = 'padding:6px 12px;border-top:1px solid #313244;color:#6c7086;font-size:11px;';
     status.textContent =
-      'j/k move  ·  Ctrl+d/u fast  ·  gg/G top/bottom  ·  R/M expand/collapse all  ·  Enter jump';
+      'j/k move  ·  Ctrl+d/u fast  ·  gg/G top/bottom  ·  R/M expand/collapse all  ·  ' +
+      '/ search headings  ·  Ctrl+h/l focus  ·  Enter jump';
 
     overlay.appendChild(header);
     overlay.appendChild(list);
     overlay.appendChild(status);
     root.appendChild(overlay);
-
     state._outlineExplorerOverlay = overlay;
+    state._outlineExplorerPdfWin = pdfWin;
+    state._outlineExplorerHeader = header;
     state._outlineExplorerList = list;
     state._outlineExplorerStatus = status;
+    // Keep ownership in sync with real clicks/focus changes. Prevent the
+    // default mousedown focus reset on non-focusable tree rows. Listening on
+    // the document also observes a click back into the PDF while the tree stays open.
+    const pointer = event => {
+      if (state._outlinePicker) return;
+      const inside = overlay.contains(event.target);
+      this._setReaderOutlineExplorerFocus(state, inside);
+      if (inside) {
+        this._focusReaderOutlineElement(state);
+        if (event.type === 'mousedown' && event.button === 0) event.preventDefault();
+      }
+    };
+    const focus = event => {
+      // Gecko may asynchronously focus the frame body during key forwarding.
+      // Body/root focus alone is ambiguous; clicks and explicit PDF-focus
+      // commands already hand ownership back. Real controls still take focus.
+      if (event.target === doc.body || event.target === doc.documentElement) return;
+      this._setReaderOutlineExplorerFocus(state, overlay.contains(event.target));
+    };
+    doc.addEventListener('pointerdown', pointer, true);
+    doc.addEventListener('mousedown', pointer, true);
+    doc.addEventListener('focusin', focus, true);
+    state._outlineExplorerCleanup = () => {
+      doc.removeEventListener('pointerdown', pointer, true);
+      doc.removeEventListener('mousedown', pointer, true);
+      doc.removeEventListener('focusin', focus, true);
+    };
+    this._setReaderOutlineExplorerFocus(state, false);
   },
 
-  async _loadReaderOutlineExplorer(state, reader, pdfWin) {
+  /** Locate once per opening, expanding only the current chapter's parent path. */
+  async _loadReaderOutlineExplorer(state, reader, pdfWin,
+    reading = this._readerOutlineReadingPosition(pdfWin)) {
+    const load = { overlay: state._outlineExplorerOverlay, interacted: false };
+    state._outlineExplorerLoad = load;
+    const current = () => {
+      if (state._outlineExplorerLoad !== load || !state.outlineExplorerOpen
+          || state._outlineExplorerOverlay !== load.overlay
+          || state._outlineExplorerPdfWin !== pdfWin) return false;
+      try { return !!load.overlay?.isConnected; } catch (_) { return false; }
+    };
     state.outlineExplorerLoading = true;
     this._renderReaderOutlineExplorer(state);
     try {
-      if (!state.outlineExplorerTree) {
-        state.outlineExplorerTree = await this._fetchReaderOutlineTree(reader, pdfWin);
+      const tree = state.outlineExplorerTree || await this._fetchReaderOutlineTree(reader, pdfWin);
+      if (!current()) return;
+      state.outlineExplorerTree = tree;
+      const entries = this._flattenReaderOutlineTree(tree);
+      const initial = await this._readerOutlineCurrentIndex(entries, pdfWin, reading);
+      if (!current()) return;
+      const selected = entries[initial];
+      if (selected && !load.interacted) {
+        const byID = new Map(entries.map(entry => [entry.id, entry]));
+        let parent = byID.get(selected.parentID);
+        while (parent) {
+          parent.expanded = true;
+          parent = byID.get(parent.parentID);
+        }
       }
       this._refreshReaderOutlineExplorer(state);
-      // Best effort: preselect nearest/current outline entry when metadata is
-      // available; otherwise fall back to the first item.
-      if (!this._selectCurrentReaderOutlineEntry(state, pdfWin)) {
-        state.outlineExplorerSelected = 0;
+      if (selected && !load.interacted) {
+        state.outlineExplorerSelected = Math.max(0, state.outlineExplorerVisible.indexOf(selected));
       }
       if (!state.outlineExplorerVisible.length) {
         this._setReaderOutlineExplorerStatus(state, 'No outline available');
       }
     } catch (e) {
+      if (!current()) return;
       Zotero.debug('[ZoteroVim] _loadReaderOutlineExplorer error: ' + e);
       state.outlineExplorerTree = [];
       this._refreshReaderOutlineExplorer(state);
       this._setReaderOutlineExplorerStatus(state, 'Error loading outline');
     }
+    if (!current()) return;
+    state._outlineExplorerLoad = null;
     state.outlineExplorerLoading = false;
     this._renderReaderOutlineExplorer(state);
   },
@@ -563,7 +1019,7 @@ Object.assign(ZoteroVim, {
     });
     list.appendChild(frag);
     const selRow = list.children[state.outlineExplorerSelected];
-    if (selRow) selRow.scrollIntoView({ block: 'nearest' });
+    if (selRow) selRow.scrollIntoView(Components.utils.cloneInto({ block: 'nearest' }, doc.defaultView));
   },
 
   _moveReaderOutlineExplorer(state, dir, amount = 1) {
@@ -610,14 +1066,16 @@ Object.assign(ZoteroVim, {
 
   async _goToReaderOutlineEntry(reader, pdfWin, entry) {
     try {
-      const app = pdfWin.PDFViewerApplication || reader?._internalReader?._primaryView?._iframeWindow?.PDFViewerApplication;
+      const app = pdfWin?.PDFViewerApplication;
       const pdfDoc = app?.pdfDocument;
       const linkService = app?.pdfLinkService;
       const originalDest = entry.dest;
+      const contentDest = dest => dest && typeof dest === 'object'
+        ? Components.utils.cloneInto(dest, pdfWin) : dest;
 
       if (originalDest && typeof linkService?.getDestinationHash === 'function' && typeof linkService?.setHash === 'function') {
         try {
-          const hash = linkService.getDestinationHash(originalDest);
+          const hash = linkService.getDestinationHash(contentDest(originalDest));
           if (hash) {
             linkService.setHash(String(hash).replace(/^#/, ''));
             return true;
@@ -635,13 +1093,13 @@ Object.assign(ZoteroVim, {
 
       if (originalDest && typeof linkService?.goToDestination === 'function') {
         try {
-          await linkService.goToDestination(originalDest);
+          await linkService.goToDestination(contentDest(originalDest));
           return true;
         } catch (_) {}
       }
       if (originalDest && typeof linkService?.navigateTo === 'function') {
         try {
-          await linkService.navigateTo(originalDest);
+          await linkService.navigateTo(contentDest(originalDest));
           return true;
         } catch (_) {}
       }
@@ -652,7 +1110,7 @@ Object.assign(ZoteroVim, {
       }
       if (dest && typeof linkService?.getDestinationHash === 'function' && typeof linkService?.setHash === 'function') {
         try {
-          const hash = linkService.getDestinationHash(dest);
+          const hash = linkService.getDestinationHash(contentDest(dest));
           if (hash) {
             linkService.setHash(String(hash).replace(/^#/, ''));
             return true;
@@ -661,28 +1119,37 @@ Object.assign(ZoteroVim, {
       }
       if (dest && typeof linkService?.goToDestination === 'function') {
         try {
-          await linkService.goToDestination(dest);
+          await linkService.goToDestination(contentDest(dest));
           return true;
         } catch (_) {}
       }
       if (dest && typeof linkService?.navigateTo === 'function') {
         try {
-          await linkService.navigateTo(dest);
+          await linkService.navigateTo(contentDest(dest));
           return true;
         } catch (_) {}
       }
 
-      if (this._clickNativeReaderOutlineEntry(reader, pdfWin, entry)) {
-        return true;
-      }
-
       const resolvedPageIndex = await this._resolveReaderOutlinePageIndex(entry, dest, pdfDoc);
       if (typeof resolvedPageIndex === 'number') {
-        const readerWin = reader?._iframeWindow || pdfWin;
-        const payload = Components.utils.cloneInto({ pageIndex: resolvedPageIndex }, readerWin);
-        await reader?._internalReader?.navigate?.(payload);
-        return true;
+        // A hash addresses this exact pane, even if Zotero's last-view state
+        // still points at its sibling. Avoid reader-level navigation here.
+        if (typeof linkService?.setHash === 'function') {
+          linkService.setHash('page=' + (resolvedPageIndex + 1));
+          return true;
+        }
+        const view = [reader?._internalReader?._primaryView, reader?._internalReader?._secondaryView]
+          .find(candidate => candidate?._iframeWindow === pdfWin);
+        if (typeof view?.navigate === 'function') {
+          const targetWin = reader._iframeWindow || pdfWin;
+          await view.navigate(Components.utils.cloneInto({ pageIndex: resolvedPageIndex }, targetWin));
+          return true;
+        }
       }
+      // Native sidebar links are shared between panes and can target the
+      // primary one. Only use that legacy fallback in a single-pane reader.
+      if (!reader?._internalReader?._secondaryView
+          && this._clickNativeReaderOutlineEntry(reader, pdfWin, entry)) return true;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _goToReaderOutlineEntry error: ' + e);
     }
@@ -1532,7 +1999,8 @@ Object.assign(ZoteroVim, {
       state.outlineExplorerSelected = exact.idx;
       this._renderReaderOutlineExplorer(state);
       this._clearReaderOutlineExplorerHintBuffer(state, false);
-      this._setReaderOutlineExplorerStatus(state, 'Selected ' + exact.item.hint + '  ·  Enter jump');
+      this._setReaderOutlineExplorerStatus(state,
+        'Selected ' + exact.item.hint + '  ·  / search headings  ·  Ctrl+l PDF  ·  Enter jump');
       return;
     }
 
@@ -1544,7 +2012,7 @@ Object.assign(ZoteroVim, {
     clearTimeout(state._outlineExplorerHintTimer);
     state._outlineExplorerHintTimer = null;
     if (resetStatus && state._outlineExplorerStatus) {
-      state._outlineExplorerStatus.textContent = 'j/k move  ·  l expand  ·  h collapse  ·  Enter jump  ·  Esc close';
+      state._outlineExplorerStatus.textContent = 'j/k move  ·  l expand  ·  h collapse  ·  / search headings  ·  Ctrl+l PDF  ·  Esc close';
     }
   },
 
@@ -1568,7 +2036,8 @@ Object.assign(ZoteroVim, {
     state._outlineExplorerCmdTimer = null;
     if (resetStatus && state._outlineExplorerStatus && !state.outlineExplorerHintBuffer) {
       state._outlineExplorerStatus.textContent =
-        'j/k move  ·  Ctrl+d/u fast  ·  gg/G top/bottom  ·  R/M expand/collapse all  ·  Enter jump';
+        'j/k move  ·  Ctrl+d/u fast  ·  gg/G top/bottom  ·  R/M expand/collapse all  ·  ' +
+        '/ search headings  ·  Ctrl+h/l focus  ·  Enter jump';
     }
   },
 
@@ -1588,6 +2057,9 @@ Object.assign(ZoteroVim, {
   },
 
   _setReaderOutlineAllExpanded(state, expand) {
+    if (state._outlineExplorerLoad && state.outlineExplorerTree?.length) {
+      state._outlineExplorerLoad.interacted = true;
+    }
     const walk = (nodes) => {
       for (const node of nodes || []) {
         if (node.children?.length) node.expanded = !!expand;
@@ -1599,76 +2071,6 @@ Object.assign(ZoteroVim, {
     state.outlineExplorerSelected = Math.max(0, Math.min(state.outlineExplorerSelected, (state.outlineExplorerVisible.length || 1) - 1));
     this._renderReaderOutlineExplorer(state);
     this._setReaderOutlineExplorerStatus(state, expand ? 'Expanded all' : 'Collapsed all');
-  },
-
-  _selectCurrentReaderOutlineEntry(state, pdfWin) {
-    const items = state.outlineExplorerVisible || [];
-    if (!items.length) return false;
-
-    const nativeSelected = this._findNativeCurrentOutlineSelection(state.reader, pdfWin);
-    if (nativeSelected) {
-      const byNative = this._findReaderOutlineIndexBySignature(items, nativeSelected);
-      if (byNative >= 0) {
-        state.outlineExplorerSelected = byNative;
-        this._renderReaderOutlineExplorer(state);
-        return true;
-      }
-    }
-
-    const currentPageIndex = Math.max(0, (pdfWin.PDFViewerApplication?.pdfViewer?.currentPageNumber || 1) - 1);
-    let bestIdx = -1;
-    let bestPage = -Infinity;
-    for (let i = 0; i < items.length; i++) {
-      const pageIndex = items[i].pageIndex;
-      if (typeof pageIndex !== 'number') continue;
-      if (pageIndex <= currentPageIndex && pageIndex >= bestPage) {
-        bestPage = pageIndex;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx < 0) {
-      bestIdx = items.findIndex((item) => typeof item.pageIndex === 'number');
-    }
-    if (bestIdx >= 0) {
-      state.outlineExplorerSelected = bestIdx;
-      this._renderReaderOutlineExplorer(state);
-      return true;
-    }
-    return false;
-  },
-
-  _findNativeCurrentOutlineSelection(reader, pdfWin) {
-    try {
-      const els = this._readerSidebarElements(reader, pdfWin);
-      const doc = els?.doc;
-      if (!doc) return null;
-      const root = doc.querySelector('#outlineView, [role="tree"], .outline, .outlineView');
-      if (!root) return null;
-      const anchor = root.querySelector(
-        'a.selected, .selected > a, [aria-current="true"], [aria-selected="true"], a:focus'
-      );
-      if (!anchor) return null;
-      const title = String(anchor.textContent || '').replace(/\s+/g, ' ').trim();
-      const url = String(anchor.getAttribute('href') || '');
-      const hash = url.replace(/^[^#]*#?/, '');
-      return { title, hash };
-    } catch (_) {
-      return null;
-    }
-  },
-
-  _findReaderOutlineIndexBySignature(items, sig) {
-    if (!sig) return -1;
-    const wantedTitle = String(sig.title || '').replace(/\s+/g, ' ').trim();
-    const wantedHash = String(sig.hash || '');
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const title = String(item.title || '').replace(/\s+/g, ' ').trim();
-      const hash = String(item.url || '').replace(/^[^#]*#?/, '');
-      if (wantedHash && hash && wantedHash === hash) return i;
-      if (wantedTitle && title && wantedTitle === title) return i;
-    }
-    return -1;
   },
 
   _readerSidebarDocs(reader, pdfWin) {
