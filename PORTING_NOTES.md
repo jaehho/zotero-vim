@@ -170,6 +170,58 @@ The actions are therefore visible in:
   (unchanged z keys, new leader rows) and `tools/check-reader-text.js`
   (restyle, text-annotation black, note copying, multi-pane repaint).
 
+## Ported settings, themes and tabbed preferences
+
+Ported from upstream `770d91a`, `b5c605d`, `48fc901`, `bd4f4a7`, `52ea57b`,
+`7325869`, `1c6a6ba`, `4d8f59e` and `9ee1af3`, without merging the upstream
+tree.
+
+| Feature | Where |
+|---------|-------|
+| Plugin palette (`classic`, Catppuccin Mocha/Latte, Nord, Gruvbox, Dracula, One Dark, Tokyo Night, Solarized Dark/Light, `system`, `custom`) | `content/theme.js` |
+| Theme stylesheet attached to the main window, reader chrome, PDF iframes, note editors and the settings/preferences documents | `ZV_THEME.attach()` via `ZoteroVim._attachTheme()` |
+| Keyboard-driven settings overlay (`Space p`) with vertical tabs, hint letters, `f` labels, anchored keyboard dropdowns, live theme previews and binding-draft confirmation | `content/zoteroVimSettings.js`, dialog chrome in `zoteroVimHelp.js` |
+| Tabbed native preference pane (General / Appearance / Reader / Notes / Keybindings) | `_zvInitNativeTabs()` in `prefs.js`, `data-zv-settings-page` markers in `preferences.xhtml` |
+| Theme presets, custom `#RRGGBB` editing, `Ctrl+Enter` bindings apply and binding search retained | `prefs.js`, `preferences.xhtml` |
+| PDF theme picker (`Space r t`; `f` hints Zotero's own appearance buttons, `Esc` closes) | `_openReaderThemePicker` and helpers in `zoteroVimReader.js`; action/binding in `zoteroVim.js` and `prefs.js` |
+| Theme-aware overlays/hints/status (shortcut help, palette, Spacekeys, pickers, marks, outline, translation, annotation comment, Flash, focus ring, link hints and mode/status indicators) | theme CSS variables throughout `content/*.js` |
+
+### Preserved local preferences
+
+The tabbed pane keeps every local control and its behaviour: binding search,
+the plugin-globals browser, free-form plugin commands, the Better BibTeX
+regenerate action, hint-label case, configurable leader key, count prefixes,
+Spacekeys toggle, translation/find/notes-sidebar settings, mode toggles, note
+line numbers, scroll modes, persisted marks, default highlight colour and the
+full binding table with Apply / Reset / unbind.
+
+### Adaptations
+
+- Upstream's `prefs.js` rewrite (HTML selects everywhere, `keymapLabels.js`)
+  was not imported wholesale. `prefs.js` now builds XUL menulists in the
+  native pane and HTML selects when loaded with `ZV_SETTINGS_PANE`, so the
+  settings overlay can render the same `preferences.xhtml` template without
+  duplicating the controls.
+- The local two-language `i18n.js` tables are kept. Only the new theme,
+  settings-tab and search strings were added in English and Chinese; upstream's
+  nine-language tables and localized READMEs/assets were not imported.
+- The local Spacekeys popup, picker implementations, action labels and
+  `HELP_LABELS` stay in place; they were made theme-aware instead of being
+  replaced by `keymapLabels.js`.
+- The overlay uses the local label set and omits upstream's extra
+  language/spacekeys delay controls that this build does not have.
+- No `z` binding changed. `Space p` and `Space r t` are new leader chords;
+  `Space r` custom overrides still win over the new `Space r t` default.
+
+### Added tests
+
+- `tools/check-theme-settings.js` checks palette generation, classic/system/
+  custom stylesheet output, the settings module API and that
+  `preferences.xhtml` still contains every local control and tab page.
+- `check-reader-layout`, `check-reader-outline-picker` and
+  `check-reader-focus` were updated for the intentional `Space p` binding and
+  theme-variable styling.
+
 ## Verifying
 
 ```bash

@@ -20,7 +20,7 @@ Object.assign(ZoteroVim, {
     const panel = doc.createElementNS(html, 'div');
     panel.setAttribute('style', [
       'position:fixed', 'bottom:10px', 'left:12px', 'z-index:100000',
-      'background:#242424', 'color:#fff', 'padding:8px 10px',
+      'background:var(--zv-theme-surface, #242424)', 'color:#fff', 'padding:8px 10px',
       'border:1px solid #777', 'border-radius:5px', 'font:12px/1.5 sans-serif',
       'max-width:440px', 'box-shadow:0 2px 8px #0005',
     ].join(';'));

@@ -194,6 +194,8 @@ Object.assign(ZoteroVim, {
       mainTreeExpandAll: 'Expand all collections',
       mainTreeCollapseAll: 'Collapse all collections',
       regenerateBibtexKey: 'Regenerate Better BibTeX citation key',
+      openSettings: 'Open settings',
+      openReaderThemePicker: 'Open PDF themes',
       showShortcutHelp: 'Show all plugin shortcuts',
       openCommandPalette: 'Open command palette',
     },
@@ -381,6 +383,8 @@ Object.assign(ZoteroVim, {
       mainTreeExpandAll: '展开所有分类',
       mainTreeCollapseAll: '折叠所有分类',
       regenerateBibtexKey: '重新生成 Better BibTeX 引用键',
+      openSettings: '打开设置',
+      openReaderThemePicker: '打开 PDF 主题',
       showShortcutHelp: '显示插件快捷键总览',
       openCommandPalette: '打开命令面板',
     },
@@ -702,7 +706,7 @@ Object.assign(ZoteroVim, {
   /** List commands independently of their bindings and any pending Vim key sequence. */
   _commandPaletteActions(ui) {
     const { owner, scope, sourceWin, win } = ui;
-    const actions = new Set(['showShortcutHelp']);
+    const actions = new Set(['showShortcutHelp', 'openSettings']);
     if (scope === 'noteNormal') {
       // Keep the note palette to tab actions, as upstream does; reader-only
       // commands must never appear while the note editor owns the caret.
@@ -729,6 +733,9 @@ Object.assign(ZoteroVim, {
         'toggleReaderSplitVertical', 'prevFigure', 'nextFigure', 'prevTable', 'nextTable',
         'prevHeading', 'nextHeading', 'prevBookmark', 'nextBookmark',
       ]) actions.add(action);
+      if (owner.reader?._iframeWindow?.document?.querySelector('button#appearance')) {
+        actions.add('openReaderThemePicker');
+      }
       const viewer = sourceWin.PDFViewerApplication?.pdfViewer;
       if (viewer?.pagesCount) {
         if (this.isModeEnabled('cursor')) actions.add('flashCursor');
@@ -911,17 +918,17 @@ Object.assign(ZoteroVim, {
   },
 
   /** Own the popup on its originating state so closing a reader also removes it. */
-  _openShortcutHelp(owner, win, sourceWin = null, palette = false) {
+  _openShortcutHelp(owner, win, sourceWin = null, palette = false, settings = false) {
     if (!win?.document || !owner) return;
     const previous = this._shortcutHelpForWindow(win);
-    if (previous) { previous.input.focus(); return; }
+    if (previous) { (previous.choice?.list || previous.input).focus(); return; }
     const doc = win.document;
     const zh = this._isZhLocale?.() ?? /^zh/i.test(this.getPref('language', '') || Zotero.locale || '');
     sourceWin = sourceWin || Services.focus?.focusedWindow || win;
     const sourceDoc = sourceWin.document;
     const note = sourceDoc === owner._contextNoteEditorDoc;
     const scope = owner.reader ? owner.mode : note ? 'noteNormal' : 'main';
-    const ui = { owner, win, doc, sourceWin, sourceDoc, zh, scope, palette,
+    const ui = { owner, win, doc, sourceWin, sourceDoc, zh, scope, palette, settings,
       tabID: win.Zotero_Tabs?.selectedID, focus: sourceDoc.activeElement,
       category: 'all', composing: false, focusing: false, listeners: [], timer: null,
       handledKeys: new WeakSet(),
@@ -937,8 +944,10 @@ Object.assign(ZoteroVim, {
         }
         if (!this._shortcutHelpContextCurrent(ui)) return;
       }
-      ui.rows = palette ? this._commandPaletteRows(ui)
-        : this._compactShortcutHelpRows(this._shortcutHelpRows());
+      if (!settings) {
+        ui.rows = palette ? this._commandPaletteRows(ui)
+          : this._compactShortcutHelpRows(this._shortcutHelpRows());
+      }
       const selection = sourceWin.getSelection?.();
       for (let i = 0; i < (selection?.rangeCount || 0); i++) {
         ui.ranges.push(selection.getRangeAt(i).cloneRange());
@@ -959,7 +968,8 @@ Object.assign(ZoteroVim, {
         }
       }
       owner._shortcutHelp = ui;
-      this._createShortcutHelp(ui);
+      if (settings) this._createSettings(ui);
+      else this._createShortcutHelp(ui);
       const listen = (target, type, handler) => {
         if (!target?.addEventListener) return;
         target.addEventListener(type, handler, true);
@@ -971,10 +981,17 @@ Object.assign(ZoteroVim, {
         if (!ui.overlay.contains(event.target)) this._focusShortcutHelp(ui);
       });
       listen(ui.overlay, 'wheel', event => {
-        if (!ui.list.contains(event.target)) event.preventDefault();
+        if (!(ui.choice?.list || ui.list).contains(event.target)) event.preventDefault();
       });
-      listen(win, 'deactivate', () => this._closeShortcutHelp(owner, false));
-      this._renderShortcutHelp(ui);
+      if (settings) {
+        listen(win, 'resize', () => {
+          this._clearSettingsHints(ui);
+          if (ui.choice?.dropdown) this._closeSettingsChoice(ui);
+        });
+      } else {
+        listen(win, 'deactivate', () => this._closeShortcutHelp(owner, false));
+        this._renderShortcutHelp(ui);
+      }
       this._focusShortcutHelp(ui);
       ui.timer = setTimeout(() => {
         ui.timer = null;
@@ -988,19 +1005,22 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _createShortcutHelp(ui) {
+  /** Shared dialog chrome for shortcut help, the command palette and settings. */
+  _createShortcutDialog(ui, titleText, onClose) {
     const h = tag => ui.doc.createElementNS('http://www.w3.org/1999/xhtml', tag);
     const overlay = h('div');
-    overlay.id = 'zv-shortcut-help';
+    overlay.id = ui.settings ? 'zv-settings-overlay' : 'zv-shortcut-help';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#0006;'
       + 'display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;';
     const panel = h('section');
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
-    panel.setAttribute('aria-labelledby', 'zv-shortcut-help-title');
+    panel.setAttribute('aria-labelledby', overlay.id + '-title');
     panel.style.cssText = (ui.palette ? 'width:min(640px,100%);' : 'width:min(1100px,100%);')
       + 'max-height:88vh;display:flex;flex-direction:column;'
-      + 'background:#1e1e2e;color:#cdd6f4;border:1px solid #45475a;border-radius:12px;'
+      + 'color-scheme:var(--zv-theme-scheme, normal);'
+      + 'background:var(--zv-theme-surface, #1e1e2e);color:var(--zv-theme-text, #cdd6f4);'
+      + 'border:1px solid var(--zv-theme-selected, #45475a);border-radius:12px;'
       + 'box-shadow:0 20px 70px #0006;font:13px/1.6 sans-serif;overflow:hidden;';
     const header = h('div');
     header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;'
@@ -1008,20 +1028,37 @@ Object.assign(ZoteroVim, {
     const heading = h('div');
     heading.style.cssText = 'display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 14px;';
     const title = h('h2');
-    title.id = 'zv-shortcut-help-title';
-    title.textContent = ui.palette ? (ui.zh ? '命令面板' : 'Command palette')
-      : (ui.zh ? '快捷键总览' : 'Keyboard shortcuts');
-    title.style.cssText = 'margin:0;font-size:20px;color:#cdd6f4;';
+    title.id = overlay.id + '-title';
+    title.textContent = titleText;
+    title.style.cssText = 'margin:0;font-size:20px;color:var(--zv-theme-text, #cdd6f4);';
     const subtitle = h('div');
-    subtitle.style.cssText = 'color:#a6adc8;font-size:12px;';
+    subtitle.style.cssText = 'color:var(--zv-theme-muted, #a6adc8);font-size:12px;';
     subtitle.textContent = (ui.zh ? '当前：' : 'Current: ') + this._shortcutScope(ui.scope, ui.zh);
-    heading.appendChild(title); heading.appendChild(subtitle);
+    heading.appendChild(title);
+    if (!ui.settings) heading.appendChild(subtitle);
     const close = h('button');
     close.type = 'button'; close.textContent = ui.zh ? '关闭 · Esc' : 'Close · Esc';
-    close.style.cssText = 'background:#313244;color:#cdd6f4;border:1px solid #45475a;'
+    close.style.cssText = 'background:var(--zv-theme-control, #313244);'
+      + 'color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-selected, #45475a);'
       + 'border-radius:6px;padding:5px 10px;cursor:pointer;';
-    close.addEventListener('click', () => this._closeShortcutHelp(ui.owner));
+    close.addEventListener('click', onClose);
     header.appendChild(heading); header.appendChild(close);
+    overlay.appendChild(panel);
+    overlay.addEventListener('mousedown', event => {
+      if (event.target === overlay) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    });
+    return { overlay, panel, header, close, h };
+  },
+
+  _createShortcutHelp(ui) {
+    const title = ui.palette ? (ui.zh ? '命令面板' : 'Command palette')
+      : (ui.zh ? '快捷键总览' : 'Keyboard shortcuts');
+    const { overlay, panel, header, h } = this._createShortcutDialog(ui, title,
+      () => this._closeShortcutHelp(ui.owner));
     const searchWrap = h('div');
     searchWrap.style.cssText = 'padding:0 18px 8px;flex-shrink:0;';
     const input = h('input');
@@ -1029,8 +1066,9 @@ Object.assign(ZoteroVim, {
     input.placeholder = ui.palette ? (ui.zh ? '搜索命令或按键…' : 'Search commands or keys…')
       : (ui.zh ? '搜索按键、功能或模式，例如：Space、标注、删除…' : 'Search keys, actions or modes…');
     input.setAttribute('aria-label', input.placeholder);
-    input.style.cssText = 'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;'
-      + 'border:1px solid #585b70;border-radius:7px;padding:6px 10px;font:inherit;';
+    input.style.cssText = 'width:100%;box-sizing:border-box;'
+      + 'background:var(--zv-theme-control, #313244);color:var(--zv-theme-text, #cdd6f4);'
+      + 'border:1px solid var(--zv-theme-border, #585b70);border-radius:7px;padding:6px 10px;font:inherit;';
     input.addEventListener('input', () => this._renderShortcutHelp(ui));
     input.addEventListener('compositionstart', () => { ui.composing = true; });
     input.addEventListener('compositionend', () => { ui.composing = false; });
@@ -1070,14 +1108,15 @@ Object.assign(ZoteroVim, {
       + '#zv-shortcut-help .zv-shortcut-row {'
       + 'display:grid;grid-template-columns:fit-content(44%) minmax(0,1fr);'
       + 'column-gap:8px;align-items:start;min-width:0;padding:3px 0;'
-      + 'border-bottom:1px solid #313244;}'
+      + 'border-bottom:1px solid var(--zv-theme-control, #313244);}'
       + '#zv-shortcut-help .zv-shortcut-key {'
-      + 'color:#f9e2af;font:12px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere;}'
+      + 'color:var(--zv-theme-hint-text, #f9e2af);font:12px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere;}'
       + '#zv-shortcut-help .zv-shortcut-description {min-width:0;overflow-wrap:anywhere;}'
       + '@media(max-width:760px) {'
       + '#zv-shortcut-help .zv-shortcut-grid {grid-template-columns:minmax(0,1fr);}}';
     const footer = h('div');
-    footer.style.cssText = 'padding:8px 18px;border-top:1px solid #45475a;color:#a6adc8;'
+    footer.style.cssText = 'padding:8px 18px;border-top:1px solid var(--zv-theme-selected, #45475a);'
+      + 'color:var(--zv-theme-muted, #a6adc8);'
       + 'font-size:11px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;flex-shrink:0;';
     const count = h('span'); count.setAttribute('aria-live', 'polite');
     const hint = h('span');
@@ -1089,14 +1128,6 @@ Object.assign(ZoteroVim, {
     const sections = ui.palette ? [style, header, searchWrap, list, footer]
       : [style, header, searchWrap, tabs, list, footer];
     for (const node of sections) panel.appendChild(node);
-    overlay.appendChild(panel);
-    overlay.addEventListener('mousedown', event => {
-      if (event.target === overlay) {
-        event.preventDefault();
-        event.stopPropagation();
-        this._closeShortcutHelp(ui.owner);
-      }
-    });
     ui.overlay = overlay; ui.input = input; ui.list = list; ui.count = count;
     (ui.doc.body || ui.doc.documentElement).appendChild(overlay);
   },
@@ -1125,9 +1156,10 @@ Object.assign(ZoteroVim, {
     for (const { category, button } of ui.categories) {
       const selected = category === ui.category;
       button.setAttribute('aria-pressed', String(selected));
-      button.style.cssText = 'border:1px solid #45475a;border-radius:6px;padding:3px 10px;'
-        + 'font:inherit;cursor:pointer;background:' + (selected ? '#89b4fa' : '#313244')
-        + ';color:' + (selected ? '#11111b' : '#cdd6f4') + ';';
+      button.style.cssText = 'border:1px solid var(--zv-theme-selected, #45475a);border-radius:6px;padding:3px 10px;'
+        + 'font:inherit;cursor:pointer;background:'
+        + (selected ? 'var(--zv-theme-accent, #89b4fa)' : 'var(--zv-theme-control, #313244)')
+        + ';color:' + (selected ? 'var(--zv-theme-surface, #11111b)' : 'var(--zv-theme-text, #cdd6f4)') + ';';
     }
     while (ui.list.firstChild) ui.list.removeChild(ui.list.firstChild);
     const scopes = new Map();
@@ -1142,7 +1174,7 @@ Object.assign(ZoteroVim, {
         .includes(scope) ? !this.isNoteEditorVimEnabled()
         : ['visual', 'cursor', 'insert'].includes(scope) && !this.isModeEnabled(scope);
       if (disabled) heading.textContent += ui.zh ? '（设置中已关闭）' : ' (disabled in settings)';
-      heading.style.cssText = 'font-size:12px;letter-spacing:.04em;color:#89b4fa;margin:10px 0 4px;';
+      heading.style.cssText = 'font-size:12px;letter-spacing:.04em;color:var(--zv-theme-accent, #89b4fa);margin:10px 0 4px;';
       ui.list.appendChild(heading);
       const grid = h('div');
       grid.className = 'zv-shortcut-grid';
@@ -1167,7 +1199,7 @@ Object.assign(ZoteroVim, {
       const empty = h('p');
       empty.textContent = ui.zh ? '没有匹配的快捷键，请尝试其他按键或功能名称。'
         : 'No matching shortcuts. Try another key or action name.';
-      empty.style.cssText = 'padding:24px 0;color:#a6adc8;';
+      empty.style.cssText = 'padding:24px 0;color:var(--zv-theme-muted, #a6adc8);';
       ui.list.appendChild(empty);
     }
     ui.filtered = filtered;
@@ -1221,7 +1253,7 @@ Object.assign(ZoteroVim, {
       const entry = ui.list.children[i];
       if (!entry) return;
       entry.setAttribute('aria-selected', String(entry === selected));
-      entry.style.backgroundColor = entry === selected ? '#45475a' : '';
+      entry.style.backgroundColor = entry === selected ? 'var(--zv-theme-control, #45475a)' : '';
     });
     selected?.scrollIntoView?.({ block: 'nearest' });
   },
@@ -1229,7 +1261,7 @@ Object.assign(ZoteroVim, {
   _focusShortcutHelp(ui) {
     if (ui.owner._shortcutHelp !== ui || ui.focusing) return;
     ui.focusing = true;
-    try { ui.win.focus(); ui.input.focus(); } catch (_) {}
+    try { ui.win.focus(); (ui.choice?.list || ui.input).focus(); } catch (_) {}
     ui.focusing = false;
   },
 
@@ -1246,6 +1278,10 @@ Object.assign(ZoteroVim, {
     ui.handledKeys.add(event);
     event.stopImmediatePropagation();
     if (event.isComposing || ui.composing || event.keyCode === 229) return;
+    if (ui.settings) {
+      this._onSettingsKeyDown(event, ui);
+      return;
+    }
     const key = this._keyString(event);
     if (key === 'escape') {
       event.preventDefault(); this._closeShortcutHelp(ui.owner); return;

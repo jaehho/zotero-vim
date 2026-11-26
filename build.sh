@@ -13,6 +13,8 @@ if command -v node >/dev/null 2>&1; then
   echo "Checking JS syntax and binding-table sync ..."
   node --check bootstrap.js
   node --check content/i18n.js
+  node --check content/theme.js
+  node --check content/zoteroVimSettings.js
   node --check content/zoteroVim.js
   node --check content/zoteroVimReader.js
   node --check content/zoteroVimFlash.js
@@ -48,6 +50,7 @@ if command -v node >/dev/null 2>&1; then
   node tools/check-count-digit-guard.js
   node tools/check-reader-listeners.js
   node tools/check-shortcut-help.js
+  node tools/check-theme-settings.js
 else
   echo "Warning: node not found — skipping syntax and sync checks."
 fi

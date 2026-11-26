@@ -8,6 +8,108 @@
  */
 
 Object.assign(ZoteroVim, {
+  /** Open Zotero's own appearance popup so theme changes use its normal preferences path. */
+  _openReaderThemePicker(state, reader, pdfWin) {
+    const doc = reader._iframeWindow?.document;
+    const toolbar = doc?.querySelector('button#appearance');
+    const zh = this._isZhLocale();
+    if (!pdfWin?.PDFViewerApplication || !toolbar) {
+      this._showStatus(state, zh ? '无法打开 PDF 主题浮窗' : 'PDF themes are unavailable');
+      return;
+    }
+
+    this._clearReaderThemePicker(state);
+    this._stopSmoothHoldScroll(state, pdfWin);
+    const win = reader._window || reader._iframe?.ownerDocument?.defaultView;
+    const popup = doc.querySelector('.appearance-popup');
+    state._readerThemePicker = {
+      doc, toolbar, win, popup, tabID: win?.Zotero_Tabs?.selectedID, hints: [], prefix: '',
+    };
+    if (!popup) toolbar.click();
+    this._showStatus(state, zh ? '按 f 显示主题提示 · Esc 关闭'
+      : 'f shows theme hints · Esc closes', 3000);
+  },
+
+  _syncReaderThemePicker(state) {
+    const ui = state._readerThemePicker;
+    if (!ui) return;
+    const popup = ui.doc.querySelector('.appearance-popup');
+    if (!popup || !ui.toolbar.isConnected || ui.tabID !== ui.win?.Zotero_Tabs?.selectedID
+        || state.mode !== 'normal' || (ui.popup && ui.popup !== popup)) {
+      this._clearReaderThemePicker(state);
+    } else {
+      ui.popup = popup;
+    }
+  },
+
+  _clearReaderThemePicker(state) {
+    const ui = state._readerThemePicker;
+    if (!ui) return;
+    state._readerThemePicker = null;
+    for (const { badge } of ui.hints) badge.remove();
+  },
+
+  _readerThemePickerOwnsKey(state, key) {
+    const ui = state._readerThemePicker;
+    return !!ui && (key === 'escape' || key === 'f'
+      || (ui.hints.length > 0 && /^[a-z]$/i.test(key)));
+  },
+
+  /** Label native theme buttons in place and invoke their original click handlers. */
+  _onReaderThemePickerKeyDown(event, state) {
+    const ui = state._readerThemePicker;
+    if (!ui || event.isComposing || event.keyCode === 229) return false;
+    const key = this._keyString(event);
+    if (!this._readerThemePickerOwnsKey(state, key)) return false;
+    const popup = ui.doc.querySelector('.appearance-popup');
+    if (key !== 'escape' && !popup) return false;
+    if (ui.tabID !== ui.win?.Zotero_Tabs?.selectedID) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return true;
+
+    if (key === 'escape') {
+      this._clearReaderThemePicker(state);
+      // Zotero may already have handled Escape in its outer window listener.
+      if (popup && ui.toolbar.classList.contains('active')) ui.toolbar.click();
+    } else if (key === 'f') {
+      ui.popup = popup;
+      for (const { badge } of ui.hints) badge.remove();
+      ui.prefix = '';
+      const buttons = Array.from(popup.querySelectorAll('button.theme:not(.add)'));
+      // The outer reader receives keys before our document listener. Keep
+      // native tool and Read Aloud shortcuts out of every hint position.
+      const alphabet = this._hintAlphabet().replace(/[FHLRSU]/g, '');
+      const labels = this._flashLabels(buttons.length, new Set(), alphabet);
+      ui.hints = buttons.map((button, index) => {
+        const badge = ui.doc.createElement('span');
+        badge.setAttribute('aria-hidden', 'true');
+        badge.style.cssText = 'position:absolute;inset-block-start:1px;inset-inline-start:1px;'
+          + 'pointer-events:none;padding:0 3px;'
+          + 'border-radius:3px;background:var(--zv-theme-hint, #ffd400);'
+          + 'color:var(--zv-theme-on-hint, #000);font:bold 11px/1.2 monospace;';
+        badge.textContent = labels[index];
+        button.prepend(badge);
+        return { button, badge, label: labels[index] };
+      });
+    } else {
+      const prefix = ui.prefix + key.toUpperCase();
+      const matches = ui.hints.filter(hint => hint.label.startsWith(prefix));
+      const selected = matches.find(hint => hint.label === prefix && popup.contains(hint.button));
+      if (selected) {
+        this._clearReaderThemePicker(state);
+        selected.button.click();
+        if (ui.toolbar.classList.contains('active')) ui.toolbar.click();
+      } else {
+        ui.prefix = matches.length ? prefix : '';
+        for (const { badge, label } of ui.hints) {
+          badge.hidden = !label.startsWith(ui.prefix);
+        }
+      }
+    }
+    return true;
+  },
+
   /**
    * Set native PDF page pairing in the key event's pane. Entering from single
    * page saves that pane's zoom/scroll mode; leaving restores them at the
@@ -364,20 +466,20 @@ Object.assign(ZoteroVim, {
     const modal = h('div');
     modal.style.cssText =
       'width:min(680px,90%);max-height:75vh;display:flex;flex-direction:column;' +
-      'background:#1e1e2e;color:#cdd6f4;border-radius:8px;overflow:hidden;' +
+      'background:var(--zv-theme-surface, #1e1e2e);color:var(--zv-theme-text, #cdd6f4);border-radius:8px;overflow:hidden;' +
       'box-shadow:0 16px 48px rgba(0,0,0,0.6);font:13px/1.4 sans-serif;';
     const input = h('input');
     input.type = 'text';
     input.placeholder = zh ? '搜索 PDF 目录标题…' : 'Search PDF headings…';
     input.setAttribute('aria-label', input.placeholder);
     input.style.cssText =
-      'box-sizing:border-box;width:100%;padding:12px;background:#313244;' +
-      'color:#cdd6f4;border:0;outline:none;font:inherit;flex-shrink:0;';
+      'box-sizing:border-box;width:100%;padding:12px;background:var(--zv-theme-control, #313244);' +
+      'color:var(--zv-theme-text, #cdd6f4);border:0;outline:none;font:inherit;flex-shrink:0;';
     const list = h('div');
     list.style.cssText = 'overflow:auto;min-height:0;max-height:55vh;';
     const status = h('div');
     status.style.cssText =
-      'padding:8px 12px;border-top:1px solid #313244;color:#a6adc8;font-size:11px;';
+      'padding:8px 12px;border-top:1px solid var(--zv-theme-control, #313244);color:var(--zv-theme-muted, #a6adc8);font-size:11px;';
     status.textContent = zh
       ? '输入筛选 · Ctrl+j/k 或 ↑/↓ 选择 · Enter 跳转 · Esc 返回'
       : 'Type to filter · Ctrl+j/k or ↑/↓ select · Enter jump · Esc back';
@@ -456,7 +558,7 @@ Object.assign(ZoteroVim, {
     popup.rows = [];
     if (popup.loading || popup.error || !popup.filtered.length) {
       const message = h('div');
-      message.style.cssText = 'padding:14px;color:#a6adc8;';
+      message.style.cssText = 'padding:14px;color:var(--zv-theme-muted, #a6adc8);';
       message.textContent = popup.loading ? (popup.zh ? '正在加载目录…' : 'Loading outline…')
         : popup.error || (popup.items.length ? (popup.zh ? '无匹配标题' : 'No matching headings')
           : (popup.zh ? '此 PDF 没有目录' : 'No outline available for this PDF'));
@@ -471,7 +573,7 @@ Object.assign(ZoteroVim, {
       const title = h('div');
       title.textContent = item.entry.title;
       const context = h('div');
-      context.style.cssText = 'font-size:11px;color:#a6adc8;overflow-wrap:anywhere;';
+      context.style.cssText = 'font-size:11px;color:var(--zv-theme-muted, #a6adc8);overflow-wrap:anywhere;';
       const page = typeof item.entry.pageIndex === 'number'
         ? (popup.zh ? '第 ' + (item.entry.pageIndex + 1) + ' 页' : 'p. ' + (item.entry.pageIndex + 1))
         : '';
@@ -492,8 +594,8 @@ Object.assign(ZoteroVim, {
   /** Moving selection changes styles only; a stationary mouse cannot reset it. */
   _updateReaderOutlinePickerSelection(popup) {
     popup.rows.forEach((row, index) => {
-      row.style.backgroundColor = index === popup.selected ? '#313244' : 'transparent';
-      row.style.borderLeftColor = index === popup.selected ? '#89b4fa' : 'transparent';
+      row.style.backgroundColor = index === popup.selected ? 'var(--zv-theme-control, #313244)' : 'transparent';
+      row.style.borderLeftColor = index === popup.selected ? 'var(--zv-theme-accent, #89b4fa)' : 'transparent';
     });
     const selected = popup.rows[popup.selected];
     if (selected) {
@@ -726,19 +828,19 @@ Object.assign(ZoteroVim, {
     overlay.tabIndex = -1;
     overlay.style.cssText =
       'position:fixed;top:0;left:0;bottom:0;width:320px;z-index:99998;' +
-      'background:rgba(24,24,37,0.96);color:#cdd6f4;border-right:1px solid #313244;' +
+      'background:var(--zv-theme-recessed, rgba(24,24,37,0.96));color:var(--zv-theme-text, #cdd6f4);border-right:1px solid var(--zv-theme-control, #313244);' +
       'outline:none!important;display:flex;flex-direction:column;' +
       'box-shadow:12px 0 40px rgba(0,0,0,0.35);font:13px/1.35 monospace;';
 
     const header = h('div');
-    header.style.cssText = 'padding:12px 14px;border-bottom:1px solid #313244;font-weight:bold;letter-spacing:0.04em;';
+    header.style.cssText = 'padding:12px 14px;border-bottom:1px solid var(--zv-theme-control, #313244);font-weight:bold;letter-spacing:0.04em;';
     header.textContent = 'Outline';
 
     const list = h('div');
     list.style.cssText = 'flex:1;overflow:auto;padding:8px 0;';
 
     const status = h('div');
-    status.style.cssText = 'padding:6px 12px;border-top:1px solid #313244;color:#6c7086;font-size:11px;';
+    status.style.cssText = 'padding:6px 12px;border-top:1px solid var(--zv-theme-control, #313244);color:var(--zv-theme-muted, #6c7086);font-size:11px;';
     status.textContent =
       'j/k move  ·  Ctrl+d/u fast  ·  gg/G top/bottom  ·  R/M expand/collapse all  ·  ' +
       '/ search headings  ·  Ctrl+h/l focus  ·  Enter jump';
@@ -967,7 +1069,7 @@ Object.assign(ZoteroVim, {
 
     if (state.outlineExplorerLoading) {
       const loading = h('div');
-      loading.style.cssText = 'padding:12px 14px;color:#6c7086;';
+      loading.style.cssText = 'padding:12px 14px;color:var(--zv-theme-muted, #6c7086);';
       loading.textContent = 'Loading outline...';
       list.appendChild(loading);
       return;
@@ -976,7 +1078,7 @@ Object.assign(ZoteroVim, {
     const items = state.outlineExplorerVisible || [];
     if (!items.length) {
       const empty = h('div');
-      empty.style.cssText = 'padding:12px 14px;color:#6c7086;';
+      empty.style.cssText = 'padding:12px 14px;color:var(--zv-theme-muted, #6c7086);';
       empty.textContent = 'No outline available';
       list.appendChild(empty);
       return;
@@ -989,15 +1091,15 @@ Object.assign(ZoteroVim, {
       const isSel = idx === state.outlineExplorerSelected;
       row.style.cssText =
         'display:flex;align-items:center;gap:8px;padding:6px 12px 6px ' + (12 + item.depth * 16) + 'px;' +
-        'cursor:pointer;border-left:3px solid ' + (isSel ? '#89b4fa' : 'transparent') + ';' +
-        'background:' + (isSel ? '#313244' : 'transparent') + ';';
+        'cursor:pointer;border-left:3px solid ' + (isSel ? 'var(--zv-theme-accent, #89b4fa)' : 'transparent') + ';' +
+        'background:' + (isSel ? 'var(--zv-theme-control, #313244)' : 'transparent') + ';';
 
       const twisty = h('span');
-      twisty.style.cssText = 'display:inline-block;width:10px;color:#89b4fa;flex:0 0 10px;';
+      twisty.style.cssText = 'display:inline-block;width:10px;color:var(--zv-theme-accent, #89b4fa);flex:0 0 10px;';
       twisty.textContent = hasChildren ? (item.expanded ? '▾' : '▸') : '·';
 
       const hint = h('span');
-      hint.style.cssText = 'display:inline-block;min-width:22px;color:#f9e2af;flex:0 0 auto;font-weight:bold;';
+      hint.style.cssText = 'display:inline-block;min-width:22px;color:var(--zv-theme-hint-text, #f9e2af);flex:0 0 auto;font-weight:bold;';
       hint.textContent = item.hint || '';
 
       const title = h('span');
@@ -3743,22 +3845,22 @@ Object.assign(ZoteroVim, {
     const prefix = doc.createElement('span');
     prefix.setAttribute('data-zv-hint-part', 'prefix');
     prefix.textContent = '';
-    prefix.style.cssText = 'color:#8f7d1c;';
+    prefix.style.cssText = 'color:var(--zv-theme-hint-border, #8f7d1c);';
     const rest = doc.createElement('span');
     rest.setAttribute('data-zv-hint-part', 'rest');
     rest.textContent = label;
-    rest.style.cssText = 'color:#000;font-weight:bold;';
+    rest.style.cssText = 'color:var(--zv-theme-on-hint, #000);font-weight:bold;';
     badge.appendChild(prefix);
     badge.appendChild(rest);
     badge.style.cssText =
       'position:fixed;' +
       'left:' + Math.max(0, Math.round(badgeLeft) - 2) + 'px;' +
       'top:' + Math.round(badgeTop) + 'px;' +
-      'background:#FFD400;' +
+      'background:var(--zv-theme-hint, #FFD400);' +
       'font:bold 11px/1.4 monospace;' +
       'padding:0 3px;border-radius:2px;' +
       'z-index:99999;pointer-events:none;' +
-      'border:1px solid #b8960c;' +
+      'border:1px solid var(--zv-theme-hint-border, #b8960c);' +
       'box-shadow:0 1px 3px rgba(0,0,0,.4);';
     doc.body.appendChild(badge);
     return {
@@ -4002,7 +4104,7 @@ Object.assign(ZoteroVim, {
       'top:'    + Math.round(rect.top)    + 'px;' +
       'width:2px;' +
       'height:' + Math.round(rect.height) + 'px;' +
-      'background:#ff4500;' +
+      'background:var(--zv-theme-danger, #ff4500);' +
       'z-index:99998;' +
       'pointer-events:none;' +
       'animation:zv-cursor-blink 1s step-end infinite;';
@@ -6627,13 +6729,13 @@ Object.assign(ZoteroVim, {
     overlay.tabIndex = -1;
     overlay.style.cssText =
       'position:fixed;top:0;left:0;bottom:0;width:320px;z-index:99998;' +
-      'background:rgba(24,24,37,0.96);color:#cdd6f4;border-right:1px solid #313244;' +
+      'background:var(--zv-theme-recessed, rgba(24,24,37,0.96));color:var(--zv-theme-text, #cdd6f4);border-right:1px solid var(--zv-theme-control, #313244);' +
       'display:flex;flex-direction:column;box-shadow:12px 0 40px rgba(0,0,0,0.35);' +
       'font:13px/1.35 monospace;';
 
     const header = h('div');
     header.style.cssText =
-      'padding:12px 14px;border-bottom:1px solid #313244;font-weight:bold;letter-spacing:0.04em;';
+      'padding:12px 14px;border-bottom:1px solid var(--zv-theme-control, #313244);font-weight:bold;letter-spacing:0.04em;';
     header.textContent = 'Marks';
 
     const list = h('div');
@@ -6641,7 +6743,7 @@ Object.assign(ZoteroVim, {
 
     const status = h('div');
     status.style.cssText =
-      'padding:6px 12px;border-top:1px solid #313244;color:#6c7086;font-size:11px;';
+      'padding:6px 12px;border-top:1px solid var(--zv-theme-control, #313244);color:var(--zv-theme-muted, #6c7086);font-size:11px;';
     status.textContent =
       'type a mark char to jump  ·  j/k move  ·  Enter jump  ·  d delete  ·  x delete all  ·  Esc close';
 
@@ -6665,7 +6767,7 @@ Object.assign(ZoteroVim, {
     const chars = Object.keys(state.marks).sort();
     if (chars.length === 0) {
       const empty = doc.createElementNS(H, 'div');
-      empty.style.cssText = 'padding:10px 14px;color:#6c7086;';
+      empty.style.cssText = 'padding:10px 14px;color:var(--zv-theme-muted, #6c7086);';
       empty.textContent = 'No marks — press m<x> in Normal mode to set one';
       list.appendChild(empty);
       return 0;
@@ -6734,15 +6836,15 @@ Object.assign(ZoteroVim, {
     overlay.id = 'zv-annotation-comment';
     overlay.style.cssText =
       'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);' +
-      'width:min(560px,92%);z-index:99998;background:rgba(24,24,37,0.97);' +
-      'color:#cdd6f4;border:1px solid #313244;border-radius:8px;' +
+      'width:min(560px,92%);z-index:99998;background:var(--zv-theme-recessed, rgba(24,24,37,0.97));' +
+      'color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-control, #313244);border-radius:8px;' +
       'box-shadow:0 8px 32px rgba(0,0,0,0.45);display:flex;flex-direction:column;' +
       'font:13px/1.4 sans-serif;';
 
     if (quotedText) {
       const quote = h('div');
       quote.style.cssText =
-        'padding:8px 12px;color:#6c7086;font-size:12px;white-space:nowrap;' +
+        'padding:8px 12px;color:var(--zv-theme-muted, #6c7086);font-size:12px;white-space:nowrap;' +
         'overflow:hidden;text-overflow:ellipsis;';
       quote.textContent = quotedText;
       overlay.appendChild(quote);
@@ -6753,14 +6855,14 @@ Object.assign(ZoteroVim, {
     ta.value = commentText || '';
     ta.style.cssText =
       'width:100%;box-sizing:border-box;min-height:72px;max-height:220px;' +
-      'padding:10px 12px;background:transparent;color:#cdd6f4;border:0;' +
+      'padding:10px 12px;background:transparent;color:var(--zv-theme-text, #cdd6f4);border:0;' +
       'outline:none;resize:none;font:13px/1.5 sans-serif;';
     ta.setAttribute('spellcheck', 'false');
     overlay.appendChild(ta);
 
     const hint = h('div');
     hint.style.cssText =
-      'padding:5px 12px;border-top:1px solid #313244;color:#6c7086;font-size:11px;';
+      'padding:5px 12px;border-top:1px solid var(--zv-theme-control, #313244);color:var(--zv-theme-muted, #6c7086);font-size:11px;';
     const zh = this._isZhLocale();
     hint.textContent = zh ? 'Enter 换行 · Esc 保存并关闭' : 'Enter newline · Esc save & close';
     overlay.appendChild(hint);
@@ -7635,12 +7737,12 @@ Object.assign(ZoteroVim, {
 
     const modal = h('div');
     modal.style.cssText =
-      'background:#1e1e2e;color:#cdd6f4;width:50vw;max-height:70vh;' +
+      'background:var(--zv-theme-surface, #1e1e2e);color:var(--zv-theme-text, #cdd6f4);width:50vw;max-height:70vh;' +
       'border-radius:8px;overflow:hidden;display:flex;flex-direction:column;' +
       'box-shadow:0 20px 60px rgba(0,0,0,0.8);font:13px/1.4 monospace;';
 
     const inputWrap = h('div');
-    inputWrap.style.cssText = 'padding:10px 12px;border-bottom:1px solid #313244;';
+    inputWrap.style.cssText = 'padding:10px 12px;border-bottom:1px solid var(--zv-theme-control, #313244);';
 
     const input = h('input');
     input.type = 'text';
@@ -7648,14 +7750,14 @@ Object.assign(ZoteroVim, {
       ? (zh ? '搜索图 / 表题注（标签、题注、页码）…' : 'Search figure/table captions…')
       : 'Search table of contents…';
     input.style.cssText =
-      'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;' +
+      'width:100%;box-sizing:border-box;background:var(--zv-theme-control, #313244);color:var(--zv-theme-text, #cdd6f4);' +
       'border:none;outline:none;border-radius:4px;padding:6px 10px;font:13px/1 monospace;';
 
     const results = h('div');
     results.style.cssText = 'overflow-y:auto;flex:1;max-height:55vh;';
 
     const loadingMsg = h('div');
-    loadingMsg.style.cssText = 'padding:12px;color:#6c7086';
+    loadingMsg.style.cssText = 'padding:12px;color:var(--zv-theme-muted, #6c7086)';
     loadingMsg.textContent = captions
       ? (zh ? '正在索引题注…' : 'Indexing captions…')
       : 'Loading…';
@@ -7663,7 +7765,7 @@ Object.assign(ZoteroVim, {
 
     const hintBar = h('div');
     hintBar.style.cssText =
-      'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
+      'padding:4px 12px;font-size:11px;color:var(--zv-theme-muted, #6c7086);border-top:1px solid var(--zv-theme-control, #313244);flex-shrink:0;';
     hintBar.textContent = 'Ctrl+j/k navigate  ·  Enter jump  ·  Esc close';
 
     inputWrap.appendChild(input);
@@ -7744,7 +7846,7 @@ Object.assign(ZoteroVim, {
       if (!outline || outline.length === 0) {
         while (results.firstChild) results.removeChild(results.firstChild);
         const noEl = h('div');
-        noEl.style.cssText = 'padding:12px;color:#6c7086';
+        noEl.style.cssText = 'padding:12px;color:var(--zv-theme-muted, #6c7086)';
         noEl.textContent = 'No table of contents available';
         results.appendChild(noEl);
         return;
@@ -7772,7 +7874,7 @@ Object.assign(ZoteroVim, {
       Zotero.debug('[ZoteroVim] _openTOCPicker error: ' + e);
       while (results.firstChild) results.removeChild(results.firstChild);
       const errEl = h('div');
-      errEl.style.cssText = 'padding:12px;color:#f38ba8';
+      errEl.style.cssText = 'padding:12px;color:var(--zv-theme-danger, #f38ba8)';
       errEl.textContent = captions
         ? (zh ? '未找到图表题注' : 'No figure or table captions found')
         : 'No table of contents available';
@@ -7915,7 +8017,7 @@ Object.assign(ZoteroVim, {
 
     if (items.length === 0) {
       const noEl = h('div');
-      noEl.style.cssText = 'padding:12px;color:#6c7086';
+      noEl.style.cssText = 'padding:12px;color:var(--zv-theme-muted, #6c7086)';
       noEl.textContent = 'No results';
       container.appendChild(noEl);
       return;
@@ -7929,7 +8031,7 @@ Object.assign(ZoteroVim, {
       const isSel = i === selected;
       row.style.cssText =
         'padding:4px 12px;cursor:pointer;border-left:3px solid ' +
-        (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
+        (isSel ? 'var(--zv-theme-accent, #89b4fa);background:var(--zv-theme-control, #313244);' : 'transparent;');
       row.textContent = item.display || ('  '.repeat(Math.min(item.level, 8)) + item.title);
       frag.appendChild(row);
       row.addEventListener('click', () => {

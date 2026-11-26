@@ -738,7 +738,7 @@ async function main() {
       assert.equal(key(f, value, mods).prevented, true);
       assert.equal(popup.selected, expected);
       assert.deepEqual([...popup.rows], rows);
-      assert.equal(rows.filter(row => row.style.backgroundColor === '#313244').length, 1);
+      assert.equal(rows.filter(row => row.style.backgroundColor === 'var(--zv-theme-control, #313244)').length, 1);
     }
     assert.equal(key(f, 'Tab').prevented, true);
     assert.equal(f.primary.doc.activeElement, popup.input);

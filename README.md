@@ -339,6 +339,8 @@ the caption text and the page (for example `fig 2`, `p. 7` or `table IV`).
 |-----|--------|
 | `<space>s` | Toggle single/two-page view in the focused PDF pane |
 | `<space>S` | Switch odd/even page pairing; from single-page view, open even spreads |
+| `<space>rt` | Open Zotero's PDF themes; press `f` for hint labels, `Esc` kills them |
+| `<space>p` | Open the keyboard-driven Vim Mode settings overlay |
 
 Press Space and then `s`, or Space and then `Shift+s` for uppercase `S`.
 Odd spreads pair pages **1–2, 3–4, …**; even spreads leave page **1** alone
@@ -593,6 +595,7 @@ whatever has focus:
 | `<space>yy` | Copy the selected item's citekey to the clipboard |
 | `<space>o` | Open the selected item's PDF |
 | `<space>q` | Close the active PDF tab |
+| `<space>p` | Open the keyboard-driven Vim Mode settings overlay |
 | `<space>/` | Focus Zotero's search bar |
 | `/` | Filter collections / search items in the focused library pane |
 | `<space>wh` | Focus the collection tree (left pane) |
@@ -937,7 +940,17 @@ editors keeps its Zotero behavior).
 ## Customising keybindings
 
 Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to the
-**Vim Mode** tab.
+**Vim Mode** tab. The pane is organised into **General**, **Appearance**,
+**Reader**, **Notes** and **Keybindings** tabs; the same controls open in a
+keyboard-driven overlay with `<space>p` in the library or reader
+(`Shift+J`/`Shift+K` switch tabs, `f` shows hint letters, `Tab` moves focus
+and `Esc` closes).
+
+Under **Appearance → Plugin theme** you can preview and choose Classic, a
+named palette (Catppuccin, Nord, Gruvbox, Dracula, One Dark, Tokyo Night,
+Solarized) or Follow system, and edit a Custom palette with `#RRGGBB` colours.
+The chosen palette applies immediately to Vim Mode overlays, pickers, hints
+and the mode/status indicator; native Zotero and PDF colours are left alone.
 
 - Every row in the **Keybindings** table maps a *mode + key sequence* to an
   *action*.

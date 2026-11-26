@@ -119,12 +119,14 @@ var ZoteroVim = {
     'normal::':       'openCommandPalette',
     // Normal mode — space-chord bindings (delegate to main window)
     'normal:  ':   'fuzzyTOC',            // <leader><space> — fuzzy TOC (reader)
+    'normal: p':   'openSettings',        // <leader>p — settings overlay
     'normal: /':   'showShortcutHelp',    // <leader>/ — all plugin shortcuts
     'normal: e':   'toggleReaderSidebarOutline',
     'normal: -':   'toggleReaderSplitHorizontal',
     'normal: |':   'toggleReaderSplitVertical',
     'normal: s':   'toggleReaderSpread',
     'normal: S':   'toggleReaderSpreadParity',
+    'normal: rt':  'openReaderThemePicker', // <leader>rt — PDF themes
     'normal: rn':  'toggleReaderNotesSidebar',
     'normal: ff':  'mainFuzzyAll',
     'normal: fb':  'mainFuzzyCollection',
@@ -262,6 +264,7 @@ var ZoteroVim = {
     'main: yy':   'mainYankCitekey',      // <space>yy  — copy citekey of selected item
     'main: o':    'mainOpenPDF',          // <space>o   — open selected item's PDF
     'main: q':    'mainClosePDF',         // <space>q   — close active PDF tab
+    'main: p':    'openSettings',         // <space>p   — settings overlay
     'main: /':    'showShortcutHelp',     // <space>/   — all plugin shortcuts
     'main::':     'openCommandPalette',   // :         — searchable command palette
     'main:/':     'mainSearch',           // /         — search the focused library pane
@@ -345,6 +348,7 @@ var ZoteroVim = {
     this._lastSelectionParams = null;
     for (const win of this._windows) { this._removeFromWindow(win); }
     this._windows.clear();
+    if (typeof ZV_THEME !== 'undefined') ZV_THEME.shutdown();
     Zotero.debug('[ZoteroVim] Shut down');
   },
 
@@ -374,6 +378,11 @@ var ZoteroVim = {
     if (s) { try { s.cleanup(); } catch (_) {} this._mainWindowState.delete(win); }
   },
 
+  /** Install the active plugin palette in a chrome or content document. */
+  _attachTheme(doc) {
+    if (typeof ZV_THEME !== 'undefined') ZV_THEME.attach(doc);
+  },
+
   // ── Preferences ──────────────────────────────────────────────────────────
 
   _registerPrefsPane() {
@@ -388,7 +397,8 @@ var ZoteroVim = {
       id:       'zotero-vim-plus-prefs',
       pluginID: this.id,
       src:      this.rootURI + 'content/preferences.xhtml',
-      scripts:  [this.rootURI + 'content/i18n.js', this.rootURI + 'content/prefs.js'],
+      scripts:  [this.rootURI + 'content/i18n.js', this.rootURI + 'content/theme.js',
+        this.rootURI + 'content/prefs.js'],
       label:    'Vim Mode',
       image:    this.rootURI + 'icons/vim.svg',
     });
@@ -469,6 +479,7 @@ var ZoteroVim = {
         // Keep an existing custom Space r action immediately executable.
         if (typeof saved['normal: r'] === 'string' && saved['normal: r']) {
           delete bindings['normal: rn'];
+          delete bindings['normal: rt'];
         }
         if (typeof saved['main: r'] === 'string' && saved['main: r']) {
           delete bindings['main: rn'];
@@ -635,6 +646,8 @@ var ZoteroVim = {
     focusReaderSplitUp: 'Focus upper pane',
     focusReaderSplitDown: 'Focus lower pane',
     regenerateBibtexKey: 'Better BibTeX: regenerate key',
+    openSettings: 'Settings',
+    openReaderThemePicker: 'PDF themes',
     showShortcutHelp: 'Shortcut reference',
     // Annotation palette (<leader>a…)
     highlightYellow: 'Highlight — yellow',
@@ -715,7 +728,7 @@ var ZoteroVim = {
       el.id = 'zv-spacekeys';
       el.style.cssText =
         'position:fixed;left:12px;bottom:12px;z-index:99998;' +
-        'background:rgba(30,30,46,0.96);color:#cdd6f4;border:1px solid #45475a;' +
+        'background:var(--zv-theme-surface, rgba(30,30,46,0.96));color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-selected, #45475a);' +
         'border-radius:6px;padding:6px 10px;font:12px/1.5 monospace;max-width:48vw;' +
         'box-shadow:0 8px 24px rgba(0,0,0,0.5);pointer-events:none;';
       (doc.body || doc.documentElement).appendChild(el);
@@ -724,7 +737,7 @@ var ZoteroVim = {
     while (el.firstChild) el.removeChild(el.firstChild);
 
     const header = doc.createElementNS(H, 'div');
-    header.style.cssText = 'color:#89b4fa;font-weight:bold;margin-bottom:4px;';
+    header.style.cssText = 'color:var(--zv-theme-accent, #89b4fa);font-weight:bold;margin-bottom:4px;';
     header.textContent = buffer.replace(/ /g, '␣');
     el.appendChild(header);
 
@@ -733,16 +746,16 @@ var ZoteroVim = {
       'display:grid;grid-template-columns:max-content 1fr;column-gap:12px;row-gap:1px;align-items:baseline;';
     for (const r of rows) {
       const kc = doc.createElementNS(H, 'div');
-      kc.style.cssText = 'color:#f9e2af;font-weight:bold;white-space:nowrap;';
+      kc.style.cssText = 'color:var(--zv-theme-hint-text, #f9e2af);font-weight:bold;white-space:nowrap;';
       kc.textContent = r.rest.charAt(0) === ' ' ? 'space' : r.rest.charAt(0);
       if (r.rest.length > 1) {
         const more = doc.createElementNS(H, 'span');
-        more.style.cssText = 'color:#6c7086;font-weight:normal;';
+        more.style.cssText = 'color:var(--zv-theme-muted, #6c7086);font-weight:normal;';
         more.textContent = r.rest.slice(1);
         kc.appendChild(more);
       }
       const lc = doc.createElementNS(H, 'div');
-      lc.style.cssText = 'color:#cdd6f4;';
+      lc.style.cssText = 'color:var(--zv-theme-text, #cdd6f4);';
       lc.textContent = r.label;
       grid.appendChild(kc);
       grid.appendChild(lc);
@@ -1095,7 +1108,9 @@ var ZoteroVim = {
     this._loadPersistedMarks(state, reader);
 
     const outerDoc = reader._iframeWindow?.document;
+    this._attachTheme(reader._window?.document || reader._iframe?.ownerDocument);
     if (outerDoc) {
+      this._attachTheme(outerDoc);
       state.indicatorEl = this._createModeIndicator(outerDoc);
     }
 
@@ -1156,6 +1171,7 @@ var ZoteroVim = {
     }
 
     state.cleanup = () => {
+      this._clearReaderThemePicker(state);
       this._closeShortcutHelp?.(state, false);
       this._closeReaderFlash?.(state, false);
       // Cancel any insert session that is still resolving an annotation item.
@@ -1350,6 +1366,7 @@ var ZoteroVim = {
   _syncReaderPdfViewListeners(reader, state) {
     if (!state?._pdfViewHandlers) return;
     this._syncShortcutHelp?.(state);
+    this._syncReaderThemePicker(state);
     if (state._readerFlash && !this._readerFlashCurrent(state)) {
       this._closeReaderFlash(state, false);
     }
@@ -1664,11 +1681,12 @@ var ZoteroVim = {
     el.id = 'zotero-vim-mode-indicator';
     el.setAttribute('style', [
       'position:fixed', 'bottom:10px', 'right:14px', 'z-index:9999',
-      'font:bold 12px/1.4 monospace', 'color:#fff',
-      'background:rgba(0,0,0,0.65)', 'padding:2px 8px',
+      'font:600 11px/1.5 monospace', 'color:var(--zv-theme-text, #edf0f5)',
+      'background:var(--zv-theme-surface, #23262d)', 'padding:2px 8px',
+      'border:1px solid var(--zv-theme-border, #49515e)', 'border-inline-start-width:3px',
+      'border-radius:6px', 'box-shadow:0 1px 4px #0003',
       'max-width:calc(100% - 28px)', 'box-sizing:border-box', 'overflow-wrap:anywhere',
-      'border-radius:3px', 'pointer-events:none',
-      'display:none', 'user-select:none',
+      'pointer-events:none', 'display:none', 'user-select:none',
     ].join(';'));
     doc.body?.appendChild(el);
     return el;
@@ -1678,6 +1696,7 @@ var ZoteroVim = {
   _injectSelectionCSS(pdfWin) {
     try {
       const doc = pdfWin.document;
+      this._attachTheme(doc);
       if (doc.getElementById('zv-sel-css')) return;
       const s = doc.createElement('style');
       s.id = 'zv-sel-css';
@@ -1686,9 +1705,9 @@ var ZoteroVim = {
         '.textLayer { user-select: text !important; -moz-user-select: text !important; }',
         '.textLayer span { user-select: text !important; cursor: text !important; }',
         // Use the same colors for native selection and the Flash preview.
-        ':root { --zv-selection-rgb: 0, 140, 255; --zv-selection-opacity: 0.6; }',
+        ':root { --zv-selection-rgb: var(--zv-theme-selection-rgb, 0, 140, 255); --zv-selection-opacity: var(--zv-theme-selection-opacity, 0.6); }',
         '@media (prefers-color-scheme: dark) {',
-        '  :root { --zv-selection-rgb: 255, 180, 0; --zv-selection-opacity: 0.75; }',
+        '  :root { --zv-selection-rgb: var(--zv-theme-selection-rgb, 255, 180, 0); --zv-selection-opacity: var(--zv-theme-selection-opacity, 0.75); }',
         '}',
         '.textLayer ::selection {',
         '  background-color: rgba(var(--zv-selection-rgb), var(--zv-selection-opacity)) !important;',
@@ -1706,8 +1725,8 @@ var ZoteroVim = {
         '.page[data-zv-jump-cue]::before {',
         '  content: ""; display: block; position: absolute; inset: var(--zv-jump-cue-inset);',
         '  pointer-events: none; z-index: 8; border-radius: 7px;',
-        '  background: rgba(68, 196, 185, 0.08); outline: 2px solid #208d86; outline-offset: 4px;',
-        '  box-shadow: 0 0 0 6px rgba(247, 255, 254, 0.78), 0 0 15px rgba(26, 119, 114, 0.25);',
+        '  background: var(--zv-theme-accent-faint, rgba(68, 196, 185, 0.08)); outline: 2px solid var(--zv-theme-accent, #208d86); outline-offset: 4px;',
+        '  box-shadow: 0 0 0 6px var(--zv-theme-control, rgba(247, 255, 254, 0.78)), 0 0 15px var(--zv-theme-accent-tint, rgba(26, 119, 114, 0.25));',
         '  animation: zv-jump-cue-fade 1.4s ease-out both;',
         '}',
         '@keyframes zv-jump-cue-fade { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }',
@@ -1726,19 +1745,30 @@ var ZoteroVim = {
     }
   },
 
+  _setIndicatorTone(el, role) {
+    const fallback = {
+      accent: '#a7c3ed', hint: '#e5c58e', success: '#a6c9b6',
+      danger: '#efaeb4', border: '#49515e',
+    };
+    el.style.borderInlineStartColor = 'var(--zv-theme-' + role + ', ' + fallback[role] + ')';
+  },
+
+  _statusIndicatorTone(message) {
+    if (message.startsWith('✗')) return 'danger';
+    if (message.startsWith('✓') || message.startsWith('-- NOTE INSERT')) return 'success';
+    if (message.startsWith('-- NOTE NORMAL')) return 'border';
+    return 'accent';
+  },
+
   /** Briefly flash a message in the mode indicator (for visible debugging). */
   _showStatus(state, msg, ms = 2000) {
     if (!state.indicatorEl) return;
     const el = state.indicatorEl;
     el.style.display = 'block';
     el.textContent = msg;
-    el.style.fontWeight = 'bold';
+    el.style.fontWeight = '600';
     state._statusActive = true;
-    el.style.background =
-      msg.startsWith('✓') ? 'rgba(50,150,50,0.9)'    :  // green  — success
-      msg.startsWith('→') ? 'rgba(60,100,180,0.9)'   :  // blue   — info/navigation
-      msg.startsWith('▶') ? 'rgba(60,100,180,0.9)'   :  // blue   — action in progress
-                            'rgba(180,40,40,0.9)';       // red    — error (✗ / other)
+    this._setIndicatorTone(el, this._statusIndicatorTone(msg));
     clearTimeout(state._statusTimer);
     state._statusTimer = setTimeout(() => {
       state._statusActive = false;
@@ -1837,7 +1867,7 @@ var ZoteroVim = {
       }
       state.indicatorEl.style.display = 'block';
       state.indicatorEl.textContent = progress;
-      state.indicatorEl.style.background = 'rgba(0,0,0,0.42)';
+      this._setIndicatorTone(state.indicatorEl, 'border');
       state.indicatorEl.style.fontWeight = 'normal';
       return;
     }
@@ -1849,11 +1879,9 @@ var ZoteroVim = {
       + (visual ? '  ·  ' + visual : '')
       + (progress ? '  ·  ' + progress : '');
     if (state.indicatorEl.textContent !== label) state.indicatorEl.textContent = label;
-    state.indicatorEl.style.fontWeight = 'bold';
-    state.indicatorEl.style.background =
-      mode === 'visual' ? 'rgba(80,120,200,0.85)' :
-      mode === 'cursor' ? 'rgba(180,120,40,0.9)'  :
-      mode === 'insert' ? 'rgba(50,150,80,0.85)'  : 'rgba(0,0,0,0.65)';
+    state.indicatorEl.style.fontWeight = '600';
+    const tone = { visual: 'accent', cursor: 'hint', insert: 'success' };
+    this._setIndicatorTone(state.indicatorEl, tone[mode] || 'border');
   },
 
   _readerProgressText(state) {
@@ -2089,6 +2117,7 @@ var ZoteroVim = {
     if (state._readerLinkHints) {
       if (this._onReaderLinkHintKeyDown(event, state, pdfWin)) return;
     }
+    if (this._onReaderThemePickerKeyDown(event, state)) return;
 
     if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) {
       if (this._onReaderOutlineExplorerKeyDown(event, reader, state, pdfWin)) {
@@ -2534,6 +2563,7 @@ var ZoteroVim = {
         || state.reader?._iframe?.ownerDocument?.defaultView)) return true;
     if (state._outlinePicker && (!pdfWin || state._outlinePicker.pdfWin === pdfWin)) return true;
     if (state._readerFlash && (!pdfWin || state._readerFlash.pdfWin === pdfWin)) return true;
+    if (this._readerThemePickerOwnsKey(state, keyStr)) return true;
     if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) return true;
     if (state._translationPopup) return true;
     if (state.mode === 'insert') {
@@ -2605,6 +2635,12 @@ var ZoteroVim = {
     try {
       state._readerJumpRequest = null;
       Zotero.debug('[ZoteroVim] Action: ' + action + ' (mode:' + state.mode + ', count:' + count + ')');
+
+      if (action === 'openSettings') {
+        this._openSettings(state,
+          reader._window || reader._iframe?.ownerDocument?.defaultView, pdfWin);
+        return;
+      }
 
       if (action === 'showShortcutHelp') {
         this._openShortcutHelp(state,
@@ -2991,6 +3027,8 @@ var ZoteroVim = {
           this._toggleReaderSplit(state, reader, 'horizontal'); break;
         case 'toggleReaderSplitVertical':
           this._toggleReaderSplit(state, reader, 'vertical'); break;
+        case 'openReaderThemePicker':
+          this._openReaderThemePicker(state, reader, pdfWin); break;
         case 'toggleReaderSpread':
           this._setReaderSpreadMode(state, reader, pdfWin, 'toggle'); break;
         case 'toggleReaderSpreadParity':

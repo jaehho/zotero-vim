@@ -17,13 +17,15 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     Push-Location $Root
     try {
         foreach ($source in @(
-            'bootstrap.js', 'content/i18n.js', 'content/zoteroVim.js',
+            'bootstrap.js', 'content/i18n.js', 'content/theme.js',
+            'content/zoteroVimSettings.js', 'content/zoteroVim.js',
             'content/zoteroVimReader.js', 'content/zoteroVimLinks.js',
             'content/zoteroVimFlash.js',
             'content/zoteroVimMain.js',
             'content/zoteroVimFocus.js',
             'content/zoteroVimSearch.js',
             'content/zoteroVimLibrary.js',
+            'content/zoteroVimHelp.js',
             'content/zoteroVimNoteDiagnostics.js', 'content/prefs.js'
         )) {
             node --check $source
@@ -45,7 +47,8 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'tools/check-note-editing.js', 'tools/check-note-line-numbers.js',
             'tools/check-note-advanced.js',
             'tools/check-insert-mode-shifts.js',
-            'tools/check-count-digit-guard.js', 'tools/check-reader-listeners.js'
+            'tools/check-count-digit-guard.js', 'tools/check-reader-listeners.js',
+            'tools/check-theme-settings.js'
         )) {
             node $check
             if ($LASTEXITCODE -ne 0) { throw "Regression check failed: $check" }
