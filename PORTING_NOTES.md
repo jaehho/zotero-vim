@@ -222,6 +222,42 @@ full binding table with Apply / Reset / unbind.
   `check-reader-focus` were updated for the intentional `Space p` binding and
   theme-variable styling.
 
+## Ported notes layout and keyboard focus
+
+Ported from upstream `972afea`, without merging the upstream tree.
+
+| Feature | Where |
+|---------|-------|
+| Two-scope notes dialog (current item / all notes) with scope buttons, parent labels and per-scope selection/scroll memory | `_openMainNotesLayout`, `_refreshMainNotesLayout`, `_mainNotesSwitchSection` in `zoteroVimMain.js` |
+| Real DOM focus routing: list and preview panes are focusable, pane headers show the active keyboard focus, `Tab`/`Shift+Tab` cycle dialog stops, buttons keep native activation | `_mainNotesSetFocusPane`, `_onMainNotesKeyDown` |
+| Dialogs close with `Escape`/backdrop and restore the previously focused element; preview scrolls independently | `_closeMainNotesLayout`, `_mainNotesScrollPreview` |
+| Re-entrancy guard for note creation; create buttons reflect the selected note's parent and current item | `_mainNotesCreateAndOpen`, `_refreshMainNotesLayout` |
+| Reader-aware current item, parent resolution for sibling notes, multi-character hint widths and `n` reserved for creating notes | `_getMainCurrentBaseItem`, `_getMainNotesParentItem`, `_buildMainNotesHints`, `_notesLayoutHintAlphabet` |
+
+### Preserved local notes behavior
+
+The note Vim editor (Normal/Insert/Visual), line numbers, native input
+routing, note-input guards, standalone note tab routing, Omnisearch overlay
+integration and the `Space r n` reader notes sidebar toggle are untouched.
+The local machine-note filter, plain-text extraction, status messages and
+note-open targets are kept.
+
+### Adaptations
+
+- The local two-column implementation was replaced in place; no upstream
+  module, settings, theme or documentation files were imported.
+- Hard-coded overlay colours were replaced with the existing
+  `--zv-theme-*` variables now that `theme.js` is available.
+- The hint alphabet now excludes `n` (reserved for creating a note) and
+  grows to multi-character hints when there are more notes than letters.
+
+### Added tests
+
+- `tools/check-note-layout.js` covers hint width/alphabet, list and preview
+  rendering, per-scope selection/scroll memory, pane focus, reader-aware
+  current item, key routing (scope, create, open, hint, focus, scroll) and
+  Tab cycling with native button activation.
+
 ## Verifying
 
 ```bash

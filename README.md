@@ -250,8 +250,11 @@ tab picker.
 
 #### Notes layout overlay
 
-Left side shows note entries (title only), grouped into Current item notes and All notes.
-Right side shows preview content of the currently selected note.
+The left pane lists notes and the right pane previews the selected note. The
+scope buttons at the top switch between notes under the **current item** and
+**all notes in the library**; the all-notes list also shows each note's parent
+item. The list and preview panes take real keyboard focus, and `Tab` /
+`Shift+Tab` cycle through the scope and new-note buttons.
 If the current tab is a PDF reader, opening a note from this overlay will
 prefer Zotero's right-side note editor so you can read and edit side by side.
 
@@ -259,16 +262,16 @@ prefer Zotero's right-side note editor so you can read and edit side by side.
 |-----|--------|
 | `j` / `k` | Move note focus down / up |
 | `Ctrl+d` / `Ctrl+u` | Fast move down / up in note list |
-| `Ctrl+j` / `Ctrl+k` | Switch between current-item notes and all-notes sections in the left list |
+| `Ctrl+j` / `Ctrl+k` | Switch scope to all-notes / current-item |
 | `Ctrl+l` | Move focus to right preview pane |
 | `Ctrl+h` | Move focus back to left note list |
 | `n` | Create a new child note under the selected note's parent item and open in right-side note editor |
 | `Shift+N` | Create a new child note under current selected item and open in a new note tab |
 | `gg` / `G` | Jump to first / last note in overlay |
-| Hint letters | Quick focus by hint label (single or double key) |
+| Hint letters | Select a note by hint label (single- or multi-key) |
 | `Enter` | Open selected note in right-side note editor (reader tabs preferred) |
 | `Shift+Enter` | Open selected note in a new note tab |
-| `Escape` | Close notes layout overlay |
+| `Escape` | Close notes layout overlay and restore the previous focus |
 
 #### Outline explorer
 

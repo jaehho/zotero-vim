@@ -46,6 +46,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'tools/check-note-diagnostics.js',
             'tools/check-note-editing.js', 'tools/check-note-line-numbers.js',
             'tools/check-note-advanced.js',
+            'tools/check-note-layout.js',
             'tools/check-insert-mode-shifts.js',
             'tools/check-count-digit-guard.js', 'tools/check-reader-listeners.js',
             'tools/check-theme-settings.js'
