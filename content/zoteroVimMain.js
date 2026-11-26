@@ -105,6 +105,7 @@ Object.assign(ZoteroVim, {
     this._initNoteDiagnostics?.(win, mainWinState);
 
     const readerScanHandler = () => {
+      this._syncShortcutHelp?.(mainWinState);
       this._rescanSelectedReader(win);
       this._syncMainContextNoteListener(win, mainWinState);
     };
@@ -126,11 +127,14 @@ Object.assign(ZoteroVim, {
     // shortcuts such as Ctrl+j).  _onPickerKeyDown guards re-entrancy with
     // the _zvPickerHandled flag.
     const pickerWindowKeyHandler = (e) => {
+      const help = this._shortcutHelpForWindow?.(win);
+      if (help) { this._onShortcutHelpKeyDown(e, help); return; }
       if (mainWinState.pickerOpen) this._onPickerKeyDown(e, win, mainWinState);
     };
     win.addEventListener('keydown', pickerWindowKeyHandler, true);
 
     mainWinState.cleanup = () => {
+      this._closeShortcutHelp?.(mainWinState, false);
       this._cancelLibrarySearch?.(mainWinState);
       win.clearInterval(readerScanTimer);
       this._clearNoteDiagnostics?.(mainWinState);
@@ -150,6 +154,8 @@ Object.assign(ZoteroVim, {
   },
 
   _onMainKeyDown(e, win, winState) {
+    const help = this._shortcutHelpForWindow?.(win);
+    if (help) { this._onShortcutHelpKeyDown(e, help); return; }
     if (e._zvNoteEditorCommand) return;
     // When picker is open, delegate to _onPickerKeyDown.  Nav keys get full
     // preventDefault+stopPropagation; regular keys only get stopPropagation
@@ -415,7 +421,18 @@ Object.assign(ZoteroVim, {
     return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true;
   },
 
-  _executeMainAction(action, win, winState, count) {
+  _executeMainAction(action, win, winState, count, libraryPanel = null) {
+    this._cancelWindowSpacekeys?.(win);
+    if (action === 'showShortcutHelp') {
+      this._openShortcutHelp(winState, win);
+      return;
+    }
+    if (action === 'openCommandPalette') {
+      const noteWin = winState._contextNoteEditorWin;
+      const source = noteWin && Services.focus?.focusedWindow === noteWin ? noteWin : win;
+      this._openShortcutHelp(winState, win, source, true);
+      return;
+    }
     if (action === 'mainPrevTab' || action === 'mainNextTab') {
       const now = Date.now();
       if (winState._lastDedupedAction === action && now - (winState._lastDedupedActionTS || 0) < 220) {
@@ -470,7 +487,7 @@ Object.assign(ZoteroVim, {
       case 'mainPrevTab':          this._mainCycleTab(win, -1);                        break;
       case 'mainNextTab':          this._mainCycleTab(win, +1);                        break;
       case 'mainFocusSearch':      this._mainFocusSearch(win);                         break;
-      case 'mainSearch':           this._mainOpenSearch(win, winState);                break;
+      case 'mainSearch':           this._mainOpenSearch(win, winState, libraryPanel);  break;
       case 'mainNavDown':          this._mainNavigate(win, winState, +1, count);       break;
       case 'mainNavUp':            this._mainNavigate(win, winState, -1, count);       break;
       case 'mainTreeToggle':       this._mainTreeToggle(win, winState);                break;
@@ -1129,6 +1146,8 @@ Object.assign(ZoteroVim, {
   },
 
   _handleMainContextNoteKeyDown(event, win, winState) {
+    const help = this._shortcutHelpForWindow?.(win);
+    if (help) { this._onShortcutHelpKeyDown(event, help); return; }
     if (winState._contextNoteSearchUI) {
       this._noteSearchKeyDown(event, win, winState);
       return;
@@ -1204,6 +1223,17 @@ Object.assign(ZoteroVim, {
 
     if (mode === 'visual' || mode === 'visual-line') {
       this._handleNoteVisualKey(event, keyStr, win, winState);
+      return;
+    }
+
+    if (keyStr === ':' && !winState._contextNoteKeyBuffer
+        && !winState._contextNoteMainBuffer) {
+      this._clearMainContextNoteKeyState(winState);
+      const doc = event.target?.ownerDocument;
+      if (doc && doc === winState._contextNoteEditorDoc
+          && !event.repeat && !event.isComposing && event.keyCode !== 229) {
+        this._openShortcutHelp(winState, win, doc.defaultView, true);
+      }
       return;
     }
 

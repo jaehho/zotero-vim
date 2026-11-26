@@ -328,10 +328,12 @@ async function test(name, run) {
     assert.equal(f.cv.selectedID, 'C2');
     assert.equal(f.doc.activeElement, f.collectionTree);
   });
-  await test('Space / and reader / retain separate bindings', f => {
-    assert.equal(f.z.getBindings()['main: /'], 'mainFocusSearch');
+  await test('Space / opens help while bare / keeps library search', f => {
+    assert.equal(f.z.getBindings()['main: /'], 'showShortcutHelp');
     assert.equal(f.z.getBindings()['normal:/'], 'openSearch');
+    assert.equal(f.z.getBindings()['normal: /'], 'showShortcutHelp');
     assert.equal(f.z.getBindings()['main:/'], 'mainSearch');
+    assert.equal(f.z.getBindings()['main::'], 'openCommandPalette');
   });
   console.log('Library search: ' + cases + ' checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

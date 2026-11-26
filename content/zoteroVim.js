@@ -112,8 +112,10 @@ var ZoteroVim = {
     'normal:ctrl+k':  'focusReaderSplitUp',
     'normal:ctrl+l':  'focusReaderSplitRight',
     'normal:escape':  'clearSearch',
+    'normal::':       'openCommandPalette',
     // Normal mode — space-chord bindings (delegate to main window)
     'normal:  ':   'fuzzyTOC',            // <leader><space> — fuzzy TOC (reader)
+    'normal: /':   'showShortcutHelp',    // <leader>/ — all plugin shortcuts
     'normal: e':   'toggleReaderSidebarOutline',
     'normal: -':   'toggleReaderSplitHorizontal',
     'normal: |':   'toggleReaderSplitVertical',
@@ -204,7 +206,8 @@ var ZoteroVim = {
     'main: yy':   'mainYankCitekey',      // <space>yy  — copy citekey of selected item
     'main: o':    'mainOpenPDF',          // <space>o   — open selected item's PDF
     'main: q':    'mainClosePDF',         // <space>q   — close active PDF tab
-    'main: /':    'mainFocusSearch',      // <space>/   — focus Zotero search bar
+    'main: /':    'showShortcutHelp',     // <space>/   — all plugin shortcuts
+    'main::':     'openCommandPalette',   // :         — searchable command palette
     'main:/':     'mainSearch',           // /         — search the focused library pane
     'main: wh':   'mainFocusLeft',        // <space>wh  — focus collection tree
     'main: wl':   'mainFocusRight',       // <space>wl  — focus detail pane
@@ -269,6 +272,7 @@ var ZoteroVim = {
     this.id = id;
     this.version = version;
     this.rootURI = rootURI;
+    this._migrateShortcutHelpBinding?.();
     this._registerPrefsPane();
     this._registerReaderListeners();
     Zotero.debug('[ZoteroVim] Initialized v' + version + ' on Zotero ' + (Zotero.version || '?'));
@@ -566,6 +570,7 @@ var ZoteroVim = {
     focusReaderSplitUp: 'Focus upper pane',
     focusReaderSplitDown: 'Focus lower pane',
     regenerateBibtexKey: 'Better BibTeX: regenerate key',
+    showShortcutHelp: 'Shortcut reference',
   },
 
   _spacekeysLabel(action) {
@@ -1063,6 +1068,7 @@ var ZoteroVim = {
     }
 
     state.cleanup = () => {
+      this._closeShortcutHelp?.(state, false);
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
       this._clearReaderFocusCue?.(state);
@@ -1228,6 +1234,8 @@ var ZoteroVim = {
         Zotero.debug('[ZoteroVim] _forwardReaderKey: no state for ' + reader._instanceID);
         return;
       }
+      const help = this._shortcutHelpForWindow?.(win);
+      if (help) { this._onShortcutHelpKeyDown(e, help); return; }
       const pdfWin = state.activePdfWin || this._activeReaderPdfWin(reader) || state.pdfWin;
       // A real editable (native or shadow-DOM, e.g. the review board) has
       // focus — leave the keystroke alone; do not steal focus to the PDF iframe.
@@ -1251,6 +1259,7 @@ var ZoteroVim = {
 
   _syncReaderPdfViewListeners(reader, state) {
     if (!state?._pdfViewHandlers) return;
+    this._syncShortcutHelp?.(state);
     if (state._readerLinkHints && !this._readerLinkHintsCurrent(state, state._readerLinkHints)) {
       this._closeReaderLinkHints?.(state);
     }
@@ -1473,6 +1482,8 @@ var ZoteroVim = {
         const orig = view._textAnnotationFocused;
         const wrapperFn = function () {
           try {
+            if (zv._shortcutHelpForWindow?.(reader._window
+                || reader._iframe?.ownerDocument?.defaultView)) return true;
             if (state._translationPopup?.pdfWin === view._iframeWindow) return true;
             if (state._outlinePicker?.pdfWin === view._iframeWindow
                 || zv._readerOutlineExplorerFocused(state, view._iframeWindow)) return true;
@@ -1873,6 +1884,9 @@ var ZoteroVim = {
   },
 
   _onKeyDown(event, reader, state, pdfWin) {
+    const help = this._shortcutHelpForWindow?.(reader?._window
+      || reader?._iframe?.ownerDocument?.defaultView);
+    if (help) { this._onShortcutHelpKeyDown(event, help); return; }
     state.activePdfWin = pdfWin || state.activePdfWin;
 
     // TOC fuzzy picker: intercept navigation keys even while its input has
@@ -2352,6 +2366,8 @@ var ZoteroVim = {
    */
   _readerConsumesKey(state, keyStr, pdfWin = null) {
     if (!keyStr) return false;
+    if (this._shortcutHelpForWindow?.(state.reader?._window
+        || state.reader?._iframe?.ownerDocument?.defaultView)) return true;
     if (state._outlinePicker && (!pdfWin || state._outlinePicker.pdfWin === pdfWin)) return true;
     if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) return true;
     if (state._translationPopup) return true;
@@ -2415,6 +2431,20 @@ var ZoteroVim = {
     try {
       state._readerJumpRequest = null;
       Zotero.debug('[ZoteroVim] Action: ' + action + ' (mode:' + state.mode + ', count:' + count + ')');
+
+      if (action === 'showShortcutHelp') {
+        this._openShortcutHelp(state,
+          reader._window || reader._iframe?.ownerDocument?.defaultView, pdfWin);
+        return;
+      }
+
+      if (action === 'openCommandPalette') {
+        if (state.mode === 'normal') {
+          this._openShortcutHelp(state,
+            reader._window || reader._iframe?.ownerDocument?.defaultView, pdfWin, true);
+        }
+        return;
+      }
 
       // User-defined plugin commands (Settings → Plugin commands).
       if (this.isPluginCommandAction(action)) {

@@ -19,6 +19,7 @@ if command -v node >/dev/null 2>&1; then
   node --check content/zoteroVimMain.js
   node --check content/zoteroVimFocus.js
   node --check content/zoteroVimSearch.js
+  node --check content/zoteroVimHelp.js
   node --check content/zoteroVimNoteDiagnostics.js
   node --check content/prefs.js
   node tools/check-sync.js
@@ -44,6 +45,7 @@ if command -v node >/dev/null 2>&1; then
   node tools/check-insert-mode-shifts.js
   node tools/check-count-digit-guard.js
   node tools/check-reader-listeners.js
+  node tools/check-shortcut-help.js
 else
   echo "Warning: node not found — skipping syntax and sync checks."
 fi

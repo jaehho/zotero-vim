@@ -60,6 +60,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:ctrl+o":  "navigateBack",
   "normal:ctrl+i":  "navigateForward",
   "normal:/":       "openSearch",
+  "normal::":       "openCommandPalette",
   "normal:*":       "searchWordForward",
   "normal:#":       "searchWordBackward",
   "normal:n":       "findNext",
@@ -181,6 +182,7 @@ const ZV_DEFAULT_BINDINGS = {
   "insert:escape":  "exitMode",
   // Reader — <leader><space> fuzzy Table of Contents picker (original plugin)
   "normal:  ":      "fuzzyTOC",
+  "normal: /":      "showShortcutHelp",
   // Main window — <space> chords
   // The space key generates ' ' so the key part starts with a space character.
   // Displayed as <space>xx in the UI to avoid confusion.
@@ -194,7 +196,8 @@ const ZV_DEFAULT_BINDINGS = {
   "main: yy":   "mainYankCitekey",
   "main: o":    "mainOpenPDF",
   "main: q":    "mainClosePDF",
-  "main: /":    "mainFocusSearch",
+  "main: /":    "showShortcutHelp",
+  "main::":     "openCommandPalette",
   "main:/":     "mainSearch",
   "main: wh":   "mainFocusLeft",
   "main: wl":   "mainFocusRight",
@@ -392,6 +395,8 @@ const ZV_ACTION_LABELS = {
   readerOutlinePick:           "Reader: search PDF headings (<space>fh)",
   focusReaderSidebar:          "Reader: focus or reopen outline explorer overlay",
   toggleMarksExplorer:         "Reader: toggle marks explorer overlay (<space>m)",
+  showShortcutHelp:            "Show all plugin shortcuts (<space>/)",
+  openCommandPalette:          "Open the searchable command palette (:)",
 };
 
 const ZV_ALL_ACTIONS = Object.keys(ZV_ACTION_LABELS).sort();
