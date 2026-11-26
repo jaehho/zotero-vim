@@ -149,34 +149,42 @@ Object.assign(ZoteroVim, {
     const saved = ui.selection;
     if (!saved.anchor.isConnected || !saved.focus.isConnected) return;
     try {
-      const anchor = { node: saved.anchor, offset: saved.anchorOffset };
-      const focus = { node: saved.focus, offset: saved.focusOffset };
-      const [start, end] = this._flashComparePoints(anchor, focus) <= 0
-        ? [anchor, focus] : [focus, anchor];
-      const range = doc.createRange();
-      range.setStart(start.node, start.offset);
-      range.setEnd(end.node, end.offset);
-      if (range.collapsed) return;
+      let ranges = ui.ordered?.runs.map(run => run.range);
+      if (!ranges) {
+        const anchor = { node: saved.anchor, offset: saved.anchorOffset };
+        const focus = { node: saved.focus, offset: saved.focusOffset };
+        const [start, end] = this._compareReaderPoints(anchor, focus) <= 0
+          ? [anchor, focus] : [focus, anchor];
+        const range = doc.createRange();
+        range.setStart(start.node, start.offset);
+        range.setEnd(end.node, end.offset);
+        ranges = [range];
+      }
+      if (!ranges.length) return;
       // Let Gecko paint the text range with the same bounds as a native selection.
       try {
         const registry = pdfWin.CSS?.highlights;
         if (registry && typeof pdfWin.Highlight === 'function') {
-          registry.set('zv-flash-selection', new pdfWin.Highlight(range));
+          const highlight = new pdfWin.Highlight(ranges[0]);
+          for (const range of ranges.slice(1)) highlight.add(range);
+          registry.set('zv-flash-selection', highlight);
           ui.previewRegistry = registry;
           doc.documentElement.setAttribute('data-zv-flash-preview', '');
           return;
         }
       } catch (_) {} // Older reader runtimes can use the rectangle layer below.
 
-      const element = start.node.nodeType === 1 ? start.node : start.node.parentElement;
+      const node = ranges[0].startContainer;
+      const element = node.nodeType === 1 ? node : node.parentElement;
       const textLayer = element?.closest('.textLayer') || doc.querySelector('.textLayer');
       if (textLayer) {
         // The preview sits outside PDF.js's translucent text layer.
         preview.style.setProperty('--zv-flash-text-layer-opacity',
           pdfWin.getComputedStyle(textLayer).opacity);
       }
-      const rects = start.node.nodeType === 3 && end.node.nodeType === 3
-        ? this._getRangeTextRects(range, doc) : range.getClientRects();
+      const rects = ranges.flatMap(range =>
+        range.startContainer.nodeType === 3 && range.endContainer.nodeType === 3
+          ? this._getRangeTextRects(range, doc) : Array.from(range.getClientRects()));
       const viewport = this._flashViewport(pdfWin);
       for (const rect of rects) {
         if (!this._flashRectVisible(rect, viewport)) continue;
@@ -235,27 +243,19 @@ Object.assign(ZoteroVim, {
     panel.appendChild(status);
     const selection = pdfWin.getSelection();
     const extending = mode === 'visual' && state.mode === 'visual';
-    let visualAnchor = null;
-    if (extending) {
-      const cursor = state.visualCursor;
-      const useCursor = cursor?.textNode?.isConnected && cursor.textNode.ownerDocument === doc;
-      const node = useCursor ? cursor.textNode : selection?.anchorNode;
-      const offset = useCursor ? cursor.offset : selection?.anchorOffset;
-      if (node?.isConnected && node.ownerDocument === doc) {
-        const source = state._flashSelection;
-        const remembered = source?.pdfWin === pdfWin && source.view === view ? source.anchor : null;
-        const matches = point => point.node === node && point.offset === offset;
-        visualAnchor = remembered?.start.node.isConnected && remembered.end.node.isConnected
-          && [remembered.start, remembered.end].some(matches)
-          ? remembered : { start: { node, offset }, end: { node, offset } };
-      }
-    }
+    const ordered = extending ? this._orderedReaderVisual(state, pdfWin) : null;
+    const endpoints = extending ? this._readerVisualEndpoints(state, pdfWin) : null;
+    const visualAnchor = endpoints?.wordAnchor
+      || (endpoints && { start: endpoints.anchor, end: endpoints.anchor });
     const ui = { pdfWin, win, doc, view, mode, zh, panel, input, status,
-      tabID: win?.Zotero_Tabs?.selectedID, visualAnchor, badges: [], label: '', composing: false,
-      selection: selection?.anchorNode && {
-        anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
-        focus: selection.focusNode, focusOffset: selection.focusOffset,
-      } };
+      tabID: win?.Zotero_Tabs?.selectedID, visualAnchor, ordered,
+      badges: [], label: '', composing: false,
+      selection: ordered ? { anchor: ordered.anchor.node, anchorOffset: ordered.anchor.offset,
+        focus: ordered.focus.node, focusOffset: ordered.focus.offset }
+        : selection?.anchorNode && {
+          anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
+          focus: selection.focusNode, focusOffset: selection.focusOffset,
+        } };
     ui.deactivate = () => {
       if (state._readerFlash === ui) this._closeReaderFlash(state, false);
     };
@@ -264,7 +264,12 @@ Object.assign(ZoteroVim, {
       if (ui.badges.some(badge => badge.el.contains(event.target))) {
         event.preventDefault();
         event.stopImmediatePropagation();
-      } else this._closeReaderFlash(state, false);
+      } else {
+        this._closeReaderFlash(state, false);
+        if (event.button === 0 && event.target?.closest?.('.page')) {
+          this._clearOrderedReaderVisual(state, pdfWin);
+        }
+      }
     };
     state._readerFlash = ui;
     try {
@@ -311,12 +316,9 @@ Object.assign(ZoteroVim, {
     const { pdfWin, doc, input, status, zh } = ui;
     const viewport = this._flashViewport(pdfWin);
     if (!ui.index?.text || !ui.index.starts.find(Boolean)?.node.isConnected) {
-      const spans = Array.from(doc.querySelectorAll('.textLayer span')).filter(span =>
-        span.firstChild?.nodeType === 3 && span.firstChild.data);
-      const items = this._orderSpanItems(doc, spans)
-        .filter(item => this._flashRectVisible(item.rect, viewport))
-        .map(item => ({ ...item, node: item.span.firstChild }));
-      ui.index = this._buildFlashIndex(items);
+      const { items } = this._readingOrderKeys(doc, state);
+      ui.index = this._buildFlashIndex(items.filter(item =>
+        this._flashRectVisible(item.rect, viewport)));
     }
     const limit = 48;
     const targets = [];
@@ -420,22 +422,32 @@ Object.assign(ZoteroVim, {
     }
     try {
       const target = badge.target;
-      const { anchor, focus } = mode === 'visual' ? this._flashVisualEndpoints(original, target)
+      const keys = this._readingOrderKeys(ui.doc, state);
+      const admitted = original && (!state._readerBodyText
+        || [original.start, original.end].every(point => keys.byNode.has(point.node)));
+      const wordAnchor = admitted ? original : null;
+      const { anchor, focus } = mode === 'visual'
+        ? this._readerAnchoredTokenEndpoints(wordAnchor, target, keys)
         : { anchor: target.start, focus: target.start };
       this._closeReaderFlash(state, false);
       pdfWin.focus();
-      const selection = pdfWin.getSelection();
-      selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
-      this._setMode(state, mode);
       state.activePdfWin = pdfWin;
-      state.visualCursor = { textNode: anchor.node, offset: anchor.offset };
       state.visualPreferredX = null;
       state.cursorPreferredX = null;
-      state.selectionParams = null;
-      // A Flash DOM range takes precedence over cached native popup parameters.
+      if (mode === 'visual') {
+        this._setMode(state, 'visual');
+        this._applyReaderVisualSelection(state, pdfWin, anchor, focus,
+          { keys, wordAnchor: wordAnchor || target, updatePreferredX: false });
+      } else {
+        this._setMode(state, 'cursor');
+        pdfWin.getSelection().setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+        state.visualCursor = { textNode: anchor.node, offset: anchor.offset };
+        state.selectionParams = null;
+        this._updateVisualCursor(state, pdfWin);
+      }
+      // A Flash range takes precedence over cached native popup parameters.
       state._flashSelection = { pdfWin, doc: ui.doc, view: ui.view,
         anchor: mode === 'visual' ? original || target : null };
-      this._updateVisualCursor(state, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] Flash select: ' + e);
     }
@@ -461,10 +473,13 @@ Object.assign(ZoteroVim, {
     if (!current) return;
     try {
       ui.pdfWin.focus();
-      const range = ui.selection;
-      if (range?.anchor.isConnected && range.focus?.isConnected) {
+      if (ui.ordered && this._orderedReaderVisual(state, ui.pdfWin) === ui.ordered) {
+        this._paintOrderedReaderVisual(ui.pdfWin, ui.ordered);
+      } else if (!ui.ordered && ui.selection?.anchor?.isConnected
+          && ui.selection.focus?.isConnected) {
         ui.pdfWin.getSelection()?.setBaseAndExtent?.(
-          range.anchor, range.anchorOffset, range.focus, range.focusOffset);
+          ui.selection.anchor, ui.selection.anchorOffset,
+          ui.selection.focus, ui.selection.focusOffset);
       }
     } catch (_) {}
   },

@@ -207,12 +207,13 @@ Object.assign(ZoteroVim, {
   /** Record dot-repeat only when the requested mutation has a real target. */
   _readerChangeTargetAvailable(action, reader, state, pdfWin) {
     if (/^(highlight|underline|restyle|addNote)/.test(action)) {
-      if (!state?._flashSelection && state?.selectionParams?.annotation) return true;
-      if (!state?._flashSelection && Date.now() - (this._lastSelectionTS || 0) < 10000
+      if (!state?._orderedVisual && !state?._flashSelection
+          && state?.selectionParams?.annotation) return true;
+      if (!state?._orderedVisual && !state?._flashSelection
+          && Date.now() - (this._lastSelectionTS || 0) < 10000
           && this._lastSelectionParams?.annotation) return true;
       try {
-        const selection = pdfWin?.getSelection?.();
-        return !!selection && !selection.isCollapsed && !!selection.toString();
+        return !!this._readerSelectedText(state, pdfWin);
       } catch (_) {
         return false;
       }
@@ -2564,7 +2565,7 @@ Object.assign(ZoteroVim, {
         const doc = pdfWin.document;
         const sel = pdfWin.getSelection();
         if (!sel) return;
-        const nodes = this._cursorOrderedTextNodes(doc);
+        const nodes = this._cursorOrderedTextNodes(doc, state);
         if (!nodes.length) return;
         let idx = this._cursorNodeIndex(nodes, sel.focusNode);
         if (idx < 0) idx = 0;
@@ -2616,7 +2617,8 @@ Object.assign(ZoteroVim, {
       const doc = pdfWin.document;
       const sel = pdfWin.getSelection();
       if (!sel?.focusNode) return false;
-      const target = this._lineMoveTarget(doc, sel.focusNode, sel.focusOffset, direction, state.cursorPreferredX);
+      const target = this._lineMoveTarget(doc, sel.focusNode, sel.focusOffset, direction,
+        state.cursorPreferredX, this._readingOrderKeys(doc, state));
       if (!target) return false;
       if (target.staleX) state.cursorPreferredX = null;
       if (target.stopped) {
@@ -2655,9 +2657,9 @@ Object.assign(ZoteroVim, {
    */
   _detectColumns(doc) {
     const container =
-      doc.getElementById('viewerContainer') ||
-      doc.querySelector('.pdfViewer') || doc.body;
-    const viewH = container.clientHeight;
+      doc.getElementById?.('viewerContainer') ||
+      doc.querySelector?.('.pdfViewer') || doc.body;
+    const viewH = container?.clientHeight || 800;
     // Lookahead window shared with _cursorVisibleLines: adjacent pages feed
     // the histogram so column detection and line grouping see the same set
     // of pages.
@@ -2665,7 +2667,7 @@ Object.assign(ZoteroVim, {
 
     const spans = [];
     let pageW = 0;
-    const pages = doc.querySelectorAll('.page');
+    const pages = doc.querySelectorAll ? doc.querySelectorAll('.page') : [];
     if (pages.length > 0) {
       for (const page of pages) {
         const pr = page.getBoundingClientRect();
@@ -2794,164 +2796,207 @@ Object.assign(ZoteroVim, {
     return best;
   },
 
-  /** Page index per span via its .textLayer position in document order. */
-  _readingOrderKeys(doc) {
-    const columns = this._detectColumns(doc);
-    const layers = Array.from(doc.querySelectorAll('.textLayer'));
+  /**
+   * Reading order for the mounted text layers.
+   *
+   * Page geometry/line grouping comes from `_readerPageTextLayout()` /
+   * `_readerPageTextLines()` in zoteroVimLinks.js (shared with the link-hint
+   * port); this method adds page/column indices, body-text filtering and the
+   * byNode/order lookup used by selection, Flash and hints.
+   *
+   * Returns three views of the same page-local layout:
+   *   - items/lines/byNode: native publisher order (page, block, column, line)
+   *     used by Visual/Cursor selection, Flash and the sentence hints.
+   *   - columns/layerIdx: the legacy column histogram used by callers that
+   *     still sort raw spans themselves (`_orderSpanItems`).
+   *
+   * With `state._readerBodyText` set, recognized headers, page numbers,
+   * captions and footnotes are left out of items/lines/byNode.  Repeated
+   * running heads are remembered per PDF document so they stay excluded
+   * after their page scrolls out of PDF.js's rendered range.
+   */
+  _readingOrderKeys(doc, state = null) {
+    // Legacy column data for `_orderSpanItems()` and friends, computed only
+    // when a caller still needs it (the layout below does not need the
+    // histogram, and the measurement is deliberately lazy so scroll
+    // repaints do not re-read span geometry).
+    let columns = null;
+    const legacyLayers = Array.from(doc.querySelectorAll('.textLayer'));
     const layerIdx = new Map();
-    for (let i = 0; i < layers.length; i++) layerIdx.set(layers[i], i);
-    return { columns, layerIdx };
-  },
+    for (let i = 0; i < legacyLayers.length; i++) layerIdx.set(legacyLayers[i], i);
 
-  /**
-   * Reading-order comparator: page, then column, then line top, then left.
-   * Column-major within a page (one column is read top-to-bottom before the
-   * next) and page-major across pages (page rects never overlap in y, so
-   * pages must come first).
-   */
-  _compareReadingOrder(a, b) {
-    if (a.pageIdx !== b.pageIdx) return a.pageIdx - b.pageIdx;
-    if (a.colIdx !== b.colIdx) return a.colIdx - b.colIdx;
-    const dy = a.rect.top - b.rect.top;
-    return Math.abs(dy) > 4 ? dy : a.rect.left - b.rect.left;
-  },
-
-  /** Sort span elements into reading order; returns [{ span, rect, pageIdx, colIdx }]. */
-  _orderSpanItems(doc, spans, keys = null) {
-    const k = keys || this._readingOrderKeys(doc);
-    const items = spans.map(span => {
-      const rect = span.getBoundingClientRect();
-      return {
-        span,
-        rect,
-        pageIdx: k.layerIdx.get(span.closest('.textLayer')) ?? 0,
-        colIdx: this._spanColIndex(rect, k.columns),
-      };
-    });
-    items.sort((a, b) => this._compareReadingOrder(a, b));
-    return items;
-  },
-
-  /**
-   * Visible text lines in reading order, split by page, column and y-band
-   * (multi-column layouts get one line entry per column band instead of one
-   * giant band spanning both columns).
-   *
-   * Visibility uses the same page-window test as _detectColumns, so column
-   * detection and line grouping always see the same set of spans.  On
-   * multi-column pages, header/footer decorations (full-width lines and
-   * narrow gutter lines that overlap no column) are excluded from the list
-   * entirely — they are not part of the column flow, and landing a caret on
-   * them stalls j/k.  The y-band tolerance adapts to the median span height
-   * instead of a fixed 4 px.
-   *
-   * Returns { lines, lineH } where lineH is the median visible body-line
-   * height (informational for callers).
-   */
-  _cursorVisibleLines(doc) {
-    const container =
-      doc.getElementById('viewerContainer') ||
-      doc.querySelector('.pdfViewer') || doc.body;
-    const viewH = container.clientHeight;
-    // Lookahead window shared with _detectColumns: adjacent pages must be in
-    // the line list so j/k can continue across page boundaries (the auto-pan
-    // then scrolls the target into view).
-    const winPad = Math.max(40, viewH * 0.25);
-
-    const spans = [];
-    const pages = doc.querySelectorAll('.page');
-    if (pages.length > 0) {
-      for (const page of pages) {
-        const pr = page.getBoundingClientRect();
-        if (pr.bottom < -winPad || pr.top > viewH + winPad) continue;
-        for (const span of page.querySelectorAll('.textLayer span')) {
-          const tn = span.firstChild;
-          if (!tn || tn.nodeType !== 3 || !span.textContent.trim()) continue;
-          spans.push(span);
-        }
-      }
-    } else {
-      for (const span of doc.querySelectorAll('.textLayer span')) {
-        const tn = span.firstChild;
-        if (!tn || tn.nodeType !== 3 || !span.textContent.trim()) continue;
-        const r = span.getBoundingClientRect();
-        if (r.bottom < -winPad || r.top > viewH + winPad) continue;
-        spans.push(span);
-      }
-    }
-
-    // One reading-order pass for both the line list and the decoration
-    // filter (avoids re-running the column histogram).
-    const keys = this._readingOrderKeys(doc);
-    const multiCol = keys.columns.length >= 2;
-
-    // Widest visible page — the full-width test uses the same 0.6 ratio as
-    // _detectColumns' histogram filter.
-    let maxPageW = 0;
-    for (const page of pages) {
-      const pr = page.getBoundingClientRect();
-      if (pr.bottom < -winPad || pr.top > viewH + winPad) continue;
-      maxPageW = Math.max(maxPageW, pr.width);
-    }
-
-    /**
-     * Header/footer lines on multi-column pages: full-width spans (running
-     * heads, titles) and narrow gutter decorations with no x-overlap with
-     * any column (page numbers).  Both stall j/k when a caret lands on
-     * them, so they stay out of the line list.
-     */
-    const isDecoration = (it) => {
-      if (maxPageW > 0 && it.rect.width > 0.6 * maxPageW) return true;
-      if (it.rect.width < 0.5 * maxPageW) {
-        let overlap = 0;
-        for (const c of keys.columns) {
-          overlap = Math.max(overlap,
-            Math.min(it.rect.right, c.right) - Math.max(it.rect.left, c.left));
-        }
-        if (overlap <= 2) return true;
-      }
-      return false;
-    };
-
-    const items = this._orderSpanItems(doc, spans, keys).filter(it =>
-      it.rect.width >= 2 && it.rect.height >= 2
-      && !(multiCol && isDecoration(it)));
-
-    // Adaptive y-band tolerance: half the median span height, clamped to
-    // [2, 10] px — adjacent visual lines are ~1 line height apart, while
-    // spans of the same line cluster far closer than that.
-    let lineH = 10;
-    if (items.length) {
-      const hs = items.map(it => it.rect.height).sort((a, b) => a - b);
-      lineH = hs[Math.floor(hs.length / 2)];
-    }
-    const bandTol = Math.max(2, Math.min(10, lineH * 0.5));
-
+    const byNode = new Map();
     const lines = [];
-    for (const it of items) {
-      const midY = (it.rect.top + it.rect.bottom) / 2;
-      const last = lines[lines.length - 1];
-      if (!last || last.pageIdx !== it.pageIdx || last.colIdx !== it.colIdx ||
-          Math.abs(last.midY - midY) > bandTol) {
-        lines.push({
-          midY,
-          top: it.rect.top,
-          bottom: it.rect.bottom,
-          spans: [it],
-          colIdx: it.colIdx,
-          pageIdx: it.pageIdx,
-          colLeft: it.rect.left,
-          colRight: it.rect.right,
-        });
-      } else {
-        last.spans.push(it);
-        last.top = Math.min(last.top, it.rect.top);
-        last.bottom = Math.max(last.bottom, it.rect.bottom);
-        last.colLeft = Math.min(last.colLeft, it.rect.left);
-        last.colRight = Math.max(last.colRight, it.rect.right);
+    const items = [];
+    const mounted = (legacyLayers.length ? legacyLayers : [doc]).map((layer, index) => {
+      const page = layer.closest?.('.page[data-page-number]');
+      const pageNumber = Number(page?.dataset.pageNumber);
+      const pageIdx = Number.isInteger(pageNumber) && pageNumber > 0 ? pageNumber - 1 : index;
+      const rect = layer.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
+      return { page, pageIdx, rect, layout: this._readerPageTextLayout(layer, rect) };
+    });
+    let repeated;
+    if (state?._readerBodyText) {
+      // Keep evidence from pages that scrolled out of PDF.js's rendered range.
+      const documents = state._readerBodyDocuments ||= new WeakMap();
+      const pdf = doc.defaultView?.PDFViewerApplication?.pdfDocument;
+      let evidence = documents.get(doc);
+      if (!evidence || evidence.pdf !== pdf) {
+        evidence = { pdf, repeated: new Map() };
+        documents.set(doc, evidence);
+      }
+      repeated = evidence.repeated;
+      for (const entry of mounted) {
+        const { layout, rect, pageIdx } = entry;
+        entry.body = layout.body ||= this._readerBodyPageLines(layout.lines, rect);
+        for (const name of entry.body.running.values()) {
+          if (!repeated.has(name)) repeated.set(name, new Set());
+          repeated.get(name).add(pageIdx);
+        }
       }
     }
-    return { lines, lineH };
+    for (const { page, pageIdx, rect, layout, body } of mounted) {
+      for (const line of layout.lines) {
+        if (body && (body.excluded.has(line.geometry)
+            || repeated.get(body.running.get(line.geometry))?.size >= 2)) continue;
+        const spans = line.spans.map(item => {
+          const r = item.rect;
+          const current = { ...item, page, pageIdx, line, colIdx: line.colIdx, order: items.length,
+            rect: { left: r.left + rect.left, right: r.right + rect.left,
+              top: r.top + rect.top, bottom: r.bottom + rect.top, width: r.width,
+              height: r.height } };
+          items.push(current);
+          byNode.set(item.node, current);
+          return current;
+        });
+        lines.push({ pageIdx, colIdx: line.colIdx, block: line.block, source: line,
+          midY: line.midY + rect.top, top: line.top + rect.top, bottom: line.bottom + rect.top,
+          colLeft: Math.min(...spans.map(it => it.rect.left)),
+          colRight: Math.max(...spans.map(it => it.rect.right)),
+          spans });
+      }
+    }
+    const result = { layerIdx, items, lines, byNode };
+    Object.defineProperty(result, 'columns', {
+      enumerable: true,
+      get: () => columns ||= this._detectColumns(doc),
+    });
+    return result;
+  },
+
+  /** Classify familiar publisher furniture and well-supported notes on one text layer. */
+  _readerBodyPageLines(lines, { height }) {
+    const excluded = new Set();
+    const running = new Map();
+    if (!(height > 0)) return { excluded, running };
+
+    const physical = [...new Set(lines.map(line => line.geometry))];
+    const entries = physical.map(line => {
+      let text = '';
+      let previous = null;
+      for (const item of line.spans) {
+        if (previous && (item.wordBreakBefore === previous.domIndex
+            || this._pdfTextHasGap(previous.rect, item.rect))) text += ' ';
+        text += item.node.data;
+        previous = item;
+      }
+      text = text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
+      return { line, text, font: Math.max(...line.spans.map(item => item.rect.height)) };
+    });
+    const fonts = entries.filter(it => !it.line.vertical && it.text.length >= 12
+      && it.line.midY >= height * 0.13 && it.line.midY <= height * 0.88)
+      .map(it => it.font).sort((a, b) => a - b);
+    const unit = fonts[Math.floor(fonts.length / 2)] || 0;
+    const columns = new Map();
+    const caption = /^(?:fig(?:ure)?\.?|table|movie|video|图|表|视频)\s*[A-Z]?\d+[A-Z]?[.:：．]\s*/iu;
+
+    for (const it of entries) {
+      const { line, text } = it;
+      const atTop = line.midY < height * 0.11;
+      const atBottom = line.midY > height * 0.92;
+      const compact = text.replace(/\s+/gu, '');
+      const pageLabel = /^(?:page\s*)?\d+\s*(?:of|\/)\s*\d+$/iu;
+      const masthead = /^[\p{L}&.-]+\|(?:researcharticle|researchreport|reviewarticle)$/iu;
+      const uppercaseMasthead = /^[A-Z&.-]{5,40}(?:RESEARCHARTICLE|RESEARCHREPORT|REVIEWARTICLE)$/u;
+      if ((line.vertical && /downloadedfrom|^arxiv:/iu.test(compact))
+          || (atTop && (masthead.test(compact) || uppercaseMasthead.test(compact))) || (atBottom && pageLabel.test(text))
+          || (atBottom && /\bet\s+al\..{0,90}\be[a-z]{2,}\d{3,}\s*\(\d{4}\)/iu.test(text))) {
+        excluded.add(line);
+        continue;
+      }
+      if (!line.vertical && (atTop || atBottom) && text.length >= 10 && text.length <= 160) {
+        const region = atTop ? 'top:' : 'bottom:';
+        running.set(line, region + text.toLowerCase());
+      }
+      if (!line.vertical && line.colIdx >= 0) {
+        const column = line.block + ':' + line.colIdx;
+        if (!columns.has(column)) columns.set(column, []);
+        columns.get(column).push(it);
+      }
+    }
+
+    if (!unit) return { excluded, running };
+    const nearby = (a, b) => b.line.top - a.line.bottom <= unit * 0.8;
+    for (const column of columns.values()) {
+      column.sort((a, b) => a.line.midY - b.line.midY);
+      for (let i = 0; i < column.length; i++) {
+        const current = column[i];
+        if (excluded.has(current.line)) continue;
+        const previous = column[i - 1];
+        if (caption.test(current.text) && current.font <= unit * 0.92 && previous
+            && current.line.top - previous.line.bottom > unit * 2) {
+          excluded.add(current.line);
+          while (i + 1 < column.length) {
+            const next = column[i + 1];
+            if (excluded.has(next.line) || caption.test(next.text) || !nearby(column[i], next)
+                || Math.abs(next.font - current.font) > unit * 0.1) break;
+            excluded.add(next.line);
+            i++;
+          }
+        }
+        if (current.line.midY <= height * 0.68 || current.font > unit * 0.9
+            || !/corresponding author|present address|equal contribution/iu.test(current.text)) {
+          continue;
+        }
+        let start = i, end = i;
+        const note = it => it.font <= unit * 0.9 && it.line.midY > height * 0.68
+          && !excluded.has(it.line);
+        while (start > 0 && note(column[start - 1]) && nearby(column[start - 1], column[start])) {
+          start--;
+        }
+        while (end + 1 < column.length && note(column[end + 1]) && nearby(column[end], column[end + 1])) {
+          end++;
+        }
+        if (end > start) {
+          for (const it of column.slice(start, end + 1)) excluded.add(it.line);
+          i = end;
+        }
+      }
+    }
+    return { excluded, running };
+  },
+
+  /** Toggle selection of body text only (skips recognized publisher furniture). */
+  _toggleReaderBodyText(state, pdfWin) {
+    if (!pdfWin?.PDFViewerApplication?.pdfViewer) return;
+    this._closeReaderFlash?.(state, false);
+    this._clearOrderedReaderVisual(state);
+    state._readerBodyText = !state._readerBodyText;
+    const zh = this._isZhLocale();
+    const message = state._readerBodyText ? (zh ? '只选正文' : 'Body text only')
+      : (zh ? '选择全部文字' : 'All text selectable');
+    this._updateIndicator(state);
+    this._showStatus(state, message, 1800);
+  },
+
+  /**
+   * Visible text lines in reading order, grouped by page, block, column and
+   * baseline.  With body text enabled the recognized publisher furniture
+   * lines are absent, so j/k and Visual line motion skip them.
+   */
+  _cursorVisibleLines(doc, state = null) {
+    const { lines } = this._readingOrderKeys(doc, state);
+    return { lines };
   },
 
   /**
@@ -2995,7 +3040,7 @@ Object.assign(ZoteroVim, {
    *   staleX      — true when preferredX belonged to another column and was
    *                 ignored (callers should reset their preferredX)
    */
-  _lineMoveTarget(doc, focusNode, focusOffset, direction, preferredX = null) {
+  _lineMoveTarget(doc, focusNode, focusOffset, direction, preferredX = null, keys = null) {
     const focusEl = focusNode?.nodeType === 3 ? focusNode.parentElement : focusNode;
     const focusRect = focusEl?.getBoundingClientRect?.();
     if (!focusRect) return null;
@@ -3016,10 +3061,11 @@ Object.assign(ZoteroVim, {
     } catch (_) {}
 
     const focusY = (focusRect.top + focusRect.bottom) / 2;
-    const { lines } = this._cursorVisibleLines(doc);
+    const { lines } = keys || this._cursorVisibleLines(doc);
     if (!lines.length) return null;
 
-    const curLineIdx = this._currentLineIndex(lines, focusY, charX);
+    const exact = lines.findIndex(line => line.spans.some(it => it.node === focusNode));
+    const curLineIdx = exact < 0 ? this._currentLineIndex(lines, focusY, charX) : exact;
     if (curLineIdx < 0) return null;
     const curLine = lines[curLineIdx];
 
@@ -3045,6 +3091,13 @@ Object.assign(ZoteroVim, {
     }
 
     const targetLine = lines[targetIdx];
+
+    // Entering another page, block or column re-anchors the preferred x to
+    // the target column's own left edge, like flowed text.
+    if (targetLine.pageIdx !== curLine.pageIdx || targetLine.block !== curLine.block
+        || targetLine.colIdx !== curLine.colIdx) {
+      selX += targetLine.colLeft - curLine.colLeft;
+    }
 
     // Choose the span whose centre x is closest to the desired x.
     let bestSpan = null;
@@ -3103,7 +3156,8 @@ Object.assign(ZoteroVim, {
       }
     }
 
-    return { node: targetNode, offset: targetOffset, stopped: null, staleX };
+    return { node: targetNode, offset: targetOffset, stopped: null, staleX,
+      preferredX: selX, line: targetLine };
   },
 
   _cursorCurrentX(doc, sel, fallback = null) {
@@ -3162,52 +3216,199 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  /** Current selection text in a PDF pane, empty when collapsed or unavailable. */
-  _readerSelectedText(state, pdfWin) {
-    const sel = pdfWin?.getSelection?.();
-    return sel && !sel.isCollapsed ? sel.toString() : '';
+  /** Compare two DOM text points in native reading order when keys are known. */
+  _compareReaderPoints(a, b, keys) {
+    if (a.node === b.node) return a.offset - b.offset;
+    const first = keys?.byNode.get(a.node);
+    const second = keys?.byNode.get(b.node);
+    if (first && second) return first.order - second.order;
+    const relation = a.node.compareDocumentPosition?.(b.node);
+    return (relation & 1) ? NaN : (relation & 4) ? -1 : (relation & 2) ? 1 : NaN;
   },
 
-  _setVisualSelectionFromAnchor(state, pdfWin, targetNode, targetOffset, opts = null) {
-    try {
-      const sel = pdfWin.getSelection();
-      if (!sel || !state.visualCursor?.textNode?.isConnected) return false;
+  /** The live ordered Visual/Flash range, or null after it was invalidated. */
+  _orderedReaderVisual(state, pdfWin) {
+    const ordered = state._orderedVisual;
+    if (!ordered || ordered.pdfWin !== pdfWin) return null;
+    if (ordered.doc !== pdfWin.document || !ordered.anchor.node.isConnected
+        || !ordered.focus.node.isConnected || ordered.anchor.offset > ordered.anchor.node.length
+        || ordered.focus.offset > ordered.focus.node.length
+        || ordered.runs.some(({ range }) => range.startContainer.nodeType !== 3
+          || range.endContainer.nodeType !== 3 || !range.startContainer.isConnected
+          || !range.endContainer.isConnected)) {
+      this._clearOrderedReaderVisual(state, pdfWin);
+      return null;
+    }
+    return ordered;
+  },
 
-      const anchorNode = state.visualCursor.textNode;
-      const anchorOffset = state.visualCursor.offset;
+  _clearOrderedReaderVisual(state, pdfWin = state._orderedVisual?.pdfWin) {
+    if (!state._orderedVisual || state._orderedVisual.pdfWin !== pdfWin) return;
+    state._orderedVisual = null;
+    state.visualCursor = null;
+    state.visualPreferredX = null;
+    try { pdfWin.getSelection()?.removeAllRanges(); } catch (_) {}
+  },
 
+  _readerVisualEndpoints(state, pdfWin) {
+    const ordered = this._orderedReaderVisual(state, pdfWin);
+    if (ordered) return ordered;
+    const sel = pdfWin.getSelection();
+    const saved = state.visualCursor;
+    const anchorNode = saved?.textNode?.isConnected
+      && (!saved.textNode.ownerDocument || saved.textNode.ownerDocument === pdfWin.document)
+      ? saved.textNode : sel?.anchorNode;
+    const anchorOffset = anchorNode === saved?.textNode ? saved.offset : sel?.anchorOffset;
+    if (!anchorNode) return null;
+    const focusNode = sel?.focusNode || anchorNode;
+    const focusOffset = sel?.focusNode ? sel.focusOffset : anchorOffset;
+    const doc = pdfWin.document;
+    const anchor = this._readerTextPoint(doc, anchorNode, anchorOffset);
+    const focus = this._readerTextPoint(doc, focusNode, focusOffset);
+    return anchor && focus ? { anchor, focus, wordAnchor: null } : null;
+  },
+
+  _readerTextPoint(doc, node, offset) {
+    if (node.nodeType === 3) return { node, offset };
+    const layer = node.closest?.('.textLayer');
+    if (!layer) return null;
+    const point = doc.createRange();
+    point.setStart(node, offset);
+    point.collapse(true);
+    let preceding = null;
+    for (const span of layer.querySelectorAll('span')) {
+      const text = span.firstChild;
+      if (text?.nodeType !== 3 || !text.data) continue;
+      if (point.comparePoint(text, 0) >= 0) return { node: text, offset: 0 };
+      preceding = text;
+    }
+    return preceding && { node: preceding, offset: preceding.length };
+  },
+
+  /** Project the logical interval into exact page-local DOM runs, in reading order. */
+  _readerVisualRuns(doc, anchor, focus, keys) {
+    const order = this._compareReaderPoints(anchor, focus, keys);
+    if (!Number.isFinite(order)) return null;
+    const [start, end] = order <= 0 ? [anchor, focus] : [focus, anchor];
+    const first = keys.byNode.get(start.node);
+    const last = keys.byNode.get(end.node);
+    if (!first || !last) {
+      if (start.node !== end.node) return null;
+      const range = doc.createRange();
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      return { runs: [{ range, page: start.node.parentElement?.closest?.('.page[data-page-number]') }],
+        text: start.node.data?.slice(start.offset, end.offset) || '' };
+    }
+
+    const runs = [];
+    let text = '';
+    let previous = null;
+    let current = null;
+    for (let i = first.order; i <= last.order; i++) {
+      const item = keys.items[i];
+      const { node, line } = item;
+      const from = i === first.order ? start.offset : 0;
+      const to = i === last.order ? end.offset : node.length;
+      if (to <= from) continue;
+      if (previous) {
+        if (previous.line !== line) text += '\n';
+        else if (item.wordBreakBefore === previous.domIndex
+            || this._pdfTextHasGap(previous.rect, item.rect)) text += ' ';
+      }
+      text += node.data.slice(from, to);
+      if (!previous || previous.pageIdx !== item.pageIdx
+          || previous.domIndex + 1 !== item.domIndex) {
+        const range = doc.createRange();
+        range.setStart(node, from);
+        current = { range, page: item.page };
+        runs.push(current);
+      }
+      current.range.setEnd(node, to);
+      previous = item;
+    }
+    return { runs, text };
+  },
+
+  /** Two separate logical ranges can share one native Selection in Gecko. */
+  _paintOrderedReaderVisual(pdfWin, ordered) {
+    const { anchor, focus, runs } = ordered;
+    const sel = pdfWin.getSelection();
+    if (!sel) return false;
+    const range = runs.length === 1 ? runs[0].range : null;
+    const matches = (point, node, offset) => point.node === node && point.offset === offset;
+    const contiguous = range
+      && (matches(anchor, range.startContainer, range.startOffset)
+        && matches(focus, range.endContainer, range.endOffset)
+        || matches(focus, range.startContainer, range.startOffset)
+        && matches(anchor, range.endContainer, range.endOffset));
+    if (anchor.node === focus.node || contiguous) {
       if (typeof sel.setBaseAndExtent === 'function') {
-        sel.setBaseAndExtent(anchorNode, anchorOffset, targetNode, targetOffset);
+        sel.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
       } else {
-        // Fallback keeps anchor fixed using collapse+extend.
-        sel.removeAllRanges();
-        sel.collapse(anchorNode, anchorOffset);
-        sel.extend(targetNode, targetOffset);
+        sel.collapse(anchor.node, anchor.offset);
+        sel.extend(focus.node, focus.offset);
       }
+    } else {
+      sel.removeAllRanges();
+      for (const { range } of runs) sel.addRange(range);
+      if (!runs.length) sel.collapse(focus.node, focus.offset);
+    }
+    return true;
+  },
 
-      if (opts?.updatePreferredX !== false) {
-        state.visualPreferredX = this._cursorCurrentX(pdfWin.document, sel, state.visualPreferredX);
-      }
-      this._updateVisualCursor(state, pdfWin);
-      if (state.mode === 'visual') this._updateIndicator(state);
-      return true;
+  _applyReaderVisualSelection(state, pdfWin, anchor, focus, options = {}) {
+    const doc = pdfWin.document;
+    if (!anchor?.node?.isConnected || !focus?.node?.isConnected
+        || (anchor.node.ownerDocument && anchor.node.ownerDocument !== doc)
+        || (focus.node.ownerDocument && focus.node.ownerDocument !== doc)) return false;
+    const result = this._readerVisualRuns(doc, anchor, focus,
+      options.keys || this._readingOrderKeys(doc, state));
+    if (!result) return false;
+    const ordered = { ...result, pdfWin, doc, anchor, focus,
+      wordAnchor: options.wordAnchor || null };
+    const previous = state._orderedVisual;
+    if (previous && previous.pdfWin !== pdfWin) this._clearOrderedReaderVisual(state);
+    if (!this._paintOrderedReaderVisual(pdfWin, ordered)) return false;
+    state._orderedVisual = ordered;
+    state.visualCursor = { textNode: anchor.node, offset: anchor.offset };
+    state.selectionParams = null;
+    if (options.updatePreferredX !== false) {
+      state.visualPreferredX = this._cursorCurrentX(doc,
+        { focusNode: focus.node, focusOffset: focus.offset }, state.visualPreferredX);
+    }
+    this._updateVisualCursor(state, pdfWin);
+    if (state.mode === 'visual') this._updateIndicator(state);
+    return true;
+  },
+
+  _setVisualSelectionFromAnchor(state, pdfWin, targetNode, targetOffset, options = {}) {
+    try {
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return false;
+      return this._applyReaderVisualSelection(state, pdfWin, endpoints.anchor,
+        { node: targetNode, offset: targetOffset }, { wordAnchor: endpoints.wordAnchor, ...options });
     } catch (e) {
       Zotero.debug('[ZoteroVim] _setVisualSelectionFromAnchor error: ' + e);
       return false;
     }
   },
 
-  _cursorOrderedTextNodes(doc) {
-    const spans = [];
-    for (const span of doc.querySelectorAll('.textLayer span')) {
-      const tn = span.firstChild;
-      if (!tn || tn.nodeType !== 3) continue;
-      if (!tn.data) continue;
-      spans.push(span);
-    }
-    const items = this._orderSpanItems(doc, spans).filter(it =>
-      it.rect.width >= 2 && it.rect.height >= 2);
-    return items.map(it => it.span.firstChild).filter(Boolean);
+  _normalizeReaderSelectionText(text) {
+    return String(text || '').normalize('NFKC').replace(/\n/g, ' ')
+      .replace(/ {2,}/g, ' ').trim();
+  },
+
+  /** Current selection text in a PDF pane, in reading order when available. */
+  _readerSelectedText(state, pdfWin) {
+    const ordered = this._orderedReaderVisual(state, pdfWin);
+    if (ordered) return ordered.text;
+    const sel = pdfWin?.getSelection?.();
+    return sel && !sel.isCollapsed ? sel.toString() : '';
+  },
+
+  _cursorOrderedTextNodes(doc, state = null) {
+    return this._readingOrderKeys(doc, state).items.map(it => it.node);
   },
 
   _cursorNodeIndex(nodes, node) {
@@ -3286,16 +3487,26 @@ Object.assign(ZoteroVim, {
     const doc = pdfWin.document;
     const sel = pdfWin.getSelection();
     if (!sel) return;
-    const nodes = this._cursorOrderedTextNodes(doc);
-    if (!nodes.length) return;
-
-    let idx = this._cursorNodeIndex(nodes, sel.focusNode);
-    if (idx < 0) idx = 0;
-    const off = Math.max(0, Math.min(sel.focusOffset || 0, nodes[idx].length));
-    const pos = this._cursorComputeWordPosition(nodes, { idx, off }, direction, bigWord, count);
-
-    const targetNode = nodes[Math.max(0, Math.min(pos.idx, nodes.length - 1))];
-    const targetOff = Math.max(0, Math.min(pos.off, targetNode.length));
+    const keys = this._readingOrderKeys(doc, state);
+    const nodes = keys.items.map(it => it.node);
+    const idx = this._cursorNodeIndex(nodes, sel.focusNode);
+    if (idx < 0) return;
+    const off = Math.min(sel.focusOffset || 0, nodes[idx].length);
+    let target;
+    if (bigWord) {
+      const pos = this._cursorComputeWordPosition(nodes, { idx, off }, direction, true, count);
+      target = { node: nodes[pos.idx], offset: pos.off };
+    } else {
+      target = { node: nodes[idx], offset: off };
+      const forward = direction === 'forward';
+      for (let i = 0; i < count; i++) {
+        const word = this._readerNearbyToken(keys, target, forward ? 1 : -1,
+          forward ? 'start' : 'end', forward);
+        if (!word) break;
+        target = word.start;
+      }
+    }
+    const { node: targetNode, offset: targetOff } = target;
     const r = doc.createRange();
     r.setStart(targetNode, targetOff);
     r.collapse(true);
@@ -3309,7 +3520,7 @@ Object.assign(ZoteroVim, {
       if (!this._ensureCursorCaret(state, pdfWin)) return;
       const sel = pdfWin.getSelection();
       if (!sel?.focusNode) return;
-      const target = this._lineBoundaryTarget(pdfWin.document, sel.focusNode, sel.focusOffset, toEnd);
+      const target = this._lineBoundaryTarget(pdfWin.document, sel.focusNode, sel.focusOffset, toEnd, state);
       if (!target?.node) return;
 
       const r = pdfWin.document.createRange();
@@ -3362,9 +3573,9 @@ Object.assign(ZoteroVim, {
     return { node, offset: node.length };
   },
 
-  _cursorLineTextNodes(doc, focusNode) {
+  _cursorLineTextNodes(doc, focusNode, state = null) {
     const focusEl = focusNode?.nodeType === 3 ? focusNode.parentElement : focusNode;
-    const { lines } = this._cursorVisibleLines(doc);
+    const { lines } = this._cursorVisibleLines(doc, state);
     for (const line of lines) {
       if (!line.spans?.some(item => item.span === focusEl || item.span.contains?.(focusEl))) {
         continue;
@@ -3383,7 +3594,7 @@ Object.assign(ZoteroVim, {
       const layer = focusEl?.closest?.('.textLayer');
       const focusRect = focusEl?.getBoundingClientRect?.();
       if (layer && focusRect) {
-        const keys = this._readingOrderKeys(doc);
+        const keys = this._readingOrderKeys(doc, state);
         const pageIdx = keys.layerIdx.get(layer) ?? 0;
         const colIdx = this._spanColIndex(focusRect, keys.columns);
         const focusY = (focusRect.top + focusRect.bottom) / 2;
@@ -3434,7 +3645,7 @@ Object.assign(ZoteroVim, {
       if (!this._ensureCursorCaret(state, pdfWin)) return false;
       const sel = pdfWin.getSelection();
       if (!sel?.focusNode) return false;
-      const nodes = this._cursorLineTextNodes(pdfWin.document, sel.focusNode);
+      const nodes = this._cursorLineTextNodes(pdfWin.document, sel.focusNode, state);
       const target = this._cursorFindTarget(
         nodes,
         sel.focusNode,
@@ -3466,14 +3677,14 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _lineBoundaryTarget(doc, focusNode, focusOffset, toEnd) {
+  _lineBoundaryTarget(doc, focusNode, focusOffset, toEnd, state = null) {
     const focusEl = focusNode?.nodeType === 3 ? focusNode.parentElement : focusNode;
     const focusRect = focusEl?.getBoundingClientRect?.();
     if (!focusRect) return null;
 
     const focusY = (focusRect.top + focusRect.bottom) / 2;
     const focusX = (focusRect.left + focusRect.right) / 2;
-    const { lines } = this._cursorVisibleLines(doc);
+    const { lines } = this._cursorVisibleLines(doc, state);
     if (!lines.length) return null;
 
     // Line lookup is column-aware: 0/$ stay inside the current column.
@@ -3509,7 +3720,7 @@ Object.assign(ZoteroVim, {
         state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
       }
 
-      const target = this._lineBoundaryTarget(doc, sel.focusNode, sel.focusOffset, toEnd);
+      const target = this._lineBoundaryTarget(doc, sel.focusNode, sel.focusOffset, toEnd, state);
       if (!target?.node) return;
       this._setVisualSelectionFromAnchor(state, pdfWin, target.node, target.offset);
     } catch (e) {
@@ -3637,37 +3848,25 @@ Object.assign(ZoteroVim, {
 
   _selectVisualTextObject(state, pdfWin, object) {
     try {
-      const sel = pdfWin.getSelection();
-      if (!sel?.focusNode) return false;
-      let nodes = this._cursorOrderedTextNodes(pdfWin.document);
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return false;
+      const { node, offset } = endpoints.focus;
+      let nodes = this._cursorOrderedTextNodes(pdfWin.document, state);
       if (object === '"') {
-        nodes = this._cursorLineTextNodes(pdfWin.document, sel.focusNode);
+        nodes = this._cursorLineTextNodes(pdfWin.document, node, state);
       }
       const objectRange = this._readerTextObjectRange(
         nodes,
-        sel.focusNode,
-        sel.focusOffset,
+        node,
+        offset,
         object
       );
       if (!objectRange || objectRange.end <= objectRange.start) return false;
       const start = this._readerSnapshotPoint(objectRange.snapshot, objectRange.start);
       const end = this._readerSnapshotPoint(objectRange.snapshot, objectRange.end);
       if (!start || !end) return false;
-      state.visualCursor = { textNode: start.node, offset: start.offset };
-      if (typeof sel.setBaseAndExtent === 'function') {
-        sel.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
-      } else {
-        sel.removeAllRanges();
-        sel.collapse(start.node, start.offset);
-        sel.extend(end.node, end.offset);
-      }
-      state.visualPreferredX = this._cursorCurrentX(
-        pdfWin.document,
-        sel,
-        state.visualPreferredX
-      );
-      this._updateVisualCursor(state, pdfWin);
-      if (state.mode === 'visual') this._updateIndicator(state);
+      if (!this._applyReaderVisualSelection(state, pdfWin, start, end)) return false;
+      this._showStatus(state, '▶ ' + this._readerSelectedText(state, pdfWin).length + ' chars', 600);
       return true;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _selectVisualTextObject error: ' + e);
@@ -3675,35 +3874,101 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _extendByWord(state, pdfWin, direction, bigWord) {
+  _readerLineTokens(line) {
+    if (!line.tokens) {
+      const index = this._buildFlashIndex(line.spans);
+      line.tokens = [...new Set(index.tokens.filter(Boolean))]
+        .map(token => ({ start: index.starts[token.start], end: index.ends[token.end - 1] }))
+        .filter(token => token.start && token.end);
+    }
+    return line.tokens;
+  },
+
+  _readerNearbyToken(keys, focus, step, edge, skipActive) {
+    const item = keys.byNode.get(focus.node);
+    if (!item) return null;
+    const lines = keys.lines;
+    const current = lines.findIndex(line => line.source === item.line);
+    const compare = (a, b) => this._compareReaderPoints(a, b, keys);
+    const tokens = this._readerLineTokens(item.line);
+    const active = tokens.findIndex(token => edge === 'end'
+      ? compare(token.start, focus) < 0 && compare(focus, token.end) <= 0
+      : compare(token.start, focus) <= 0 && compare(focus, token.end) < 0);
+    if (active >= 0) {
+      const target = tokens[active + (skipActive ? step : 0)];
+      if (target) return target;
+    } else {
+      const target = step > 0
+        ? tokens.find(token => compare(token.start, focus) >= 0)
+        : tokens.findLast(token => compare(token.end, focus) <= 0);
+      if (target) return target;
+    }
+    for (let i = current + step; i >= 0 && i < lines.length; i += step) {
+      const candidates = this._readerLineTokens(lines[i].source);
+      if (candidates.length) return candidates.at(step > 0 ? 0 : -1);
+    }
+    return null;
+  },
+
+  /** Keep the original anchor word or phrase whole when the active end crosses it. */
+  _readerAnchoredTokenEndpoints(anchor, target, keys) {
+    if (!anchor) return { anchor: target.start, focus: target.end };
+    if (this._compareReaderPoints(target.start, anchor.start, keys) < 0) {
+      return { anchor: anchor.end, focus: target.start };
+    }
+    const focus = this._compareReaderPoints(target.end, anchor.end, keys) < 0
+      ? anchor.end : target.end;
+    return { anchor: anchor.start, focus };
+  },
+
+  _readerAnchorToken(keys, anchor, focus) {
+    const item = keys.byNode.get(anchor.node);
+    if (!item) return null;
+    const order = this._compareReaderPoints(anchor, focus, keys);
+    if (!order) return null;
+    const edge = order < 0 ? 'start' : 'end';
+    return this._readerLineTokens(item.line).find(token =>
+      token[edge].node === anchor.node && token[edge].offset === anchor.offset) || null;
+  },
+
+  _readerTokenEndpoints(endpoints, target, keys) {
+    const { anchor, focus, wordAnchor } = endpoints;
+    if (wordAnchor) return this._readerAnchoredTokenEndpoints(wordAnchor, target, keys);
+    const before = this._compareReaderPoints(target.end, anchor, keys) <= 0;
+    const after = this._compareReaderPoints(target.start, anchor, keys) >= 0;
+    const backward = this._compareReaderPoints(focus, anchor, keys) < 0;
+    return { anchor, focus: before || (!after && backward) ? target.start : target.end };
+  },
+
+  _extendByWord(state, pdfWin, direction, count = 1) {
     try {
       pdfWin.focus();
-      const doc = pdfWin.document;
-      const sel = pdfWin.getSelection();
-      if (!sel) return;
-
-      if ((sel.rangeCount === 0 || sel.isCollapsed) && state.visualCursor?.textNode?.isConnected) {
-        const r = doc.createRange();
-        r.setStart(state.visualCursor.textNode, state.visualCursor.offset);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
+      const keys = this._readingOrderKeys(pdfWin.document, state);
+      let endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return;
+      if (!endpoints.wordAnchor) {
+        endpoints = { ...endpoints,
+          wordAnchor: this._readerAnchorToken(keys, endpoints.anchor, endpoints.focus) };
       }
-      if (sel.rangeCount === 0) return;
-
-      if (!state.visualCursor || !state.visualCursor.textNode?.isConnected) {
-        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
+      let moved = false;
+      const step = direction === 'forward' ? 1 : -1;
+      for (let i = 0; i < count; i++) {
+        const order = this._compareReaderPoints(endpoints.anchor, endpoints.focus, keys);
+        const edge = (order < 0 || (order === 0 && step < 0)) ? 'end' : 'start';
+        const target = this._readerNearbyToken(keys, endpoints.focus, step, edge, order !== 0);
+        if (!target) break;
+        if (order === 0) {
+          const { start, end } = target;
+          endpoints = { anchor: step > 0 ? start : end, focus: step > 0 ? end : start,
+            wordAnchor: target };
+        } else {
+          const result = this._readerTokenEndpoints(endpoints, target, keys);
+          endpoints = { ...result, wordAnchor: endpoints.wordAnchor };
+        }
+        moved = true;
       }
-
-      const nodes = this._cursorOrderedTextNodes(doc);
-      if (!nodes.length) return;
-      let idx = this._cursorNodeIndex(nodes, sel.focusNode);
-      if (idx < 0) idx = 0;
-      const off = Math.max(0, Math.min(sel.focusOffset || 0, nodes[idx].length));
-      const pos = this._cursorComputeWordPosition(nodes, { idx, off }, direction, bigWord, 1);
-      const targetNode = nodes[Math.max(0, Math.min(pos.idx, nodes.length - 1))];
-      const targetOffset = Math.max(0, Math.min(pos.off, targetNode.length));
-      this._setVisualSelectionFromAnchor(state, pdfWin, targetNode, targetOffset);
+      if (moved) this._applyReaderVisualSelection(state, pdfWin, endpoints.anchor, endpoints.focus,
+        { keys, wordAnchor: endpoints.wordAnchor });
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByWord error: ' + e);
     }
@@ -3777,7 +4042,7 @@ Object.assign(ZoteroVim, {
    */
   _showVisualHints(state, pdfWin, targetMode = 'visual') {
     this._clearVisualHints(state, pdfWin);
-    const starts = this._findSentenceStarts(pdfWin);
+    const starts = this._findSentenceStarts(pdfWin, state);
     if (!starts.length) {
       this._placeCursorAtFirstText(state, pdfWin);
       return;
@@ -3957,23 +4222,19 @@ Object.assign(ZoteroVim, {
    *      sentence-ending punctuation (.!?) optionally followed by closing quotes.
    *   3. Positions within a span after the same punctuation + whitespace.
    */
-  _findSentenceStarts(pdfWin) {
+  _findSentenceStarts(pdfWin, state = null) {
     const doc = pdfWin.document;
     const container =
       doc.getElementById('viewerContainer') ||
       doc.querySelector('.pdfViewer') || doc.body;
     const viewH = container.clientHeight;
 
-    // Collect visible, non-empty text spans in reading order (page, column,
-    // line, left) so the span-to-span rules below never cross columns.
-    const items = this._orderSpanItems(
-      doc,
-      Array.from(doc.querySelectorAll('.textLayer span')).filter(s =>
-        s.textContent.trim() && s.firstChild?.nodeType === 3
-      )
-    );
+    // Collect visible, non-empty text spans in native reading order (page,
+    // block, column, line, left) so the span-to-span rules below never cross
+    // columns.  Body-text mode has already removed publisher furniture.
+    const { items } = this._readingOrderKeys(doc, state);
     const spans = items.filter(it =>
-      it.rect.top < viewH - 4 && it.rect.bottom > 4 &&
+      it.span.firstChild && it.rect.top < viewH - 4 && it.rect.bottom > 4 &&
       it.rect.width > 4 && it.rect.height > 3);
 
     const results = [];
@@ -4049,11 +4310,20 @@ Object.assign(ZoteroVim, {
     for (const el of doc.querySelectorAll('[data-zv-cursor]')) el.remove();
     if (state.mode !== 'visual' && state.mode !== 'cursor') return;
 
-    // Prefer the selection's focus end; fall back to the saved anchor.
-    let focusNode = null, focusOffset = 0;
+    // Prefer the ordered range's focus end; fall back to the selection and
+    // then to the saved anchor.  A collapsed native selection can result
+    // from Gecko repainting a multi-range selection, so repaint it.
+    const ordered = this._orderedReaderVisual(state, pdfWin);
+    let focusNode = ordered?.focus.node, focusOffset = ordered?.focus.offset ?? 0;
     try {
       const sel = pdfWin.getSelection();
-      if (sel?.focusNode) { focusNode = sel.focusNode; focusOffset = sel.focusOffset; }
+      if (ordered && sel?.isCollapsed && ordered.text && !state._readerFlash
+          && !state._translationPopup && !state._shortcutHelp) {
+        this._paintOrderedReaderVisual(pdfWin, ordered);
+      } else if (!ordered && sel?.focusNode) {
+        focusNode = sel.focusNode;
+        focusOffset = sel.focusOffset;
+      }
     } catch (_) {}
     if (!focusNode && state.visualCursor) {
       focusNode   = state.visualCursor.textNode;
@@ -4159,6 +4429,7 @@ Object.assign(ZoteroVim, {
     }
     const targetMode = state.hintTargetMode;
     this._clearVisualHints(state, pdfWin);
+    this._clearOrderedReaderVisual(state, pdfWin);
     try {
       const sel   = pdfWin.getSelection();
       const range = pdfWin.document.createRange();
@@ -4204,7 +4475,7 @@ Object.assign(ZoteroVim, {
       }
     }
 
-    const words = this._findWordStartsInSentence(pdfWin, coarseBadge, next);
+    const words = this._findWordStartsInSentence(pdfWin, coarseBadge, next, state);
     if (!words.length) {
       this._clearVisualHints(state, pdfWin);
       return;
@@ -4233,10 +4504,10 @@ Object.assign(ZoteroVim, {
    * any non-space character that follows whitespace — the sentence start
    * itself always counts as the first word start.
    */
-  _findWordStartsInSentence(pdfWin, coarseBadge, nextStart) {
+  _findWordStartsInSentence(pdfWin, coarseBadge, nextStart, state = null) {
     const doc = pdfWin.document;
-    const keys = this._readingOrderKeys(doc);
-    const nodes = this._cursorOrderedTextNodes(doc);
+    const keys = this._readingOrderKeys(doc, state);
+    const nodes = keys.items.map(it => it.node);
     const startIdx = this._cursorNodeIndex(nodes, coarseBadge.textNode);
     if (startIdx < 0) {
       return [{ textNode: coarseBadge.textNode, offset: coarseBadge.offset }];
@@ -4316,9 +4587,9 @@ Object.assign(ZoteroVim, {
 
   _placeCursorAtFirstText(state, pdfWin) {
     try {
-      const span = pdfWin.document.querySelector('.textLayer span');
-      if (!span) return;
-      const textNode = span.firstChild;
+      const [ordered] = this._cursorOrderedTextNodes(pdfWin.document, state);
+      const textNode = ordered
+        || pdfWin.document.querySelector('.textLayer span')?.firstChild;
       if (!textNode || textNode.nodeType !== 3) return;
       const sel   = pdfWin.getSelection();
       const range = pdfWin.document.createRange();
@@ -4343,13 +4614,15 @@ Object.assign(ZoteroVim, {
         || { left: 0, right: pdfWin.innerWidth || 800, top: 0, bottom: pdfWin.innerHeight || 800 };
       const x = (rect.left + rect.right) / 2;
       const y = (rect.top + rect.bottom) / 2;
+      const keys = this._readingOrderKeys(doc, state);
       let node = null;
       let offset = 0;
       try {
         const caret = doc.caretPositionFromPoint?.(x, y);
         const candidate = caret?.offsetNode;
         const owner = candidate?.nodeType === 3 ? candidate.parentElement : candidate;
-        if (candidate?.nodeType === 3 && owner?.closest?.('.textLayer')) {
+        if (candidate?.nodeType === 3 && owner?.closest?.('.textLayer')
+            && (!state._readerBodyText || keys.byNode.has(candidate))) {
           node = candidate;
           offset = caret.offset;
         }
@@ -4358,9 +4631,7 @@ Object.assign(ZoteroVim, {
       if (!node) {
         let best = null;
         let bestDistance = Infinity;
-        for (const candidate of this._cursorOrderedTextNodes(doc)) {
-          const r = candidate.parentElement?.getBoundingClientRect?.();
-          if (!r) continue;
+        for (const { node: candidate, rect: r } of keys.items) {
           const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
           const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
           const distance = dx * dx + dy * dy;
@@ -4394,50 +4665,48 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Extend selection up (direction=-1) or down (+1) by one line.
-   *
-   * PDF.js text spans are absolutely positioned so sel.modify('line') is
-   * unreliable.  Instead we scan .textLayer spans for the nearest span whose
-   * vertical midpoint is clearly above/below the current focus element, then
-   * call sel.extend() to move the selection focus there.  sel.extend()
-   * preserves the anchor, so the selection grows/shrinks correctly across
-   * multiple j/k presses.
+   * Extend selection up (direction=-1) or down (+1) by one reading-order line.
+   * The target is projected onto exact page-local token ranges, so a
+   * multi-column selection never leaks into the neighbouring column.
    */
   _extendByLine(state, pdfWin, direction) {
     try {
       pdfWin.focus();
       const doc = pdfWin.document;
-      const sel = pdfWin.getSelection();
-      if (!sel) return;
-      if ((sel.rangeCount === 0 || sel.isCollapsed) && state.visualCursor?.textNode?.isConnected) {
-        const restore = doc.createRange();
-        restore.setStart(state.visualCursor.textNode, state.visualCursor.offset);
-        restore.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(restore);
+      let endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return;
+      const { node, offset } = endpoints.focus;
+      const keys = this._readingOrderKeys(doc, state);
+      if (!endpoints.wordAnchor) {
+        endpoints = { ...endpoints,
+          wordAnchor: this._readerAnchorToken(keys, endpoints.anchor, endpoints.focus) };
       }
-      if (sel.rangeCount === 0) return;
-      if (!state.visualCursor || !state.visualCursor.textNode?.isConnected) {
-        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
-      }
-
-      if (!Number.isFinite(state.visualPreferredX)) {
-        state.visualPreferredX = this._cursorCurrentX(doc, sel, null);
-      }
-
-      const target = this._lineMoveTarget(
-        doc,
-        sel.focusNode,
-        sel.focusOffset,
-        direction,
-        state.visualPreferredX
-      );
+      const target = this._lineMoveTarget(doc, node, offset, direction, state.visualPreferredX, keys);
       if (!target) return;
-      if (target.staleX) state.visualPreferredX = null;
-      if (!target.node || target.stopped) return;
-
-      this._setVisualSelectionFromAnchor(state, pdfWin, target.node, target.offset,
-        { updatePreferredX: false });
+      if (target.stopped) {
+        this._showStatus(state, direction > 0 ? '→ document end' : '→ document top', 900);
+        return;
+      }
+      if (!target.node) return;
+      let result = { anchor: endpoints.anchor, focus: { node: target.node, offset: target.offset } };
+      let distance = Infinity;
+      for (const token of this._readerLineTokens(target.line.source)) {
+        const choice = this._readerTokenEndpoints(endpoints, token, keys);
+        const x = this._cursorCurrentX(doc, { focusNode: choice.focus.node,
+          focusOffset: choice.focus.offset });
+        if (!Number.isFinite(x)) continue;
+        const gap = Math.abs(x - target.preferredX);
+        if (gap < distance) {
+          distance = gap;
+          result = choice;
+        }
+      }
+      state.visualPreferredX = target.preferredX;
+      if (this._applyReaderVisualSelection(state, pdfWin, result.anchor, result.focus,
+          { keys, wordAnchor: endpoints.wordAnchor, updatePreferredX: false })) {
+        const length = this._readerSelectedText(state, pdfWin).length;
+        this._showStatus(state, '▶ ' + length + ' chars', 400);
+      }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByLine error: ' + e);
     }
@@ -4447,153 +4716,56 @@ Object.assign(ZoteroVim, {
   _extendByChar(state, pdfWin, direction) {
     try {
       pdfWin.focus();
-      const doc = pdfWin.document;
-      const sel = pdfWin.getSelection();
-      if (!sel) return;
-
-      if ((sel.rangeCount === 0 || sel.isCollapsed) && state.visualCursor?.textNode?.isConnected) {
-        const r = doc.createRange();
-        r.setStart(state.visualCursor.textNode, state.visualCursor.offset);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
-      }
-      if (sel.rangeCount === 0) return;
-      if (!state.visualCursor || !state.visualCursor.textNode?.isConnected) {
-        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
-      }
-
-      const nodes = this._cursorOrderedTextNodes(doc);
-      if (!nodes.length) return;
-      let idx = this._cursorNodeIndex(nodes, sel.focusNode);
-      if (idx < 0) idx = 0;
-      let pos = { idx, off: Math.max(0, Math.min(sel.focusOffset || 0, nodes[idx].length)) };
-      pos = direction > 0 ? this._cursorAdvancePos(nodes, pos) : this._cursorRetreatPos(nodes, pos);
-
-      const targetNode = nodes[Math.max(0, Math.min(pos.idx, nodes.length - 1))];
-      const targetOffset = Math.max(0, Math.min(pos.off, targetNode.length));
-      this._setVisualSelectionFromAnchor(state, pdfWin, targetNode, targetOffset);
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return;
+      const keys = this._readingOrderKeys(pdfWin.document, state);
+      const nodes = keys.items.map(it => it.node);
+      const idx = this._cursorNodeIndex(nodes, endpoints.focus.node);
+      if (idx < 0) return;
+      const off = Math.min(endpoints.focus.offset, nodes[idx].length);
+      const pos = direction > 0 ? this._cursorAdvancePos(nodes, { idx, off })
+        : this._cursorRetreatPos(nodes, { idx, off });
+      this._applyReaderVisualSelection(state, pdfWin, endpoints.anchor,
+        { node: nodes[pos.idx], offset: pos.off }, { keys, wordAnchor: endpoints.wordAnchor });
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByChar error: ' + e);
     }
   },
 
-  /**
-   * Extend selection to the end (direction>0) or start (direction<0) of the
-   * current paragraph.  Paragraph boundaries are detected as vertical gaps
-   * between .textLayer spans that exceed 0.5× the local line height.
-   *
-   * Forward (}): extend to the end of the last span of the current paragraph.
-   * Backward ({): extend to the start of the first span of the current
-   *   paragraph (or the previous one if already at the start).
-   */
+  /** Read a paragraph around a point, stopping at page, column or full-width block boundaries. */
+  _readerParagraphAt(keys, focus) {
+    const items = keys.items.filter(item => item.rect.width > 4 && item.rect.height > 3);
+    const index = items.findIndex(item => item.node === focus.node);
+    if (index < 0) return null;
+    const gap = Math.max(items[index].rect.height, 8) * 0.5;
+    const boundary = (a, b) => a.pageIdx !== b.pageIdx || a.colIdx !== b.colIdx
+      || a.line.block !== b.line.block || b.rect.top - a.rect.bottom > gap;
+    let start = index, end = index;
+    while (start > 0 && !boundary(items[start - 1], items[start])) start--;
+    while (end + 1 < items.length && !boundary(items[end], items[end + 1])) end++;
+    return { items, start, end };
+  },
+
   _extendByParagraph(state, pdfWin, direction) {
     try {
       pdfWin.focus();
-      const doc = pdfWin.document;
-      const sel = pdfWin.getSelection();
-      if (!sel) return;
-
-      // Restore/save anchor
-      if ((sel.rangeCount === 0 || sel.isCollapsed) && state.visualCursor) {
-        try {
-          const r = doc.createRange();
-          r.setStart(state.visualCursor.textNode, state.visualCursor.offset);
-          r.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(r);
-        } catch (_) { return; }
-      }
-      if (sel.rangeCount === 0) return;
-      if (!state.visualCursor) {
-        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
-      }
-
-      // Collect and sort visible text spans in reading order (page, column,
-      // line, left) so paragraph gaps never cross columns.
-      const spans = Array.from(doc.querySelectorAll('.textLayer span')).filter(s => {
-        const r = s.getBoundingClientRect();
-        return r.width > 4 && r.height > 3 && s.textContent.trim() && s.firstChild?.nodeType === 3;
-      });
-      const ordered = this._orderSpanItems(doc, spans);
-      const spanList = ordered.map(it => it.span);
-      if (spanList.length === 0) return;
-
-      // Find which span contains the selection focus.
-      const focusNode = sel.focusNode;
-      const focusEl   = focusNode?.nodeType === 3 ? focusNode.parentElement : focusNode;
-      let focusIdx    = spanList.findIndex(s => s === focusEl || s.contains(focusEl));
-      if (focusIdx < 0) focusIdx = direction > 0 ? 0 : spanList.length - 1;
-
-      // Line height for gap threshold.
-      const fr          = spanList[focusIdx].getBoundingClientRect();
-      const lineH       = Math.max(fr.height, 8);
-      const gapThreshold = lineH * 0.5;
-
-      // Build paragraph boundary set: index i means gap between spans[i] and spans[i+1].
-      const boundaries = [];
-      for (let i = 0; i < spanList.length - 1; i++) {
-        const r1 = spanList[i].getBoundingClientRect();
-        const r2 = spanList[i + 1].getBoundingClientRect();
-        if (r2.top - r1.bottom > gapThreshold) boundaries.push(i);
-      }
-
-      let targetNode = null, targetOffset = 0;
-
-      if (direction > 0) {
-        // Forward: find first boundary index >= focusIdx.
-        const bIdx = boundaries.find(b => b >= focusIdx);
-        const lastSpan = bIdx !== undefined ? spanList[bIdx] : spanList[spanList.length - 1];
-        const tn = lastSpan.firstChild;
-        if (tn && tn.nodeType === 3) { targetNode = tn; targetOffset = tn.data.length; }
-      } else {
-        // Backward: the current paragraph starts at the span right after the last
-        // boundary whose index is < focusIdx (or spans[0] if none).
-        const bBefore = boundaries.filter(b => b < focusIdx);
-        const paraStart = bBefore.length > 0 ? bBefore[bBefore.length - 1] + 1 : 0;
-
-        // If focus is already at the paragraph start, move to the previous paragraph's start.
-        let startIdx = paraStart;
-        if (focusIdx <= paraStart && bBefore.length > 0) {
-          const bBefore2 = bBefore.slice(0, -1);
-          startIdx = bBefore2.length > 0 ? bBefore2[bBefore2.length - 1] + 1 : 0;
-        }
-
-        const tn = spanList[startIdx].firstChild;
-        if (tn && tn.nodeType === 3) {
-          const off = tn.data.search(/\S/);
-          targetNode = tn; targetOffset = Math.max(0, off);
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return;
+      const keys = this._readingOrderKeys(pdfWin.document, state);
+      let paragraph = this._readerParagraphAt(keys, endpoints.focus);
+      if (!paragraph) return;
+      if (direction < 0 && paragraph.start > 0) {
+        const node = paragraph.items[paragraph.start].node;
+        if (node === endpoints.focus.node
+            && endpoints.focus.offset <= Math.max(0, node.data.search(/\S/))) {
+          paragraph = this._readerParagraphAt(keys, paragraph.items[paragraph.start - 1]);
         }
       }
-
-      if (!targetNode) return;
-
-      // Build range from saved anchor to new target.
-      const anchorNode   = state.visualCursor.textNode;
-      const anchorOffset = state.visualCursor.offset;
-      try {
-        const range = doc.createRange();
-        let anchorFirst = true;
-        if (anchorNode !== targetNode) {
-          anchorFirst = !!(anchorNode.compareDocumentPosition(targetNode) & 4);
-        } else {
-          anchorFirst = anchorOffset <= targetOffset;
-        }
-        if (anchorFirst) {
-          range.setStart(anchorNode, anchorOffset);
-          range.setEnd(targetNode, targetOffset);
-        } else {
-          range.setStart(targetNode, targetOffset);
-          range.setEnd(anchorNode, anchorOffset);
-        }
-        sel.removeAllRanges();
-        sel.addRange(range);
-        const selLen = sel.toString().length;
-        this._updateVisualCursor(state, pdfWin);
-        if (state.mode === 'visual') this._updateIndicator(state);
-        Zotero.debug('[ZoteroVim] _extendByParagraph dir=' + direction + ' len=' + selLen);
-      } catch (e) {
-        Zotero.debug('[ZoteroVim] _extendByParagraph range error: ' + e);
+      const node = paragraph.items[direction > 0 ? paragraph.end : paragraph.start].node;
+      const offset = direction > 0 ? node.length : Math.max(0, node.data.search(/\S/));
+      if (this._setVisualSelectionFromAnchor(state, pdfWin, node, offset, { keys })) {
+        const length = this._readerSelectedText(state, pdfWin).length;
+        this._showStatus(state, '▶ ' + length + ' chars', 600);
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByParagraph error: ' + e);
@@ -4606,10 +4778,9 @@ Object.assign(ZoteroVim, {
    *
    * Sentence boundary: [.!?]['")\]]* followed by whitespace or end-of-node.
    *
-   * Key: collect text nodes from ALL .textLayer spans (using querySelectorAll,
-   * sorted by position) so multi-page documents work correctly.  A single
-   * doc.querySelector('.textLayer') only returns the FIRST page's layer and
-   * will miss nodes on page 2+.
+   * Key: collect text nodes in native reading order from every mounted
+   * textLayer so multi-page documents work correctly.  Body-text mode has
+   * already removed publisher furniture from that list.
    */
   _extendBySentence(state, pdfWin, direction) {
     try {
@@ -4618,33 +4789,12 @@ Object.assign(ZoteroVim, {
       const sel = pdfWin.getSelection();
       if (!sel) return;
 
-      // Restore anchor if selection is collapsed / gone.
-      if ((sel.rangeCount === 0 || sel.isCollapsed) && state.visualCursor) {
-        const vc = state.visualCursor;
-        if (!vc.textNode.isConnected) {
-          Zotero.debug('[ZoteroVim] _extendBySentence: visualCursor node detached');
-          return;
-        }
-        try {
-          const r = doc.createRange();
-          r.setStart(vc.textNode, vc.offset);
-          r.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(r);
-        } catch (e) {
-          Zotero.debug('[ZoteroVim] _extendBySentence: restore failed: ' + e);
-          return;
-        }
-      }
-      if (sel.rangeCount === 0) return;
-      if (!state.visualCursor) {
-        state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
-      }
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) return;
 
-      // Build ordered list of non-empty text nodes from ALL .textLayer spans
-      // (one .textLayer per PDF page — querySelectorAll returns them all),
-      // in reading order: page, column, line, left.
-      const items = this._orderSpanItems(doc, Array.from(doc.querySelectorAll('.textLayer span')));
+      // Text nodes in native reading order; body-text mode already filters
+      // publisher furniture out of this list.
+      const { items } = this._readingOrderKeys(doc, state);
       const textNodes = [];
       for (const it of items) {
         const tn = it.span.firstChild;
@@ -4655,8 +4805,8 @@ Object.assign(ZoteroVim, {
         return;
       }
 
-      const focusNode   = sel.focusNode;
-      const focusOffset = sel.focusOffset;
+      const focusNode   = endpoints.focus.node;
+      const focusOffset = endpoints.focus.offset;
 
       // Find focusNode in our sorted list.
       let focusIdx = textNodes.indexOf(focusNode.nodeType === 3 ? focusNode : null);
@@ -4742,33 +4892,9 @@ Object.assign(ZoteroVim, {
 
       if (!targetNode) return;
 
-      // Build range from saved anchor to new target.
-      const anchorNode   = state.visualCursor.textNode;
-      const anchorOffset = state.visualCursor.offset;
-      try {
-        const range = doc.createRange();
-        let anchorFirst = true;
-        if (anchorNode !== targetNode) {
-          anchorFirst = !!(anchorNode.compareDocumentPosition(targetNode) & 4);
-        } else {
-          anchorFirst = anchorOffset <= targetOffset;
-        }
-        if (anchorFirst) {
-          range.setStart(anchorNode, anchorOffset);
-          range.setEnd(targetNode, targetOffset);
-        } else {
-          range.setStart(targetNode, targetOffset);
-          range.setEnd(anchorNode, anchorOffset);
-        }
-        sel.removeAllRanges();
-        sel.addRange(range);
-        const selLen = sel.toString().length;
-        this._updateVisualCursor(state, pdfWin);
-        if (state.mode === 'visual') this._updateIndicator(state);
-        Zotero.debug('[ZoteroVim] _extendBySentence dir=' + direction +
-                     ' focusIdx=' + focusIdx + ' len=' + selLen);
-      } catch (e) {
-        Zotero.debug('[ZoteroVim] _extendBySentence range error: ' + e);
+      if (this._setVisualSelectionFromAnchor(state, pdfWin, targetNode, targetOffset)) {
+        const length = this._readerSelectedText(state, pdfWin).length;
+        this._showStatus(state, '▶ ' + length + ' chars', 600);
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendBySentence error: ' + e);
@@ -4868,55 +4994,19 @@ Object.assign(ZoteroVim, {
 
   /**
    * Visual mode `o` — swap selection anchor and focus (like Vim's o).
-   * The visible highlighted range is unchanged; the logical cursor jumps to the
-   * opposite end so subsequent j/k/h/l/w/b/(/)/… extend from there.
-   *
-   * Uses sel.setBaseAndExtent() to physically move the browser's anchor+focus,
-   * so sel.modify() (used by word extension) also works correctly after the swap.
+   * The visible highlighted range is unchanged; the logical cursor jumps to
+   * the opposite end so subsequent j/k/h/l/w/b/(/)/… extend from there.
    */
   _swapVisualEnds(state, pdfWin) {
     try {
       pdfWin.focus();
-      const sel = pdfWin.getSelection();
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
-      if (!state.visualCursor) return;
-
-      const range          = sel.getRangeAt(0);
-      const oldAnchorNode  = state.visualCursor.textNode;
-      const oldAnchorOff   = state.visualCursor.offset;
-
-      // Which end of the DOM range is our logical anchor?
-      const anchorIsStart  =
-        oldAnchorNode === range.startContainer && oldAnchorOff === range.startOffset;
-
-      // Old focus = the other end of the range.
-      const oldFocusNode = anchorIsStart ? range.endContainer   : range.startContainer;
-      const oldFocusOff  = anchorIsStart ? range.endOffset       : range.startOffset;
-
-      // Update our saved anchor to the old focus.
-      state.visualCursor = { textNode: oldFocusNode, offset: oldFocusOff };
-
-      // Move the browser selection so that:
-      //   new anchor = oldFocus, new focus = oldAnchor
-      // setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset) is
-      // supported in Gecko and allows "backward" selections where focus < anchor.
-      try {
-        sel.setBaseAndExtent(oldFocusNode, oldFocusOff, oldAnchorNode, oldAnchorOff);
-        Zotero.debug('[ZoteroVim] _swapVisualEnds: setBaseAndExtent OK' +
-                     ' newAnchorOff=' + oldFocusOff + ' newFocusOff=' + oldAnchorOff);
-      } catch (e1) {
-        Zotero.debug('[ZoteroVim] _swapVisualEnds: setBaseAndExtent failed: ' + e1);
-        // Fallback: collapse to old focus then extend to old anchor.
-        try {
-          sel.collapse(oldFocusNode, oldFocusOff);
-          sel.extend(oldAnchorNode, oldAnchorOff);
-          Zotero.debug('[ZoteroVim] _swapVisualEnds: collapse+extend fallback OK');
-        } catch (e2) {
-          Zotero.debug('[ZoteroVim] _swapVisualEnds: fallback also failed: ' + e2);
-        }
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (endpoints) {
+        const { focus, anchor } = endpoints;
+        const keys = this._readingOrderKeys(pdfWin.document, state);
+        this._applyReaderVisualSelection(state, pdfWin, focus, anchor,
+          { keys, wordAnchor: this._readerAnchorToken(keys, focus, anchor) });
       }
-      state.visualPreferredX = this._cursorCurrentX(pdfWin.document, sel, state.visualPreferredX);
-      this._updateVisualCursor(state, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _swapVisualEnds error: ' + e);
     }
@@ -4931,51 +5021,34 @@ Object.assign(ZoteroVim, {
    * sub-range for each one's selected portion, and collect those rects.
    * Text-node rects are always tight bounds around actual glyphs.
    */
-  _getRangeTextRects(range, doc) {
+  _getRangeTextRects(range, doc, onRect = null) {
     const rects = [];
-    const startNode = range.startContainer;
-    const endNode   = range.endContainer;
-
-    // Fast path: single text node.
-    if (startNode === endNode && startNode.nodeType === 3) {
-      for (const r of range.getClientRects()) {
-        if (r.width > 1 && r.height > 1) rects.push(r);
+    const start = range.startContainer;
+    const end = range.endContainer;
+    const append = (part, node) => {
+      for (const rect of part.getClientRects()) {
+        if (!(rect.width > 0 && rect.height > 0)) continue;
+        rects.push(rect);
+        onRect?.(rect, node);
       }
+    };
+    if (start === end && start.nodeType === 3) {
+      append(range, start);
       return rects;
     }
 
-    // Walk all text nodes under the common ancestor, collecting rects for
-    // the selected portion of each one.
-    const root   = range.commonAncestorContainer;
-    const walker = doc.createTreeWalker(
-      root.nodeType === 3 ? root.parentNode : root,
-      0x4,  // SHOW_TEXT
-      null
-    );
-
-    let started = false;
-    let node;
-    while ((node = walker.nextNode())) {
-      if (!started) {
-        if (node !== startNode) continue;
-        started = true;
+    const walker = doc.createTreeWalker(range.commonAncestorContainer, 0x4);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      const from = node === start ? range.startOffset : 0;
+      const to = node === end ? range.endOffset : node.length;
+      if (to > from) {
+        const part = doc.createRange();
+        part.setStart(node, from);
+        part.setEnd(node, to);
+        append(part, node);
       }
-
-      const startOff = (node === startNode) ? range.startOffset : 0;
-      const endOff   = (node === endNode)   ? range.endOffset   : node.length;
-
-      if (startOff < endOff) {
-        try {
-          const sub = doc.createRange();
-          sub.setStart(node, startOff);
-          sub.setEnd(node, endOff);
-          for (const r of sub.getClientRects()) {
-            if (r.width > 1 && r.height > 1) rects.push(r);
-          }
-        } catch (_) {}
-      }
-
-      if (node === endNode) break;
+      if (node === end) break;
     }
     return rects;
   },
@@ -5032,7 +5105,7 @@ Object.assign(ZoteroVim, {
     const colorName = Object.entries(this.COLORS).find(([, v]) => v === color)?.[0] || color;
     this._showStatus(state, '▶ ' + (opts?.focusComment ? 'note' : colorName), 800);
 
-    const params = state._flashSelection ? null : (state.selectionParams ||
+    const params = (state._flashSelection || state._orderedVisual) ? null : (state.selectionParams ||
       (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null));
     if (params?.annotation) {
       state.selectionParams     = null;
@@ -5181,60 +5254,53 @@ Object.assign(ZoteroVim, {
   async _createAnnotationFromSelection(reader, state, pdfWin, type, color, opts = null) {
     Zotero.debug('[ZoteroVim] _createAnnotation: start type=' + type + ' color=' + color);
     const sel = pdfWin.getSelection?.();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-      Zotero.debug('[ZoteroVim] _createAnnotation: no selection (isCollapsed=' + sel?.isCollapsed + ')');
+    const ordered = this._orderedReaderVisual(state, pdfWin);
+    const doc = pdfWin.document;
+    const text = this._normalizeReaderSelectionText(this._readerSelectedText(state, pdfWin));
+    if (!text) {
+      Zotero.debug('[ZoteroVim] _createAnnotation: no selection');
       this._showStatus(state, '✗ no selection');
       return;
     }
     try {
-      const range = sel.getRangeAt(0);
-      // Use text-node-level rects to avoid the spurious full-page rects that
-      // range.getClientRects() emits for cross-page selections.
-      const clientRects = this._getRangeTextRects(range, pdfWin.document);
-      Zotero.debug('[ZoteroVim] _createAnnotation: clientRects=' + clientRects.length);
-      if (clientRects.length === 0) {
-        this._showStatus(state, '✗ no rects');
-        return;
-      }
-
-      const text = sel.toString().normalize('NFKC').replace(/\n/g, ' ').replace(/ {2,}/g, ' ').trim();
-      Zotero.debug('[ZoteroVim] _createAnnotation: text="' + text.slice(0, 60) + '"');
-
       const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
       if (!pdfViewer) { this._showStatus(state, '✗ no pdfViewer'); return; }
 
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment'); return; }
 
-      // ── Group client rects by page ─────────────────────────────────────────
-      // Match each screen rect to the .page element whose bounding rect
-      // contains the rect's centre-y.
-      const allPageEls = Array.from(
-        pdfWin.document.querySelectorAll('.page[data-page-number]')
-      );
-      const pageBounds = allPageEls.map(el => ({
-        el,
-        pageIndex: parseInt(el.dataset.pageNumber) - 1,
-        bounds: el.getBoundingClientRect(),
-      }));
-      const pageGroupMap = new Map();
-      for (const rect of clientRects) {
-        const cy = (rect.top + rect.bottom) / 2;
-        for (const { el, pageIndex, bounds } of pageBounds) {
-          if (cy >= bounds.top && cy <= bounds.bottom) {
-            if (!pageGroupMap.has(pageIndex)) pageGroupMap.set(pageIndex, { el, rects: [] });
-            pageGroupMap.get(pageIndex).rects.push(rect);
-            break;
+      // ── Group exact text-node rects by page ───────────────────────────────
+      // Ordered Visual ranges know their own page elements; a native mouse
+      // selection resolves each node through its closest .page element.
+      const runs = ordered?.runs || Array.from({ length: sel?.rangeCount || 0 },
+        (_, i) => ({ range: sel.getRangeAt(i) }));
+      const groups = new Map();
+      let complete = runs.length > 0;
+      for (const { range, page } of runs) {
+        const rects = this._getRangeTextRects(range, doc, (rect, node) => {
+          const el = page || node.parentElement?.closest?.('.page[data-page-number]');
+          const pageIndex = Number(el?.dataset.pageNumber) - 1;
+          if (!Number.isInteger(pageIndex) || pageIndex < 0) {
+            complete = false;
+            return;
           }
-        }
+          if (!groups.has(pageIndex)) groups.set(pageIndex, { pageIndex, el, rects: [] });
+          groups.get(pageIndex).rects.push(rect);
+        });
+        if (!rects.length && range.toString().trim()) complete = false;
       }
-      // Sort in document order; Zotero supports at most 2 pages per annotation.
-      const pageGroups = [...pageGroupMap.entries()]
-        .sort(([a], [b]) => a - b)
-        .slice(0, 2)
-        .map(([pageIndex, { el, rects }]) => ({ pageIndex, el, rects }));
-
-      if (pageGroups.length === 0) { this._showStatus(state, '✗ no page el'); return; }
+      const pageGroups = [...groups.values()].sort((a, b) => a.pageIndex - b.pageIndex);
+      if (!complete || !pageGroups.length) {
+        this._showStatus(state, this._isZhLocale()
+          ? '✗ 无法定位完整选区，仍可复制' : '✗ Cannot locate the whole selection. You can still copy it.', 2200);
+        return;
+      }
+      if (pageGroups.length > 2 || (pageGroups.length === 2
+          && pageGroups[1].pageIndex !== pageGroups[0].pageIndex + 1)) {
+        this._showStatus(state, this._isZhLocale()
+          ? '✗ 批注限相邻两页，仍可复制选区' : '✗ Annotations fit two adjacent pages. You can still copy.', 2200);
+        return;
+      }
       Zotero.debug('[ZoteroVim] _createAnnotation: spanning ' + pageGroups.length + ' page(s)');
 
       // ── Convert screen rects → PDF coords for one page group ──────────────
@@ -5289,7 +5355,7 @@ Object.assign(ZoteroVim, {
       // Two-page:     { pageIndex, rects, nextPageRects }  (Zotero's own format)
       const firstGroup    = pageGroups[0];
       const firstPdfRects = await toPdfRects(firstGroup);
-      if (firstPdfRects.length === 0) {
+      if (firstPdfRects.length !== firstGroup.rects.length) {
         this._showStatus(state, '✗ bad rects');
         return;
       }
@@ -5298,7 +5364,11 @@ Object.assign(ZoteroVim, {
 
       if (pageGroups.length === 2) {
         const nextPdfRects = await toPdfRects(pageGroups[1]);
-        if (nextPdfRects.length > 0) position.nextPageRects = nextPdfRects;
+        if (nextPdfRects.length !== pageGroups[1].rects.length) {
+          this._showStatus(state, '✗ bad rects');
+          return;
+        }
+        position.nextPageRects = nextPdfRects;
       }
 
       // sortIndex: Zotero's exact format is PPPPP|OOOOOO|TTTTT
@@ -5326,6 +5396,7 @@ Object.assign(ZoteroVim, {
         } catch (_) { return String(firstGroup.pageIndex + 1); }
       })();
 
+      if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
       const annotItem = new Zotero.Item('annotation');
       annotItem.libraryID            = attachment.libraryID;
       annotItem.parentID             = attachment.id;
@@ -5364,6 +5435,8 @@ Object.assign(ZoteroVim, {
       state.lastAnnotationKey = annotItem.key;
       // Created here: pressing `i` must not re-centre the PDF on it.
       state._freshAnnotationKey = annotItem.key;
+      if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
+      this._clearOrderedReaderVisual(state, pdfWin);
       this._showStatus(state, '✓ annotated', 1200);
       try { pdfWin.getSelection()?.removeAllRanges(); } catch (_) {}
       if (opts?.focusComment) {
@@ -5371,6 +5444,7 @@ Object.assign(ZoteroVim, {
         return;
       }
       setTimeout(() => {
+        if (state._orderedVisual || (state.activePdfWin && state.activePdfWin !== pdfWin)) return;
         this._setMode(state, 'normal');
         try { pdfWin.focus(); } catch (_) {}
         this._selectAnnotationQuietly(reader, annotItem.key);
@@ -5686,24 +5760,21 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  _copyOrderedReaderSelection(event, state, pdfWin) {
+    if (!event.clipboardData || state._readerFlash || state._translationPopup
+        || event.target?.closest?.('input, textarea, [contenteditable="true"]')) return;
+    const ordered = this._orderedReaderVisual(state, pdfWin);
+    if (!ordered) return;
+    const text = this._normalizeReaderSelectionText(ordered.text);
+    if (!text) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  },
+
   _copySelection(state, pdfWin) {
     try {
-      const sel = pdfWin.getSelection?.();
-      if (sel && !sel.isCollapsed) {
-        let text = sel.toString();
-
-        // 1. Decompose Unicode ligatures and compatibility characters.
-        //    NFKC turns ﬁ→fi, ﬂ→fl, ﬀ→ff, ﬃ→ffi, ﬄ→ffl, etc.
-        text = text.normalize('NFKC');
-
-        // 2. PDF.js stores each visual line as a separate span, so
-        //    sel.toString() inserts \n at every line wrap even within a
-        //    flowing paragraph.  Replace those with a single space.
-        text = text.replace(/\n/g, ' ');
-
-        // 3. Collapse any runs of multiple spaces left by the above.
-        text = text.replace(/ {2,}/g, ' ').trim();
-
+      const text = this._normalizeReaderSelectionText(this._readerSelectedText(state, pdfWin));
+      if (text) {
         const clipboardHelper = Components.classes['@mozilla.org/widget/clipboardhelper;1']
           .getService(Components.interfaces.nsIClipboardHelper);
         clipboardHelper.copyString(text);
@@ -7626,56 +7697,23 @@ Object.assign(ZoteroVim, {
     try {
       pdfWin.focus();
       const doc = pdfWin.document;
-      const sel = pdfWin.getSelection();
-
-      // Find an element to anchor the paragraph search.
-      const rawFocus = sel?.focusNode || state.visualCursor?.textNode;
-      if (!rawFocus) { this._showStatus(state, '✗ no selection', 2000); return; }
-      const focusEl = rawFocus.nodeType === 3 ? rawFocus.parentElement : rawFocus;
-
-      // Collect and sort visible .textLayer spans in reading order (same as
-      // _extendByParagraph), so paragraph gaps never cross columns.
-      const spans = Array.from(doc.querySelectorAll('.textLayer span')).filter(s => {
-        const r = s.getBoundingClientRect();
-        return r.width > 4 && r.height > 3 && s.textContent.trim() && s.firstChild?.nodeType === 3;
-      });
-      const spanList = this._orderSpanItems(doc, spans).map(it => it.span);
-      if (spanList.length === 0) { this._showStatus(state, '✗ no text', 2000); return; }
-
-      let focusIdx = spanList.findIndex(s => s === focusEl || s.contains(focusEl));
-      if (focusIdx < 0) focusIdx = 0;
-
-      const lineH       = Math.max(spanList[focusIdx].getBoundingClientRect().height, 8);
-      const gapThreshold = lineH * 0.5;
-
-      // Walk backward to find paragraph start.
-      let paraStart = 0;
-      for (let i = focusIdx; i > 0; i--) {
-        const r1 = spanList[i - 1].getBoundingClientRect();
-        const r2 = spanList[i].getBoundingClientRect();
-        if (r2.top - r1.bottom > gapThreshold) { paraStart = i; break; }
-      }
-
-      // Walk forward to find paragraph end.
-      let paraEnd = spanList.length - 1;
-      for (let i = focusIdx + 1; i < spanList.length; i++) {
-        const r1 = spanList[i - 1].getBoundingClientRect();
-        const r2 = spanList[i].getBoundingClientRect();
-        if (r2.top - r1.bottom > gapThreshold) { paraEnd = i - 1; break; }
-      }
-
-      // Concatenate span text and normalise.
-      const parts = [];
-      for (let i = paraStart; i <= paraEnd; i++) parts.push(spanList[i].textContent);
-      let text = parts.join('\n').normalize('NFKC').replace(/\n/g, ' ')
-                      .replace(/ {2,}/g, ' ').trim();
+      const endpoints = this._readerVisualEndpoints(state, pdfWin);
+      if (!endpoints) { this._showStatus(state, '✗ no selection', 2000); return; }
+      const keys = this._readingOrderKeys(doc, state);
+      const paragraph = this._readerParagraphAt(keys, endpoints.focus);
+      if (!paragraph) { this._showStatus(state, '✗ no text', 2000); return; }
+      const { items, start, end } = paragraph;
+      const first = items[start].node, last = items[end].node;
+      const selected = this._readerVisualRuns(doc, { node: first, offset: 0 },
+        { node: last, offset: last.length }, keys);
+      const text = this._normalizeReaderSelectionText(selected?.text || '');
 
       if (!text) { this._showStatus(state, '✗ no text', 2000); return; }
 
       Components.classes['@mozilla.org/widget/clipboardhelper;1']
         .getService(Components.interfaces.nsIClipboardHelper).copyString(text);
       this._showStatus(state, '✓ copied paragraph (' + text.length + ' chars)', 1500);
-      Zotero.debug('[ZoteroVim] yankParagraph spans=' + (paraEnd - paraStart + 1) +
+      Zotero.debug('[ZoteroVim] yankParagraph spans=' + (end - start + 1) +
                    ' len=' + text.length);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _yankParagraph error: ' + e);

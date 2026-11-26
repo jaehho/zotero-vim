@@ -54,24 +54,39 @@ to **2.0.0**.
 ### Flash text selection (`V` / `C`)
 
 Ported from upstream `8256da0` (`content/zoteroVimFlash.js`), with the
-self-contained index/target refinements from `d0aff56`. The file reuses this
-tree's helpers instead of duplicating them:
+self-contained index/target refinements and the reading-order helpers from
+`d0aff56`. The file reuses this tree's helpers instead of duplicating them:
 
-- text layout/reading order: `_orderSpanItems()` / `_readingOrderKeys()`
+- text layout/reading order: `_readingOrderKeys(doc, state)` (native page
+  blocks/columns) and the legacy `_orderSpanItems()` column sort
+- ordered Visual ranges: `_readerVisualEndpoints`, `_orderedReaderVisual`,
+  `_applyReaderVisualSelection`, `_readerAnchoredTokenEndpoints`
 - visible geometry: `_flashViewport()`, `_flashRectVisible()`, `_flashLabels()`,
   `_pdfTextHasGap()` (from `zoteroVimLinks.js`, ported in `365975a`)
 - hint badges: `_createHintBadge()`, `_layoutHintBadges()` (now accept a
   pre-measured target rect / `measure = false`)
 
-`d0aff56`'s reading-order rewrite (`_readingOrderKeys(doc, state)`,
-`_orderedReaderVisual`, `_readerVisualEndpoints`, `_applyReaderVisualSelection`,
-`_readerAnchoredTokenEndpoints`) is **not** imported: this tree keeps its
-existing Visual/Cursor selection core, so Flash maps its result onto
-`selection.setBaseAndExtent()` plus `state.visualCursor` as `8256da0` did.
+`d0aff56`'s page-layout core was adapted rather than replacing the whole
+reader: `_readingOrderKeys` keeps the legacy `columns`/`layerIdx` fields (as a
+lazy getter) for `_orderSpanItems()` and returns new `items`/`lines`/`byNode`
+in native publisher order. Visual/Cursor motions, word/line/paragraph/sentence
+extension, text objects, Flash results and copy/annotation all project through
+`_readerVisualRuns`, which paints exact page-local DOM runs (Gecko allows a
+multi-range selection). The existing `state.visualCursor`, hint flow, overlays
+and `_flashSelection` suppression are preserved; `_orderedVisual` is cleared by
+`Esc`, pointer-down on a page, leaving Visual mode, and reader teardown.
 `V`/`C` are rebound from the old `Enter Cursor` aliases; `c` still enters Cursor
-mode. `Esc` restores the pre-Flash selection and
-`state._flashSelection` suppresses stale native selection-popup parameters when
-the Flash range is annotated.
+mode.
+
+### Body text only (`:`, then "Toggle body text only")
+
+Ported from `d0aff56`: `_readerBodyPageLines` recognizes running heads,
+page-number footers, captions and author notes on each text layer, and
+`_readingOrderKeys` keeps evidence for pages that scroll out of PDF.js's
+rendered window. With `state._readerBodyText` enabled, Flash,
+Visual/Cursor motions and sentence hints skip those lines; the mode indicator
+shows `BODY` / `正文`. The toggle is command-palette only (no default binding)
+and is kept per reader, matching upstream.
 
 
 ### How the leader key works

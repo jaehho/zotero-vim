@@ -443,6 +443,20 @@ check('palette filters by text and exact key, then Enter runs the selected actio
   assert.equal(ui.filtered[0].action, 'firstPage');
 });
 
+check('the reader command palette toggles body selection without affecting another reader', () => {
+  const f = fixture();
+  const other = fixture();
+  f.secondary.PDFViewerApplication = { pdfViewer: { pagesCount: 2 } };
+  for (const enabled of [true, false]) {
+    f.pdfKey(':', f.secondary);
+    const ui = f.queryPalette('只选正文');
+    assert.equal(ui.filtered[0]?.action, 'toggleReaderBodyText');
+    f.helpKey('Enter');
+    assert.equal(f.state._readerBodyText, enabled);
+    assert(!other.state._readerBodyText);
+  }
+});
+
 check('remapped library palette, Enter and no-result Enter stay safe', () => {
   const f = fixture();
   const original = f.z._executeMainAction;

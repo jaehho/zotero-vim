@@ -130,6 +130,7 @@ Object.assign(ZoteroVim, {
       fuzzyTOC: 'Fuzzy table-of-contents picker',
       readerCaptionPick: 'Search figure and table captions',
       readerOutlinePick: 'Search PDF headings',
+      toggleReaderBodyText: 'Toggle body text only',
       focusReaderSidebar: 'Focus or reopen outline explorer',
       toggleReaderSidebarOutline: 'Toggle outline explorer overlay',
       toggleReaderSplitHorizontal: 'Toggle horizontal split',
@@ -319,6 +320,7 @@ Object.assign(ZoteroVim, {
       fuzzyTOC: '目录模糊搜索',
       readerCaptionPick: '搜索图表题注',
       readerOutlinePick: '搜索 PDF 目录标题',
+      toggleReaderBodyText: '切换只选正文',
       focusReaderSidebar: '聚焦或重新打开目录浏览',
       toggleReaderSidebarOutline: '切换目录浏览浮层',
       toggleReaderSplitHorizontal: '切换水平分栏',
@@ -726,7 +728,8 @@ Object.assign(ZoteroVim, {
       for (const action of [
         'openSearch', 'firstPage', 'lastPage', 'scrollTop', 'scrollCenter', 'scrollBottom',
         'prevPage', 'nextPage', 'followLink', 'findNext', 'findPrevious', 'translateSelection',
-        'fuzzyTOC', 'readerCaptionPick', 'readerOutlinePick', 'focusReaderSidebar',
+        'fuzzyTOC', 'readerCaptionPick', 'readerOutlinePick', 'toggleReaderBodyText',
+        'focusReaderSidebar',
         'toggleReaderSidebarOutline', 'toggleReaderNotesSidebar', 'toggleMarksExplorer',
         'toggleReaderSpread', 'toggleReaderSpreadParity', 'setReaderSinglePage',
         'setReaderOddSpread', 'setReaderEvenSpread', 'toggleReaderSplitHorizontal',
@@ -949,6 +952,7 @@ Object.assign(ZoteroVim, {
           : this._compactShortcutHelpRows(this._shortcutHelpRows());
       }
       const selection = sourceWin.getSelection?.();
+      ui.orderedVisual = owner.reader ? this._orderedReaderVisual?.(owner, sourceWin) : null;
       for (let i = 0; i < (selection?.rangeCount || 0); i++) {
         ui.ranges.push(selection.getRangeAt(i).cloneRange());
       }
@@ -1378,6 +1382,10 @@ Object.assign(ZoteroVim, {
       if (ui.focus?.isConnected) ui.focus.focus();
       if (ui.textSelection && ui.focus?.isConnected) {
         ui.focus.setSelectionRange(...ui.textSelection);
+      } else if (ui.orderedVisual) {
+        if (this._orderedReaderVisual(owner, ui.sourceWin) === ui.orderedVisual) {
+          this._paintOrderedReaderVisual(ui.sourceWin, ui.orderedVisual);
+        }
       } else if (ui.anchor && ui.anchor[0].isConnected && ui.anchor[2].isConnected) {
         ui.sourceWin.getSelection().setBaseAndExtent(...ui.anchor);
       } else if (ui.ranges.length
