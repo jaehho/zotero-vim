@@ -309,6 +309,13 @@ If the PDF has no outline the picker shows "No table of contents available".
 This complements the outline explorer overlay (`<space>e`): the fuzzy picker is
 faster for long outlines, the explorer mirrors the tree with hints.
 
+#### Caption picker (`<leader>fg`)
+
+Press Space then `f` then `g` to search figure and table captions. Entries are
+labelled like `Figure 2 · p. 7 <caption text>`; the query matches the label,
+the caption text and the page (for example `fig 2`, `p. 7` or `table IV`).
+`Enter` jumps to the caption and frames the figure or table body in the pane.
+
 #### Reader split view
 
 | Key | Action |
@@ -644,12 +651,20 @@ current page and, as a fallback, on any clickable element in snapshots/EPUBs.
 #### Annotation navigation and editing
 
 Use `[` and `]` to move between annotations. The selected annotation is
-highlighted in the PDF and scrolled to in the sidebar.
+highlighted in the PDF and scrolled to in the sidebar. The bare brackets wait
+about 400 ms for a target suffix (`a`, `f`, `t`, `s`, `m`); if no suffix
+arrives they perform the annotation jump. Press `Escape` to cancel a pending
+bracket chord without jumping.
 
 | Key | Action |
 |-----|--------|
 | `[` | Jump to previous annotation |
 | `]` | Jump to next annotation |
+| `[a` / `]a` | Longer alias for `[` / `]` |
+| `[f` / `]f` | Jump to the previous / next figure caption (frames the figure) |
+| `[t` / `]t` | Jump to the previous / next table caption (frames the table) |
+| `[s` / `]s` | Jump to the previous / next PDF outline heading |
+| `[m` / `]m` | Jump to the previous / next saved mark |
 | `Enter` | Open the selected annotation's comment field for editing |
 | `i` | Enter Insert mode **and** focus the annotation comment field |
 | `y` | Copy the annotation's **highlighted text** to the clipboard, or — if no annotation is selected — the parent item's **full bibliographic reference** |
@@ -960,6 +975,11 @@ failures are reported to `zv-startup.log` in the profile directory with
 | `clearSearch` | Close / clear find bar |
 | `prevAnnotation` | Jump to previous annotation |
 | `nextAnnotation` | Jump to next annotation |
+| `prevFigure` / `nextFigure` | Jump to previous / next figure caption |
+| `prevTable` / `nextTable` | Jump to previous / next table caption |
+| `prevHeading` / `nextHeading` | Jump to previous / next PDF outline heading |
+| `prevBookmark` / `nextBookmark` | Jump to previous / next saved mark |
+| `readerCaptionPick` | Search figure and table captions (`<leader>fg`) |
 | `editAnnotation` | Focus annotation comment field (Enter) |
 | `deleteAnnotation` | Delete selected annotation |
 | `filterYellow` | Filter sidebar to Yellow annotations only |

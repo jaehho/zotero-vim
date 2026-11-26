@@ -792,6 +792,695 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  // ── Reader jump targets ([f / ]f, [t / ]t, [s / ]s, [m / ]m) ───────────────
+  // Caption sources and bracket categories follow Zotero Neo v0.3.0. Shared
+  // geometry helpers (_readerUnionRects, _showReaderJumpCue, …) live in
+  // zoteroVimLinks.js and are reused here.
+
+  /** Snapshot this pane before a picker or jump; coordinates are PDF units. */
+  _readerOutlineReadingPosition(pdfWin) {
+    const viewer = pdfWin.PDFViewerApplication?.pdfViewer;
+    const location = viewer?._location;
+    const pageNumber = Number.isInteger(viewer?.currentPageNumber) && viewer.currentPageNumber > 0
+      ? viewer.currentPageNumber : Math.max(1, location?.pageNumber || 1);
+    const position = { pageIndex: pageNumber - 1, left: null, top: null, viewport: null };
+    if (location?.pageNumber === pageNumber) {
+      if (Number.isFinite(location.left)) position.left = location.left;
+      if (Number.isFinite(location.top)) position.top = location.top;
+    }
+    try {
+      const page = viewer?.getPageView?.(position.pageIndex) || viewer?._pages?.[position.pageIndex];
+      position.viewport = page?.viewport || null;
+      if (position.top === null) {
+        const container = this._getScrollContainer(pdfWin);
+        const bounds = container?.getBoundingClientRect?.();
+        const rect = page?.div?.getBoundingClientRect?.();
+        if (bounds && rect) {
+          const x = Math.max(0, bounds.left + (container.clientLeft || 0)
+            - rect.left - (page.div.clientLeft || 0));
+          const y = Math.max(0, bounds.top + (container.clientTop || 0)
+            - rect.top - (page.div.clientTop || 0));
+          const point = page.getPagePoint?.(x, y) || position.viewport?.convertToPdfPoint?.(x, y);
+          if (Number.isFinite(point?.[0])) position.left = point[0];
+          if (Number.isFinite(point?.[1])) position.top = point[1];
+        }
+      }
+    } catch (_) {} // Older/unrendered viewers can still be located by page number.
+    return position;
+  },
+
+  /** Use the authored destination and let the page's text identify the visual cue. */
+  async _goToReaderHeading(state, reader, pdfWin, entry, isCurrent, position = null) {
+    const ok = await this._goToReaderOutlineEntry(reader, pdfWin, entry);
+    if (ok && isCurrent()) void this._cueReaderHeading(state, pdfWin, entry, position);
+    return ok;
+  },
+
+  async _cueReaderHeading(state, pdfWin, entry, position) {
+    const app = pdfWin.PDFViewerApplication;
+    const pdfDoc = app?.pdfDocument;
+    const viewer = app?.pdfViewer;
+    if (!pdfDoc || typeof viewer?.getPageView !== 'function') return;
+    this._clearReaderJumpCue(state, pdfWin);
+    const cues = state._readerJumpCues || (state._readerJumpCues = new Map());
+    const pending = {};
+    cues.set(pdfWin, pending);
+    try {
+      position ||= await this._readerOutlineHeadingPosition(entry, pdfDoc);
+      if (!Number.isInteger(position.pageIndex) || !viewer.getPageView(position.pageIndex)) return;
+      let region = null;
+      if (typeof pdfDoc.getPage === 'function') {
+        try {
+          const page = await this._readerPdfPage(pdfDoc, position.pageIndex);
+          if (cues.get(pdfWin) !== pending) return;
+          const { items } = await page.getTextContent();
+          region = this._readerHeadingTextRect(entry.title, this._readerPdfTextLines(items), position);
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] locate heading text: ' + e);
+        }
+      }
+      if (cues.get(pdfWin) !== pending || pdfWin.closed
+          || pdfWin.PDFViewerApplication?.pdfDocument !== pdfDoc) return;
+      const page = viewer.getPageView(position.pageIndex);
+      region ||= this._readerJumpAnchorRect(page, position);
+      if (region) this._showReaderJumpCue(state, pdfWin, page, region);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] cue outline heading: ' + e);
+    } finally {
+      if (cues.get(pdfWin) === pending) cues.delete(pdfWin);
+    }
+  },
+
+  /** Match the literal heading, allowing the printed section number and wrapped lines. */
+  _readerHeadingTextRect(title, lines, position) {
+    const key = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    const unnumber = text => text.replace(/^(?:\d+(?:\.\d+)*[.)]?|[IVXLCDM]+[.)]?)\s+/u, '');
+    const query = key(unnumber(title));
+    if (!query) return null;
+    const lineRect = line => [line.x, line.y - line.height * 0.22, line.right, line.y + line.height];
+    const matches = [];
+    for (let i = 0; i < lines.length; i++) {
+      const first = lines[i];
+      let current = first;
+      let text = key(unnumber(first.text));
+      if (!text || !query.startsWith(text)) continue;
+      let rect = lineRect(first);
+      for (let j = i + 1; text !== query && j < lines.length; j++) {
+        const next = lines[j];
+        const step = current.y - next.y;
+        if (step > current.height * 1.65) break;
+        if (step < current.height * 0.6 || Math.abs(next.x - first.x) > first.height) continue;
+        text += key(next.text);
+        if (!query.startsWith(text)) break;
+        rect = this._readerUnionRects(rect, lineRect(next));
+        current = next;
+      }
+      if (text === query) matches.push(rect);
+    }
+    if (matches.length < 2) return matches[0] || null;
+    if (!Number.isFinite(position.top)) return null;
+    const distance = rect => Math.abs(rect[3] - position.top)
+      + (Number.isFinite(position.left) ? Math.abs(rect[0] - position.left) * 0.3 : 0);
+    return matches.sort((a, b) => distance(a) - distance(b))[0];
+  },
+
+  /** Keep heading and caption data attached to the PDF document that produced it. */
+  _readerTargetCache(state, pdfWin) {
+    const docs = state._readerTargetDocs || (state._readerTargetDocs = new WeakMap());
+    const doc = pdfWin.PDFViewerApplication.pdfDocument;
+    if (!docs.has(doc)) docs.set(doc, {});
+    return docs.get(doc);
+  },
+
+  _readerHeadingTargets(state, reader, pdfWin) {
+    const cache = this._readerTargetCache(state, pdfWin);
+    if (!cache.headings) {
+      const pdfDoc = pdfWin.PDFViewerApplication.pdfDocument;
+      cache.headings = this._fetchReaderOutlineTree(reader, pdfWin).then(tree =>
+        Promise.all(this._flattenReaderOutlineTree(tree).map(async outline => ({
+          ...await this._readerOutlineHeadingPosition(outline, pdfDoc),
+          title: outline.title, outline,
+        })))).then(entries => entries.filter(entry =>
+        Number.isInteger(entry.pageIndex) && entry.pageIndex >= 0
+          && entry.pageIndex < pdfDoc.numPages));
+      cache.headings.catch(() => { delete cache.headings; });
+    }
+    return cache.headings;
+  },
+
+  /** Numbered labels can be recognized in the native outline, SDT or PDF text. */
+  _readerCaptionLabel(text) {
+    const title = text.normalize('NFKC').trim();
+    const match = /^(fig(?:ure)?\.?|图|table|表)\s*((?:[A-Z]\.?)?\d+(?:[.-]\d+)*|[零〇一二三四五六七八九十百千万两]+)(\s*\([a-z]\)|[a-z])?(?=$|[\s.:、,()–—-]|[\u3400-\u9fff])/iu.exec(title);
+    if (match) return {
+      kind: /^(table|表)$/iu.test(match[1]) ? 'table' : 'figure',
+      label: match[2] + (match[3]?.trim() || ''), end: match[0].length,
+    };
+    const roman = /^(?:table|表)\s*([IVXLCDM]+)(?=$|[\s.:、,()–—-])/u.exec(
+      title.replace(/^table/iu, 'table'));
+    if (roman && /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/u.test(roman[1])) {
+      return { kind: 'table', label: roman[1], end: roman[0].length };
+    }
+    return null;
+  },
+
+  /** Zotero's optional structured document API exposes typed local caption blocks. */
+  async _readerStructuredCaptions(itemID, isCurrent, cache) {
+    if (!itemID || typeof Zotero.SDT?.getReader !== 'function') return [];
+    const source = await Zotero.SDT.getReader(itemID);
+    if (!isCurrent() || !source || typeof source.getBlocks !== 'function') return [];
+    const count = await source.getTopLevelBlockCount?.();
+    if (!isCurrent() || !Number.isInteger(count) || count < 1) return [];
+    const blocks = await source.getBlocks(0, count - 1);
+    if (!isCurrent() || !Array.isArray(blocks)) return [];
+    const textOf = part => typeof part?.text === 'string' ? part.text
+      : Array.isArray(part?.content) ? part.content.map(textOf).join(
+        part.content.every(child => typeof child?.text === 'string') ? '' : ' ') : '';
+    const captions = [];
+    const bodies = new Map();
+    for (const block of blocks) {
+      if (!['caption', 'image', 'table'].includes(block?.type) || block.reference) continue;
+      const anchors = block.anchor?.pageRects;
+      if (!Array.isArray(anchors)) continue;
+      const valid = anchors.filter(rect => Array.isArray(rect) && rect.length === 5
+        && rect.every(Number.isFinite) && Number.isInteger(rect[0]) && rect[0] >= 0
+        && rect[3] > rect[1] && rect[4] > rect[2]);
+      if (!valid.length) continue;
+      const pageIndex = Math.min(...valid.map(anchor => anchor[0]));
+      const samePage = valid.filter(anchor => anchor[0] === pageIndex);
+      const rect = samePage.map(anchor => anchor.slice(1)).reduce(this._readerUnionRects);
+      if (block.type === 'caption') {
+        const title = textOf(block).replace(/\s+/gu, ' ').trim();
+        const label = this._readerCaptionLabel(title);
+        if (label) captions.push({ ...label, title, pageIndex, left: rect[0], top: rect[3], rect });
+      } else if (samePage.length === valid.length) {
+        if (!bodies.has(pageIndex)) bodies.set(pageIndex, []);
+        bodies.get(pageIndex).push({ kind: block.type === 'image' ? 'figure' : 'table', rect });
+      }
+    }
+    cache.nativeBodies = bodies;
+    return captions;
+  },
+
+  /** Rebuild lines from PDF.js text runs in page coordinates, keeping columns apart. */
+  _readerPdfTextLines(items) {
+    const chunks = [];
+    for (const item of items) {
+      const [a, b, , , x, y] = item.transform || [];
+      if (!item.str?.trim() || item.dir === 'ttb' || !(a > 0)
+          || Math.abs(b) > a * 0.1 || !Number.isFinite(x) || !Number.isFinite(y)
+          || !(item.width > 0)) continue;
+      chunks.push({ text: item.str, x, y, right: x + item.width,
+        height: item.height || a });
+    }
+    chunks.sort((a, b) => b.y - a.y);
+    const lines = [];
+    for (let i = 0; i < chunks.length;) {
+      const first = chunks[i];
+      let end = i + 1;
+      while (end < chunks.length && first.y - chunks[end].y <= first.height * 0.28) end++;
+      const row = chunks.slice(i, end).sort((a, b) => a.x - b.x);
+      let line = null;
+      for (const part of row) {
+        const gap = part.x - (line?.right ?? part.x);
+        if (!line || gap > Math.min(13, Math.max(6, part.height * 1.1))) {
+          line = { ...part };
+          lines.push(line);
+        } else {
+          line.text += (gap > part.height * 0.14 && !/\s$/u.test(line.text)
+            && !/^\s/u.test(part.text) ? ' ' : '') + part.text;
+          line.right = Math.max(line.right, part.right);
+          line.height = Math.max(line.height, part.height);
+        }
+      }
+      i = end;
+    }
+    for (const line of lines) {
+      line.text = line.text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
+      line.label = this._readerCaptionLabel(line.text);
+    }
+    return lines;
+  },
+
+  _readerPdfPageCaptions(items, pageIndex, lines = this._readerPdfTextLines(items)) {
+    return lines.flatMap((line, index) => {
+      const label = line.label;
+      if (!label) return [];
+      const suffix = line.text.slice(label.end);
+      // An unpunctuated label followed by a sentence predicate can be a reference.
+      if (/^\s+(?:(?:also|clearly)\s+)?(?:shows?|illustrates?|presents?|summari[sz]es?|compares?|depicts?|reports?|lists?|demonstrates?|displays?|contains?|is|are)\b/iu.test(suffix)
+          || /^(?:所示|显示|展示|给出|说明|中[的可])/u.test(suffix.trimStart())) return [];
+      // IEEE tables often put a short centered number above a wider title.
+      const centered = /^[\s.:：、–—-]*$/u.test(suffix);
+      const mid = line => (line.x + line.right) / 2;
+      const size = line.height;
+      let previous = line;
+      let title = line.text;
+      let left = line.x;
+      let right = line.right;
+      let parts = 1;
+      for (let j = index + 1; j < lines.length && parts < 8; j++) {
+        const next = lines[j];
+        const drop = previous.y - next.y;
+        if (drop > size * 1.55) break;
+        if (drop < size * 0.7 || Math.abs(next.height - size) > size * 0.09) continue;
+        const aligned = Math.abs(next.x - line.x) <= size * 1.25;
+        if (!aligned && !(centered && Math.abs(mid(next) - mid(line)) <= size * 1.25)) continue;
+        if (next.label || !next.text
+            || (!centered && /[.!?。！？]$/u.test(previous.text))) break;
+        const joinWord = /-$/u.test(title) && /^\p{Ll}/u.test(next.text);
+        title += (joinWord ? '' : ' ') + next.text;
+        left = Math.min(left, next.x);
+        right = Math.max(right, next.right);
+        previous = next;
+        parts++;
+        if (/[.!?。！？]$/u.test(next.text)) break;
+      }
+      const top = line.y + size;
+      return [{ ...label, title, pageIndex, left, top,
+        rect: [left, previous.y - size * 0.22, right, top] }];
+    });
+  },
+
+  /** Build once on demand. Older Zotero versions use the same PDF.js layer as search. */
+  _readerCaptionTargets(state, reader, pdfWin) {
+    const pdfDoc = pdfWin.PDFViewerApplication.pdfDocument;
+    const cache = this._readerTargetCache(state, pdfWin);
+    if (cache.captions) return cache.captions;
+    const isCurrent = () => [reader._internalReader?._primaryView, reader._internalReader?._secondaryView]
+      .some(view => view?._iframeWindow?.PDFViewerApplication?.pdfDocument === pdfDoc);
+    cache.captions = (async () => {
+      const entries = [];
+      const add = target => {
+        if (entries.some(entry => entry.pageIndex === target.pageIndex && entry.kind === target.kind
+            && entry.label.toLowerCase() === target.label.toLowerCase())) return;
+        entries.push(target);
+      };
+      try {
+        const native = await this._readerStructuredCaptions(reader.itemID, isCurrent, cache);
+        native.filter(entry => entry.pageIndex < pdfDoc.numPages).forEach(add);
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] SDT captions: ' + e);
+      }
+      if (!isCurrent()) return [];
+      const nativeKinds = new Set(entries.map(entry => entry.kind));
+      const headings = await this._readerHeadingTargets(state, reader, pdfWin).catch(() => []);
+      if (nativeKinds.size < 2 && typeof pdfDoc.getPage === 'function') {
+        let pagesRead = 0;
+        let lastError = null;
+        for (let index = 0; index < pdfDoc.numPages && isCurrent(); index++) {
+          try {
+            const page = await this._readerPdfPage(pdfDoc, index);
+            if (!isCurrent()) break;
+            const data = await page.getTextContent();
+            this._readerPdfPageCaptions(data.items, index).forEach(entry => {
+              if (!nativeKinds.has(entry.kind)) add(entry);
+            });
+            pagesRead++;
+          } catch (e) { lastError = e; }
+        }
+        if (lastError && !pagesRead && !entries.length && !headings.length) throw lastError;
+      }
+      for (const heading of headings) {
+        const label = this._readerCaptionLabel(heading.title);
+        if (label) add({ ...heading, ...label });
+      }
+      return isCurrent() ? entries.sort(this._compareReaderTargetPositions) : [];
+    })();
+    cache.captions.then(() => {
+      if (!isCurrent()) delete cache.captions;
+    }, () => { delete cache.captions; });
+    return cache.captions;
+  },
+
+  _compareReaderTargetPositions(a, b) {
+    return a.pageIndex - b.pageIndex || (b.top ?? Infinity) - (a.top ?? Infinity)
+      || (a.left ?? 0) - (b.left ?? 0);
+  },
+
+  /** Follow PDF transforms to expose image, vector group and painted path bounds. */
+  _readerPaintedRects(list, ops) {
+    const result = [];
+    if (!ops || !list?.fnArray || !list.argsArray) return result;
+    const paint = new Set(['stroke', 'closeStroke', 'fill', 'eoFill', 'fillStroke',
+      'eoFillStroke', 'closeFillStroke', 'closeEOFillStroke'].map(name => ops[name]).filter(Number.isFinite));
+    const images = new Set(['paintImageXObject', 'paintInlineImageXObject', 'paintImageMaskXObject']
+      .map(name => ops[name]).filter(Number.isFinite));
+    let matrix = [1, 0, 0, 1, 0, 0];
+    const stack = [];
+    const multiply = ([a, b, c, d, e, f], [g, h, i, j, k, l]) =>
+      [a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f];
+    const bounds = (box, [a, b, c, d, e, f] = matrix) => {
+      if (box?.length !== 4 || !Array.from(box).every(Number.isFinite)) return null;
+      const [l, btm, r, t] = box;
+      const xs = [a * l + c * btm, a * l + c * t, a * r + c * btm, a * r + c * t];
+      const ys = [b * l + d * btm, b * l + d * t, b * r + d * btm, b * r + d * t];
+      return [Math.min(...xs) + e, Math.min(...ys) + f, Math.max(...xs) + e, Math.max(...ys) + f];
+    };
+    const add = (rect, type) => {
+      if (!rect || rect[2] - rect[0] < 20) return;
+      result.push({ rect, type });
+    };
+    let path = null;
+    for (let i = 0; i < list.fnArray.length; i++) {
+      const op = list.fnArray[i];
+      const args = list.argsArray[i] || [];
+      if (op === ops.save) stack.push({ matrix });
+      else if (op === ops.beginGroup || op === ops.paintFormXObjectBegin) {
+        const group = op === ops.beginGroup;
+        const transform = group ? args[0]?.matrix : args[0];
+        const transformed = transform?.length === 6 ? multiply(matrix, transform) : matrix;
+        const rect = bounds(group ? args[0]?.bbox : args[1], transformed);
+        stack.push({ matrix, rect, start: result.length });
+        if (!group) matrix = transformed;
+      } else if (op === ops.restore || op === ops.endGroup || op === ops.paintFormXObjectEnd) {
+        const frame = stack.pop();
+        if (frame) {
+          if (result.length > frame.start) add(frame.rect, 'group');
+          matrix = frame.matrix;
+        }
+      } else if (op === ops.transform && args.length === 6) matrix = multiply(matrix, args);
+      else if (images.has(op)) add(bounds([0, 0, 1, 1]), 'image');
+      else if (op === ops.constructPath) {
+        const rect = bounds(args[2]);
+        if (typeof args[0] !== 'number') path = path && rect ? this._readerUnionRects(path, rect) : rect;
+        else if (paint.has(args[0])) add(rect, 'path');
+      } else if (paint.has(op) || op === ops.endPath) {
+        if (paint.has(op)) add(path, 'path');
+        path = null;
+      }
+    }
+    return result;
+  },
+
+  /** Read graphics only on pages the user jumps to. Keep the caption index lightweight. */
+  _readerCaptionGeometry(cache, pdfWin, pageIndex) {
+    const pages = cache.graphicPages || (cache.graphicPages = new Map());
+    if (pages.has(pageIndex)) return pages.get(pageIndex);
+    const pdfDoc = pdfWin.PDFViewerApplication.pdfDocument;
+    const ops = pdfWin.pdfjsLib?.OPS || pdfWin.PDFViewerApplication?.pdfjsLib?.OPS;
+    const geometry = (async () => {
+      const page = await this._readerPdfPage(pdfDoc, pageIndex);
+      const [text, list] = await Promise.allSettled([
+        page.getTextContent?.(), ops && page.getOperatorList?.(Components.utils.cloneInto({
+          annotationMode: 0,
+        }, pdfWin)),
+      ]);
+      const lines = this._readerPdfTextLines(text.value?.items || []);
+      // Drawing arguments include typed buffers. Read the PDF.js objects directly
+      // so Gecko's wrappers do not reject their indexed elements.
+      const operators = list.value && (Components.utils.waiveXrays?.(list.value) || list.value);
+      return { lines, captions: this._readerPdfPageCaptions([], pageIndex, lines),
+        painted: this._readerPaintedRects(operators, ops), pageRect: page.view };
+    })();
+    pages.set(pageIndex, geometry);
+    geometry.catch(() => pages.delete(pageIndex));
+    return geometry;
+  },
+
+  /** Ruled tables without structured tags can be bounded by aligned rules and cells. */
+  _readerRuledTableRects(painted, lines) {
+    const rules = painted.filter(({ rect: r, type }) => type === 'path'
+      && r[2] - r[0] >= 65 && r[3] - r[1] <= 2).map(({ rect }) => rect)
+      .sort((a, b) => b[3] - a[3]);
+    return rules.flatMap((top, index) => {
+      let bottom = null;
+      let last = top;
+      for (let i = index + 1; i < rules.length; i++) {
+        const rule = rules[i];
+        if (last[3] - rule[3] > 75 || top[3] - rule[3] > 360) break;
+        if (Math.abs(top[0] - rule[0]) > 5 || Math.abs(top[2] - rule[2]) > 5) continue;
+        if (top[3] - rule[3] >= 12) bottom = rule;
+        last = rule;
+      }
+      if (!bottom) return [];
+      const cells = lines.filter(line => line.y < top[3] && line.y > bottom[1]
+        && line.x >= top[0] - 3 && line.right <= top[2] + 3);
+      return cells.some((cell, i) => cells.slice(i + 1).some(other =>
+        Math.abs(other.y - cell.y) < 2 && other.x > cell.right + 7))
+        ? [this._readerUnionRects(top, bottom)] : [];
+    });
+  },
+
+  /** Pair on the same page and in the same column, with no text or rival caption in the gap. */
+  _readerCaptionRegion(entry, entries, geometry, native) {
+    const caption = entry.rect;
+    const { painted = [], lines = [], pageRect = null } = geometry || {};
+    const width = rect => rect[2] - rect[0];
+    const overlap = (a, b) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+    const gap = (a, b) => Math.max(a[1], b[1]) - Math.min(a[3], b[3]);
+    const aligned = (a, b) => overlap(a, b) >= Math.min(width(a), width(b)) * 0.62;
+    const siblings = entries.filter(other => other !== entry && other.rect);
+    const scoreBody = body => {
+      const distance = gap(body, caption);
+      if (distance < -5 || distance > 50 || !aligned(body, caption)) return null;
+      const above = body[3] > caption[3];
+      const bottom = above ? caption[3] : body[3];
+      const top = above ? body[1] : caption[1];
+      if (lines.some(line => line.y + line.height * 0.45 > bottom + 1
+          && line.y + line.height * 0.45 < top - 1 && line.text.length >= 8
+          && !/^\([a-z]\)\s/iu.test(line.text)
+          && line.x < Math.min(body[2], caption[2]) && line.right > Math.max(body[0], caption[0]))) return null;
+      if (siblings.some(other => aligned(body, other.rect)
+          && gap(body, other.rect) < distance - 1)) return null;
+      return Math.max(0, distance) + (above === (entry.kind === 'figure') ? 0 : 13);
+    };
+    const match = candidates => candidates.map(body => ({ body, score: scoreBody(body) }))
+      .filter(item => item.score !== null)
+      .sort((a, b) => a.score - b.score || width(b.body) - width(a.body))[0]?.body;
+    const nativeRects = native.filter(item => item.kind === entry.kind).map(item => item.rect);
+    const joinPanels = (body, panels) => {
+      if (!body) return body;
+      let combined = body;
+      for (const other of panels) {
+        const vertical = Math.min(body[3], other[3]) - Math.max(body[1], other[1]);
+        if (vertical < Math.min(body[3] - body[1], other[3] - other[1]) * 0.65
+            || overlap(body, other) > 2 || overlap(body, other) < -24) continue;
+        const union = this._readerUnionRects(combined, other);
+        if (aligned(other, caption) && scoreBody(union) !== null) combined = union;
+      }
+      return combined;
+    };
+    let body = match(nativeRects);
+    if (entry.kind === 'figure') body = joinPanels(body, nativeRects);
+    if (!body && entry.kind === 'table') body = match(this._readerRuledTableRects(painted, lines));
+    if (!body && entry.kind === 'figure') {
+      const candidates = painted.filter(({ rect, type }) => width(rect) >= 36
+        && rect[3] - rect[1] >= 18 && (!pageRect || (width(rect) <= width(pageRect) * 0.94
+          && rect[3] - rect[1] < (pageRect[3] - pageRect[1]) * 0.83))
+        && (type !== 'path' || (width(rect) >= width(caption) * 0.5 && gap(rect, caption) <= 18)))
+        .map(({ rect }) => rect);
+      // Prefer the outer drawing bounds when smaller panels are part of the same object.
+      const colocated = candidates.filter(rect => scoreBody(rect) !== null);
+      body = match(colocated.filter(rect => !colocated.some(outer => outer !== rect
+        && outer[0] <= rect[0] + 1 && outer[1] <= rect[1] + 1
+        && outer[2] >= rect[2] - 1 && outer[3] >= rect[3] - 1
+        && (width(outer) > width(rect) + 2 || outer[3] - outer[1] > rect[3] - rect[1] + 2))));
+      body = joinPanels(body, colocated);
+    }
+    return body ? this._readerUnionRects(caption, body) : caption;
+  },
+
+  /** Frame the region in the originating pane, shrinking only when it would be clipped. */
+  async _goToReaderCaption(state, reader, pdfWin, entry, isCurrent = () => true) {
+    const app = pdfWin.PDFViewerApplication;
+    const viewer = app?.pdfViewer;
+    const cache = this._readerTargetCache(state, pdfWin);
+    const native = cache.nativeBodies?.get(entry.pageIndex) || [];
+    let geometry;
+    const hasOps = pdfWin.pdfjsLib?.OPS || pdfWin.PDFViewerApplication?.pdfjsLib?.OPS;
+    if (typeof app.pdfDocument.getPage === 'function' && (hasOps || native.length || !entry.rect)) {
+      geometry = await this._readerCaptionGeometry(cache, pdfWin, entry.pageIndex).catch(e => {
+        Zotero.debug('[ZoteroVim] read graphic bounds: ' + e);
+      });
+    }
+    if (!isCurrent()) return false;
+    if (!entry.rect) {
+      entry = geometry?.captions.find(caption =>
+        caption.kind === entry.kind && caption.label.toLowerCase() === entry.label.toLowerCase()) || entry;
+      if (!entry.rect && entry.outline) {
+        this._clearReaderJumpCue(state, pdfWin);
+        return this._goToReaderOutlineEntry(reader, pdfWin, entry.outline);
+      }
+    }
+    if (typeof viewer?.scrollPageIntoView !== 'function') return false;
+    const page = viewer.getPageView?.(entry.pageIndex);
+    let region = entry.rect;
+    let left = entry.left, top = entry.top, scale = null;
+    try {
+      if (region) {
+        const siblings = geometry?.captions.filter(other => other.kind !== entry.kind
+          || other.label.toLowerCase() !== entry.label.toLowerCase()) || [];
+        region = this._readerCaptionRegion(entry, siblings, geometry, native);
+      }
+      if (region && page?.viewport && viewer.container?.clientHeight > 0
+          && viewer.container.clientWidth > 0) {
+        const rect = this._readerJumpViewportRect(page.viewport, region);
+        const { clientWidth: w, clientHeight: h } = viewer.container;
+        const padding = Math.max(8, Math.min(24, w * 0.06, h * 0.06));
+        const ratio = Math.min(1, (w - padding * 2) / (rect[2] - rect[0]),
+          (h - padding * 2) / (rect[3] - rect[1]));
+        const zoom = ratio > 0 && ratio < 1 && viewer.currentScale > 0
+          ? viewer.currentScale * ratio : null;
+        const applied = zoom ? ratio : 1;
+        const offsetX = (w / applied - (rect[2] - rect[0])) / 2;
+        const offsetY = (h / applied - (rect[3] - rect[1])) / 2;
+        const clamp = (position, pageSize, viewSize) =>
+          Math.max(0, Math.min(position, pageSize - viewSize / applied));
+        const [x, y] = page.viewport.convertToPdfPoint(
+          clamp(rect[0] - offsetX, page.viewport.width, w),
+          clamp(rect[1] - offsetY, page.viewport.height, h));
+        if (Number.isFinite(x) && Number.isFinite(y)) [left, top, scale] = [x, y, zoom];
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] frame graphic region, using caption destination: ' + e);
+    }
+    try {
+      viewer.scrollPageIntoView(Components.utils.cloneInto({
+        pageNumber: entry.pageIndex + 1,
+        destArray: [null, { name: 'XYZ' }, left, top, scale],
+      }, pdfWin));
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] jump to graphic region: ' + e);
+      return false;
+    }
+    if (region) this._showReaderJumpCue(state, pdfWin, page, region);
+    return true;
+  },
+
+  _rememberReaderTargetJump(state, pdfWin, kind, entry) {
+    const app = pdfWin.PDFViewerApplication;
+    const container = this._getScrollContainer(pdfWin);
+    const marks = state._readerLastJumps || (state._readerLastJumps = new WeakMap());
+    marks.set(pdfWin, {
+      pdfDoc: app?.pdfDocument, kind, entry, page: app?.pdfViewer?.currentPageNumber,
+      scale: app?.pdfViewer?.currentScale, scrollTop: container?.scrollTop || 0,
+      scrollLeft: container?.scrollLeft || 0,
+    });
+  },
+
+  /** Step relative to the active pane, wrapping at either end like Neo. */
+  async _traverseReaderTargets(state, reader, pdfWin, kind, direction) {
+    const bookmark = kind === 'bookmark';
+    const pdfDoc = pdfWin?.PDFViewerApplication?.pdfDocument;
+    const viewer = pdfWin?.PDFViewerApplication?.pdfViewer;
+    const zh = this._isZhLocale();
+    const names = {
+      bookmark: ['bookmarks', '书签'], heading: ['PDF headings', 'PDF 目录标题'],
+      figure: ['figure captions', '图题注'], table: ['table captions', '表题注'],
+    };
+    const name = names[kind][zh ? 1 : 0];
+    if (!pdfDoc && (!bookmark || viewer)) {
+      this._showStatus(state, viewer ? (zh ? 'PDF 正在加载' : 'PDF is still loading')
+        : (zh ? '此跳转仅支持 PDF' : 'This jump is only available in PDFs'), 1500);
+      return;
+    }
+    const request = {};
+    state._readerJumpRequest = request;
+    const ir = reader._internalReader;
+    const current = () => state._readerJumpRequest === request && !pdfWin?.closed
+      && (!state.activePdfWin || state.activePdfWin === pdfWin)
+      && pdfWin?.PDFViewerApplication?.pdfDocument === pdfDoc
+      && [ir?._primaryView, ir?._secondaryView].some(view => view?._iframeWindow === pdfWin);
+    try {
+      const cache = pdfDoc && this._readerTargetCache(state, pdfWin);
+      if ((kind === 'figure' || kind === 'table') && !cache.captions) {
+        this._showStatus(state, zh ? '▶ 正在索引题注…' : '▶ Indexing captions…', 1400);
+      }
+      const entries = bookmark ? await this._readerBookmarkTargets(state, reader, pdfWin)
+        : kind === 'heading' ? (await this._readerHeadingTargets(state, reader, pdfWin))
+          .filter(entry => !this._readerCaptionLabel(entry.title))
+        : (await this._readerCaptionTargets(state, reader, pdfWin))
+          .filter(entry => entry.kind === kind);
+      if (!current()) return;
+      if (!entries.length) {
+        this._showStatus(state, zh ? '未找到' + name : 'No ' + name + ' found', 1500);
+        return;
+      }
+
+      const container = this._getScrollContainer(pdfWin);
+      const previous = state._readerLastJumps?.get(pdfWin);
+      const index = previous?.kind === kind && previous.pdfDoc === pdfDoc
+          && previous.page === viewer?.currentPageNumber && previous.scale === viewer?.currentScale
+          && Math.abs(previous.scrollTop - (container?.scrollTop || 0)) <= 2
+          && Math.abs(previous.scrollLeft - (container?.scrollLeft || 0)) <= 2
+        ? entries.findIndex(entry => bookmark ? entry.key === previous.entry.key
+          && entry.position === previous.entry.position : entry === previous.entry) : -1;
+      let target;
+      if (index >= 0) {
+        target = entries[(index + direction + entries.length) % entries.length];
+      } else {
+        let relative;
+        let tolerance;
+        if (bookmark) {
+          const position = this._markPosition(pdfWin);
+          const page = position.pageIndex ?? 0;
+          const pageHeight = viewer?.getPageView?.(page)?.viewport?.height
+            || container?.scrollHeight || 600;
+          const value = this._readerBookmarkOrder(position, pdfDoc?.numPages || 1);
+          relative = entry => entry.position - value;
+          tolerance = 2 / pageHeight;
+        } else {
+          const reading = this._readerOutlineReadingPosition(pdfWin);
+          relative = entry => {
+            if (entry.pageIndex !== reading.pageIndex) {
+              return entry.pageIndex > reading.pageIndex ? Infinity : -Infinity;
+            }
+            if (reading.top === null) return direction * Infinity;
+            if (entry.top === null) return -Infinity;
+            const toY = point => reading.viewport?.convertToViewportPoint?.(
+              point.left ?? reading.left ?? 0, point.top)?.[1] ?? -point.top;
+            return toY(entry) - toY(reading);
+          };
+          tolerance = 1;
+        }
+        const ordered = bookmark ? entries : entries.slice().sort(this._compareReaderTargetPositions);
+        if (direction < 0) ordered.reverse();
+        target = ordered.find(entry => direction * relative(entry) > tolerance) || ordered[0];
+      }
+
+      this._stopSmoothHoldScroll(state, pdfWin);
+      if (bookmark) {
+        if (state.marks[target.key] !== target.mark) return;
+        if (!await this._jumpMark(state, reader, pdfWin, target.key, target.location)) return;
+      } else {
+        const ok = kind === 'heading'
+          ? await this._goToReaderHeading(state, reader, pdfWin, target.outline, current, target)
+          : await this._goToReaderCaption(state, reader, pdfWin, target, current);
+        if (!current()) return;
+        if (!ok) {
+          this._showStatus(state, zh ? '跳转失败' : 'Jump failed', 1500);
+          return;
+        }
+        state.lastAnnotationKey = null;
+        this._recordReaderHistoryPoint(reader, state, pdfWin);
+        this._showStatus(state, '→ ' + target.title.slice(0, 85), 1500);
+      }
+      if (current()) this._rememberReaderTargetJump(state, pdfWin, kind, target);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] reader jump: ' + e);
+      if (current()) this._showStatus(state, zh ? '无法加载' + name : 'Could not load ' + name, 1500);
+    }
+  },
+
+  _readerBookmarkOrder(mark, pages) {
+    return mark.pageIndex === null ? mark.ratio * pages : mark.pageIndex + mark.ratio;
+  },
+
+  /** Existing Vim marks serve as bookmarks, including the legacy annotation-only format. */
+  async _readerBookmarkTargets(state, reader, pdfWin) {
+    const marks = Object.entries(state.marks || {});
+    const pages = pdfWin?.PDFViewerApplication?.pdfDocument?.numPages || 1;
+    const legacy = marks.some(([, mark]) => mark.key && mark.pageIndex === null)
+      ? Zotero.Items.get(reader.itemID)?.getAnnotations() || [] : [];
+    const targets = await Promise.all(marks.map(async ([key, mark]) => {
+      const annotation = mark.pageIndex === null && legacy.find(item => item.key === mark.key);
+      const location = annotation ? await this._annotationPageRatio(pdfWin, annotation) : mark;
+      return { key, mark, location, position: this._readerBookmarkOrder(location, pages) };
+    }));
+    return targets.sort((a, b) => a.position - b.position || a.key.localeCompare(b.key));
+  },
+
   _readerOutlineExplorerHintAlphabet() {
     // Exclude h/j/k/l and g because they are navigation commands.
     return 'asdfqwertyuiopzxcvbnm1234567890';
@@ -4387,7 +5076,7 @@ Object.assign(ZoteroVim, {
 
   // ── Annotation navigation ─────────────────────────────────────────────────
 
-  _navigateAnnotation(state, reader, direction) {
+  _navigateAnnotation(state, reader, direction, pdfWin) {
     try {
       const internalReader = reader._internalReader;
       if (!internalReader) {
@@ -4431,8 +5120,10 @@ Object.assign(ZoteroVim, {
 
       // ── Sequential navigation: track last visited annotation ─────────────
       // If we know which annotation was last visited, just step ±1 in the list.
+      // A selection made in another split pane must not steer this pane.
       let targetIdx = -1;
-      if (state.lastAnnotationKey) {
+      if (state.lastAnnotationKey && (!state._readerAnnotationJumpWin
+          || !pdfWin || state._readerAnnotationJumpWin === pdfWin)) {
         const lastIdx = annotations.findIndex(a => a.key === state.lastAnnotationKey);
         if (lastIdx >= 0) {
           targetIdx = (lastIdx + direction + annotations.length) % annotations.length;
@@ -4441,12 +5132,8 @@ Object.assign(ZoteroVim, {
 
       // First press (or unknown last annotation): find nearest from current page.
       if (targetIdx < 0) {
-        let currentPage = 0;
-        try {
-          currentPage = (internalReader._primaryView?._iframeWindow
-            ?.PDFViewerApplication?.pdfViewer?.currentPageNumber - 1) || 0;
-        } catch (_) {}
-
+        const active = pdfWin || internalReader._primaryView?._iframeWindow;
+        const currentPage = (active?.PDFViewerApplication?.pdfViewer?.currentPageNumber - 1) || 0;
         if (direction > 0) {
           targetIdx = annotations.findIndex(a => getSortPage(a) >= currentPage);
           if (targetIdx < 0) targetIdx = 0;
@@ -4462,6 +5149,7 @@ Object.assign(ZoteroVim, {
       if (!target) return;
 
       state.lastAnnotationKey = target.key;
+      state._readerAnnotationJumpWin = pdfWin;
 
       // ── Page/position resolution ─────────────────────────────────────────
       let posPage = getSortPage(target);
@@ -4476,7 +5164,7 @@ Object.assign(ZoteroVim, {
         '→ ann ' + (targetIdx + 1) + '/' + annotations.length +
         '  p.' + (posPage + 1), 2000);
 
-      this._navigateToAnnotationKey(state, reader, target);
+      this._navigateToAnnotationKey(state, reader, target, pdfWin);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _navigateAnnotation error: ' + e);
       this._showStatus(state, '✗ nav: ' + String(e).slice(0, 30), 4000);
@@ -4541,7 +5229,8 @@ Object.assign(ZoteroVim, {
           Zotero.debug('[ZoteroVim] navigate annotationID error: ' + e);
           // Last resort: jump to page (may be jarring).
           try {
-            const pdfApp = internalReader._primaryView?._iframeWindow?.PDFViewerApplication;
+            const active = pdfWin || internalReader._primaryView?._iframeWindow;
+            const pdfApp = active?.PDFViewerApplication;
             if (pdfApp?.pdfViewer) pdfApp.pdfViewer.currentPageNumber = posPage + 1;
           } catch (_) {}
         }
@@ -4629,15 +5318,14 @@ Object.assign(ZoteroVim, {
    * jump reproduces the exact view that was marked; the annotation key (when
    * present) only feeds state.lastAnnotationKey for follow-up commands.
    */
-  async _jumpMark(state, reader, pdfWin, char) {
+  async _jumpMark(state, reader, pdfWin, char, location = null) {
     try {
       const mark = state.marks[char];
       if (!mark) {
         this._showStatus(state, '✗ mark ' + char + ' not set', 2000);
-        return;
+        return false;
       }
-      let pageIndex = mark.pageIndex;
-      let ratio = mark.ratio;
+      let { pageIndex, ratio } = location || mark;
       let annotationOK = true;
       if (mark.key) {
         const attachment = Zotero.Items.get(reader.itemID);
@@ -4650,12 +5338,12 @@ Object.assign(ZoteroVim, {
         }
         // Legacy marks migrated from the old annotation-tag scheme carry no
         // stored position — derive it from the annotation as a fallback.
-        if (pageIndex === null && target) {
+        if (pageIndex === null && target && !location) {
           const pos = await this._annotationPageRatio(pdfWin, target);
           pageIndex = pos.pageIndex;
           ratio = pos.ratio;
         }
-      }
+      } else if (location) state.lastAnnotationKey = null;
       if (pageIndex !== null && this._viewHasPageNav(reader)) {
         this._instantPageFlip(pdfWin, pageIndex);
         this._scrollToPageRatio(pdfWin, pageIndex, ratio, 0);
@@ -4669,9 +5357,11 @@ Object.assign(ZoteroVim, {
       this._showStatus(state,
         '→ mark ' + char + (annotationOK ? '' : ' · annotation gone'), 1200);
       this._recordReaderHistoryPoint(reader, state, pdfWin);
+      return true;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _jumpMark error: ' + e);
       this._showStatus(state, '✗ mark: ' + String(e).slice(0, 35), 3000);
+      return false;
     }
   },
 
@@ -6027,9 +6717,12 @@ Object.assign(ZoteroVim, {
   // Restored from the original zotero-vim: <leader><space> opens a fuzzy search
   // over the PDF outline (Table of Contents) with modal editing.
 
-  async _openTOCPicker(state, reader, pdfWin) {
+  async _openTOCPicker(state, reader, pdfWin, kind = 'outline') {
     if (state.tocPickerOpen) return;
+    const captions = kind === 'captions';
+    const zh = this._isZhLocale();
     state.tocPickerOpen = true;
+    state.tocPickerKind = captions ? 'captions' : 'outline';
     state._tocPickerPdfWin = pdfWin;
 
     const doc = pdfWin.document;
@@ -6054,7 +6747,9 @@ Object.assign(ZoteroVim, {
 
     const input = h('input');
     input.type = 'text';
-    input.placeholder = 'Search table of contents…';
+    input.placeholder = captions
+      ? (zh ? '搜索图 / 表题注（标签、题注、页码）…' : 'Search figure/table captions…')
+      : 'Search table of contents…';
     input.style.cssText =
       'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;' +
       'border:none;outline:none;border-radius:4px;padding:6px 10px;font:13px/1 monospace;';
@@ -6064,7 +6759,9 @@ Object.assign(ZoteroVim, {
 
     const loadingMsg = h('div');
     loadingMsg.style.cssText = 'padding:12px;color:#6c7086';
-    loadingMsg.textContent = 'Loading…';
+    loadingMsg.textContent = captions
+      ? (zh ? '正在索引题注…' : 'Indexing captions…')
+      : 'Loading…';
     results.appendChild(loadingMsg);
 
     const hintBar = h('div');
@@ -6138,6 +6835,14 @@ Object.assign(ZoteroVim, {
       const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;
       if (!pdfDoc) throw new Error('No PDF document');
 
+      if (captions) {
+        const entries = await this._readerCaptionTargets(state, reader, pdfWin);
+        if (!state.tocPickerOpen || state._tocPickerPdfWin !== pdfWin) return;
+        state._tocPickerItems = entries.map(entry => this._readerCaptionPickerItem(entry));
+        this._filterAndRenderTOCPicker(state, input.value);
+        return;
+      }
+
       const outline = await pdfDoc.getOutline();
       if (!outline || outline.length === 0) {
         while (results.firstChild) results.removeChild(results.firstChild);
@@ -6171,9 +6876,31 @@ Object.assign(ZoteroVim, {
       while (results.firstChild) results.removeChild(results.firstChild);
       const errEl = h('div');
       errEl.style.cssText = 'padding:12px;color:#f38ba8';
-      errEl.textContent = 'No table of contents available';
+      errEl.textContent = captions
+        ? (zh ? '未找到图表题注' : 'No figure or table captions found')
+        : 'No table of contents available';
       results.appendChild(errEl);
     }
+  },
+
+  /** One picker row per caption; searchStr covers aliases, label and page. */
+  _readerCaptionPickerItem(entry) {
+    const page = entry.pageIndex + 1;
+    const kind = entry.kind === 'figure' ? 'Figure' : 'Table';
+    return {
+      kind: entry.kind,
+      label: entry.label,
+      pageIndex: entry.pageIndex,
+      entry,
+      level: 0,
+      title: entry.title,
+      display: kind + ' ' + entry.label + '  ·  p.' + page + '  ' + entry.title,
+      searchStr: [
+        entry.title, kind, entry.kind, entry.label,
+        kind === 'Figure' ? 'fig figure 图' : 'table 表',
+        'p. ' + page + ' page ' + page + ' 第 ' + page + ' 页 ' + page,
+      ].join(' ').toLowerCase(),
+    };
   },
 
   _filterAndRenderTOCPicker(state, query) {
@@ -6306,7 +7033,7 @@ Object.assign(ZoteroVim, {
       row.style.cssText =
         'padding:4px 12px;cursor:pointer;border-left:3px solid ' +
         (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
-      row.textContent = '  '.repeat(Math.min(item.level, 8)) + item.title;
+      row.textContent = item.display || ('  '.repeat(Math.min(item.level, 8)) + item.title);
       frag.appendChild(row);
       row.addEventListener('click', () => {
         state._tocPickerSelected = i;
@@ -6320,9 +7047,46 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _selectTOCPickerItem(state, pdfWin) {
+  async _selectTOCPickerItem(state, pdfWin) {
+    if (state._tocPickerActivating) return;
     const item = (state._tocPickerFiltered || [])[state._tocPickerSelected];
-    if (!item || !item.dest) { this._closeTOCPicker(state); return; }
+    if (!item) { this._closeTOCPicker(state); return; }
+    state._tocPickerActivating = true;
+    try {
+      await this._activateTOCPickerItem(state, pdfWin, item);
+    } finally {
+      state._tocPickerActivating = false;
+    }
+  },
+
+  async _activateTOCPickerItem(state, pdfWin, item) {
+    if (state.tocPickerKind === 'captions' && item.entry) {
+      const reader = state.reader;
+      const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;
+      const isCurrent = () => state.tocPickerOpen && !pdfWin.closed
+        && pdfWin.PDFViewerApplication?.pdfDocument === pdfDoc;
+      let ok = false;
+      try {
+        ok = await this._goToReaderCaption(state, reader, pdfWin, item.entry, isCurrent);
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] caption picker jump: ' + e);
+      }
+      const cancelled = !state.tocPickerOpen || pdfWin.closed
+        || pdfWin.PDFViewerApplication?.pdfDocument !== pdfDoc;
+      this._closeTOCPicker(state);
+      if (!ok) {
+        if (!cancelled) this._showStatus(state, this._isZhLocale() ? '✗ 跳转失败' : '✗ Jump failed', 1500);
+        return;
+      }
+      state.lastAnnotationKey = null;
+      state.activePdfWin = pdfWin;
+      this._rememberReaderTargetJump(state, pdfWin, item.entry.kind, item.entry);
+      this._recordReaderHistoryPoint(reader, state, pdfWin);
+      this._setMode(state, 'normal');
+      try { pdfWin.focus(); } catch (_) {}
+      return;
+    }
+    if (!item.dest) { this._closeTOCPicker(state); return; }
     try {
       const ls = pdfWin?.PDFViewerApplication?.pdfViewer?.linkService;
       if (ls) {
@@ -6351,7 +7115,9 @@ Object.assign(ZoteroVim, {
     state._tocPickerItems = [];
     state._tocPickerCleanup = null;
     state._tocPickerPdfWin = null;
+    state.tocPickerKind = 'outline';
     state.tocPickerMode = 'insert';
+    state._tocPickerActivating = false;
   },
 
   // ── Link hints (f — follow a visible PDF link or annotation) ───────────────

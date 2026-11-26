@@ -59,6 +59,18 @@ var ZoteroVim = {
     'normal:.':       'repeatLastChange',
     'normal:[':       'prevAnnotation',
     'normal:]':       'nextAnnotation',
+    // Bracket chords. Bare [ / ] keep jumping annotations after a short
+    // timeout; the suffix selects a different jump target.
+    'normal:[a':      'prevAnnotation',
+    'normal:]a':      'nextAnnotation',
+    'normal:[f':      'prevFigure',
+    'normal:]f':      'nextFigure',
+    'normal:[t':      'prevTable',
+    'normal:]t':      'nextTable',
+    'normal:[s':      'prevHeading',
+    'normal:]s':      'nextHeading',
+    'normal:[m':      'prevBookmark',
+    'normal:]m':      'nextBookmark',
     'normal:enter':   'editAnnotation',
     'normal:return':  'editAnnotation',
     'normal:dd':      'deleteAnnotation',
@@ -102,6 +114,7 @@ var ZoteroVim = {
     'normal: S':   'toggleReaderSpreadParity',
     'normal: ff':  'mainFuzzyAll',
     'normal: fb':  'mainFuzzyCollection',
+    'normal: fg':  'readerCaptionPick',
     'normal: bj':  'mainTabPick',
     'normal: n':   'mainNotesLayout',
     'normal: yy':  'mainYankCitekey',
@@ -876,6 +889,7 @@ var ZoteroVim = {
       // TOC fuzzy picker (<leader><space>) — restored from the original plugin.
       tocPickerOpen: false,
       tocPickerMode: 'insert',
+      tocPickerKind: 'outline',   // 'outline' | 'captions' (<leader>fg)
       _tocPickerOverlay: null,
       _tocPickerInput: null,
       _tocPickerResults: null,
@@ -887,6 +901,8 @@ var ZoteroVim = {
       _tocPickerCleanup: null,
       // Visible-link hints (f — follow a PDF link/annotation/citation).
       _readerLinkHints: null,
+      _readerJumpRequest: null,
+      _readerAnnotationJumpWin: null,
       activePdfWin: pdfWin,
       _pdfViewHandlers: new Map(),
       _pdfViewSyncTimer: null,
@@ -1165,6 +1181,7 @@ var ZoteroVim = {
       try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try { viewWin.document.removeEventListener('selectionchange', handlers.selection); } catch (_) {}
       try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
+      try { this._clearReaderJumpCue?.(state, viewWin); } catch (_) {}
       state._pdfViewHandlers.delete(viewWin);
     }
 
@@ -1177,13 +1194,17 @@ var ZoteroVim = {
         keyUp: (e) => this._onKeyUp(e, state, viewWin),
         blur: (event) => {
           this._stopSmoothHoldScroll(state, viewWin);
-          if (event?.target === viewWin) this._closeReaderLinkHints?.(state, viewWin);
+          if (event?.target === viewWin) {
+            state._readerJumpRequest = null;
+            this._closeReaderLinkHints?.(state, viewWin);
+          }
           if (state.cursorFindPending) {
             state.cursorFindPending = null;
             this._updateIndicator(state);
           }
         },
-        pointerdown: () => {
+        pointerdown: (event) => {
+          if (event.button === 0) state._readerJumpRequest = null;
           this._closeReaderLinkHints?.(state);
         },
         selection: () => {
@@ -1405,6 +1426,7 @@ var ZoteroVim = {
       try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try { viewWin.document.removeEventListener('selectionchange', handlers.selection); } catch (_) {}
       try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
+      try { this._clearReaderJumpCue?.(state, viewWin); } catch (_) {}
     }
     state._pdfViewHandlers.clear();
   },
@@ -1875,6 +1897,19 @@ var ZoteroVim = {
       return;
     }
 
+    // A pending bracket chord is cancelled by Escape instead of turning into
+    // an annotation jump (the bare bracket only fires on timeout).
+    if (keyStr === 'escape' && this._isReaderBracketPrefix(state.mode + ':', state.keyBuffer)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      state.keyBuffer = '';
+      state.countBuffer = '';
+      clearTimeout(state.keyTimeout);
+      state.keyTimeout = null;
+      this._updateIndicator(state);
+      return;
+    }
+
     // Cursor f/F/t/T consumes the next literal character rather than looking
     // it up as another binding. Escape cancels the pending find in place.
     if (state.mode === 'cursor' && state.cursorFindPending) {
@@ -1997,11 +2032,20 @@ var ZoteroVim = {
     const exact    = bindings[modePrefix + newBuffer];
 
     if (possible.length === 0 && !exact) {
+      // A pending [ / ] chord that does not complete falls back to the bare
+      // bracket's annotation jump, then handles this key as a fresh command.
+      // This keeps [ / ] working exactly as before even when the user types
+      // the next key quickly or presses the other bracket.
+      const bracketAction = this._isReaderBracketPrefix(modePrefix, state.keyBuffer)
+        ? bindings[modePrefix + state.keyBuffer] : '';
+      const pendingCount = state.countBuffer ? parseInt(state.countBuffer, 10) : 0;
       state.keyBuffer = '';
       state.countBuffer = '';
       clearTimeout(state.keyTimeout);
       state.keyTimeout = null;
+      this._updateIndicator(state);
       this._updateSpacekeys(state, modePrefix);   // buffer cleared → hide the popup
+      if (bracketAction) state.executeAction(bracketAction, pendingCount);
       const sp = Object.keys(bindings).filter(k => this._bindingMatchesPrefix(k, modePrefix, keyStr));
       const se = bindings[modePrefix + keyStr];
       if (sp.length === 0 && !se) return;
@@ -2089,6 +2133,14 @@ var ZoteroVim = {
     this._updateIndicator(state);
   },
 
+  /**
+   * Whether `buffer` is a bare reader bracket chord. Those stay usable on
+   * their own, so the longer [a/[f/... chords only get a short pending window.
+   */
+  _isReaderBracketPrefix(modePrefix, buffer) {
+    return modePrefix === 'normal:' && (buffer === '[' || buffer === ']');
+  },
+
   _processBuffer(buffer, exact, possible, modePrefix, bindings, state) {
     clearTimeout(state.keyTimeout);
     state.keyTimeout = null;
@@ -2097,6 +2149,10 @@ var ZoteroVim = {
     // while the user decides what to press.
     const leader = this.getLeaderKey();
     const leaderChord = buffer.length > 0 && buffer.charAt(0) === leader;
+    // A bare [ / ] must still jump annotations: wait only briefly for a
+    // target suffix (a/f/t/s/m), then run the annotation jump.
+    const bracketChord = this._isReaderBracketPrefix(modePrefix, buffer)
+      && longerPossible.length > 0;
     const pendingTimeout = leaderChord ? 10000 : 1200;
 
     if (exact && longerPossible.length === 0) {
@@ -2119,7 +2175,7 @@ var ZoteroVim = {
         this._updateIndicator(state);
         this._updateSpacekeys(state, modePrefix);
         state.executeAction(exact, count);
-      }, leaderChord ? 10000 : 800);
+      }, leaderChord ? 10000 : bracketChord ? 420 : 800);
       return;
     }
     if (!exact && possible.length > 0) {
@@ -2217,6 +2273,7 @@ var ZoteroVim = {
 
   _executeAction(action, reader, state, pdfWin, count = 0) {
     try {
+      state._readerJumpRequest = null;
       Zotero.debug('[ZoteroVim] Action: ' + action + ' (mode:' + state.mode + ', count:' + count + ')');
 
       // User-defined plugin commands (Settings → Plugin commands).
@@ -2368,6 +2425,8 @@ var ZoteroVim = {
 
         case 'openSearch':      this._openSearch(reader, pdfWin);           break;
         case 'fuzzyTOC':        this._openTOCPicker(state, reader, pdfWin); break;
+        case 'readerCaptionPick':
+          this._openTOCPicker(state, reader, pdfWin, 'captions'); break;
         case 'followLink':      this._showLinkHints(state, pdfWin);         break;
         case 'searchWordForward':
           this._searchWordUnderCursor(state, reader, pdfWin, false);
@@ -2375,8 +2434,22 @@ var ZoteroVim = {
         case 'searchWordBackward':
           this._searchWordUnderCursor(state, reader, pdfWin, true);
           break;
-        case 'prevAnnotation':  this._navigateAnnotation(state, reader, -1); break;
-        case 'nextAnnotation':  this._navigateAnnotation(state, reader, +1); break;
+        case 'prevAnnotation':  this._navigateAnnotation(state, reader, -1, pdfWin); break;
+        case 'nextAnnotation':  this._navigateAnnotation(state, reader, +1, pdfWin); break;
+        case 'prevBookmark':
+        case 'nextBookmark':
+          this._traverseReaderTargets(state, reader, pdfWin, 'bookmark',
+            action === 'nextBookmark' ? 1 : -1);
+          break;
+        case 'prevHeading':
+        case 'nextHeading':
+        case 'prevFigure':
+        case 'nextFigure':
+        case 'prevTable':
+        case 'nextTable':
+          this._traverseReaderTargets(state, reader, pdfWin,
+            action.slice(4).toLowerCase(), action.startsWith('next') ? 1 : -1);
+          break;
         case 'editAnnotation':
           if (this.isModeEnabled('insert')) {
             this._setMode(state, 'insert');
