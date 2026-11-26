@@ -1263,6 +1263,8 @@ function _zvLabelBindingSearch(lang) {
 
 /** Show each preset with its own colours, regardless of the active theme. */
 function _zvRenderThemeCards(select, editor) {
+  // Preference init can retry; never stack duplicate grids.
+  document.getElementById("zv-theme-cards")?.remove();
   const h = (tag) => _zvH(tag);
   const grid = h("div");
   grid.id = "zv-theme-cards";
@@ -1338,7 +1340,16 @@ function _zvRenderThemeCards(select, editor) {
     }
   };
   select.hidden = true;
-  select.after(grid);
+  // The select sits in a horizontal <hbox> next to the "Plugin theme" label.
+  // Inserting the card grid after the select would put it *inside* that box,
+  // squeezing it next to the label (and collapsing its rows). Put the grid
+  // after the whole row instead, so it spans the groupbox width.
+  const row = select.parentNode;
+  if (row && (row.localName === "hbox" || row.classList?.contains("zv-theme-row"))) {
+    row.parentNode.insertBefore(grid, row.nextSibling);
+  } else {
+    select.after(grid);
+  }
   select.addEventListener("change", sync);
   grid.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;

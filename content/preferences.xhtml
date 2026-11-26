@@ -91,10 +91,14 @@
     #zv-theme-cards {
       width: 100%; display: grid; gap: 10px;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+      grid-auto-rows: max-content; align-items: stretch;
+      margin: 4px 0 10px;
     }
     #zv-theme-cards .zv-theme-card {
-      min-width: 0; padding: 6px; text-align: start;
+      min-width: 0; width: auto; height: auto; min-height: 82px;
+      padding: 6px; text-align: start; overflow: hidden;
       display: flex; flex-direction: column; gap: 5px;
+      align-items: stretch; justify-content: flex-start;
     }
     #zv-theme-cards .zv-theme-card[aria-checked=true] {
       border-color: var(--zv-theme-accent, #89b4fa);
@@ -107,16 +111,19 @@
       content: '✓'; visibility: hidden; color: var(--zv-theme-accent, #89b4fa);
     }
     #zv-theme-cards [aria-checked=true] .zv-theme-card-name::after { visibility: visible; }
-    #zv-theme-cards .zv-theme-card-preview { display: flex; gap: 4px; }
+    #zv-theme-cards .zv-theme-card-preview {
+      display: flex; gap: 4px; flex: 1 1 auto; min-height: 46px;
+    }
     #zv-theme-cards .zv-theme-sample {
-      flex: 1; min-width: 0; padding: 6px;
+      flex: 1; min-width: 0; padding: 5px 6px;
+      display: flex; flex-direction: column; justify-content: space-between;
       border: 1px solid var(--zv-preview-border); border-radius: 5px;
       background: var(--zv-preview-surface); color: var(--zv-preview-text);
     }
     #zv-theme-cards .zv-theme-sample-type {
-      display: block; font-weight: bold; font-size: 15px; line-height: 1;
+      display: block; font-weight: bold; font-size: 13px; line-height: 1;
       border-inline-start: 3px solid var(--zv-preview-accent);
-      padding-inline-start: 5px; margin-block-end: 6px;
+      padding-inline-start: 5px; margin-block-end: 4px;
       background: var(--zv-preview-control);
     }
     #zv-theme-cards .zv-theme-swatches {
