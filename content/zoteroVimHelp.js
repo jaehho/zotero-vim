@@ -148,6 +148,15 @@ Object.assign(ZoteroVim, {
       mainNavLast: 'Go to last item',
       mainActivate: 'Open selected item',
       mainTabPick: 'Tab picker',
+      mainToggleWorkset: 'Add/remove items in the selection set',
+      mainShowWorkset: 'Review the selection set',
+      mainClearWorkset: 'Clear the selection set',
+      mainCreateReadingGroup: 'Create a reading group',
+      mainAppendReadingGroup: 'Add PDFs to a reading group',
+      mainShowReadingGroups: 'Browse reading groups',
+      mainAddWorksetTag: 'Add a tag to the selected items',
+      mainRemoveWorksetTag: 'Remove a tag from the selected items',
+      mainAddWorksetToCollection: 'Add the selected items to a collection',
       mainPrevTab: 'Switch to previous tab',
       mainNextTab: 'Switch to next tab',
       mainColoredTag1: 'Toggle Zotero colored tag 1',
@@ -310,6 +319,15 @@ Object.assign(ZoteroVim, {
       mainNavLast: '跳到最后一个条目',
       mainActivate: '打开所选条目',
       mainTabPick: '标签选择器',
+      mainToggleWorkset: '加入或移出选择集',
+      mainShowWorkset: '查看选择集',
+      mainClearWorkset: '清空选择集',
+      mainCreateReadingGroup: '创建阅读分组',
+      mainAppendReadingGroup: '添加 PDF 到阅读分组',
+      mainShowReadingGroups: '浏览阅读分组',
+      mainAddWorksetTag: '为所选条目添加标签',
+      mainRemoveWorksetTag: '从所选条目移除标签',
+      mainAddWorksetToCollection: '把所选条目加入分类',
       mainPrevTab: '切换到上一个标签页',
       mainNextTab: '切换到下一个标签页',
       mainColoredTag1: '切换 Zotero 彩色标签 1',
@@ -400,6 +418,12 @@ Object.assign(ZoteroVim, {
       '', '', ' split', '分栏'],
     ['toggleReaderSpread toggleReaderSpreadParity', 'single/two-page|odd/even pairing', '单／双页|奇／偶配对',
       'Toggle ', '切换：'],
+    ['mainToggleWorkset mainShowWorkset mainClearWorkset',
+      'add/remove|review|clear', '加入/移出|查看|清空', 'Selection set: ', '选择集：'],
+    ['mainCreateReadingGroup mainAppendReadingGroup mainShowReadingGroups',
+      'create|add PDFs|browse', '创建|添加 PDF|浏览', 'Reading group: ', '阅读分组：'],
+    ['mainAddWorksetTag mainRemoveWorksetTag',
+      'add|remove tag', '添加|移除标签'],
     ['mainColoredTag1 mainColoredTag2 mainColoredTag3 mainColoredTag4 mainColoredTag5 '
       + 'mainColoredTag6 mainColoredTag7 mainColoredTag8 mainColoredTag9 mainColoredTagClear',
       'tag 1|tag 2|tag 3|tag 4|tag 5|tag 6|tag 7|tag 8|tag 9|clear all',
@@ -687,6 +711,7 @@ Object.assign(ZoteroVim, {
       for (const action of ['mainFocusSearch', 'mainFocusTree', 'mainFocusItems',
         'mainNotesLayout', 'mainNavFirst', 'mainNavLast', 'mainYankCitation']) actions.add(action);
       if (ui.libraryPanel) actions.add('mainSearch');
+      for (const action of this._libraryActions || []) actions.add(action);
     }
     return [...actions];
   },

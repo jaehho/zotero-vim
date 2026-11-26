@@ -3060,6 +3060,12 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  /** Current selection text in a PDF pane, empty when collapsed or unavailable. */
+  _readerSelectedText(state, pdfWin) {
+    const sel = pdfWin?.getSelection?.();
+    return sel && !sel.isCollapsed ? sel.toString() : '';
+  },
+
   _setVisualSelectionFromAnchor(state, pdfWin, targetNode, targetOffset, opts = null) {
     try {
       const sel = pdfWin.getSelection();
@@ -3081,6 +3087,7 @@ Object.assign(ZoteroVim, {
         state.visualPreferredX = this._cursorCurrentX(pdfWin.document, sel, state.visualPreferredX);
       }
       this._updateVisualCursor(state, pdfWin);
+      if (state.mode === 'visual') this._updateIndicator(state);
       return true;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _setVisualSelectionFromAnchor error: ' + e);
@@ -3558,7 +3565,7 @@ Object.assign(ZoteroVim, {
         state.visualPreferredX
       );
       this._updateVisualCursor(state, pdfWin);
-      this._showStatus(state, '▶ ' + sel.toString().length + ' chars', 600);
+      if (state.mode === 'visual') this._updateIndicator(state);
       return true;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _selectVisualTextObject error: ' + e);
@@ -4311,16 +4318,10 @@ Object.assign(ZoteroVim, {
       );
       if (!target) return;
       if (target.staleX) state.visualPreferredX = null;
-      if (target.stopped) {
-        this._showStatus(state, direction > 0 ? '→ document end' : '→ document top', 900);
-        return;
-      }
-      if (!target.node) return;
+      if (!target.node || target.stopped) return;
 
-      if (this._setVisualSelectionFromAnchor(state, pdfWin, target.node, target.offset, { updatePreferredX: false })) {
-        const selLen = sel.toString().length;
-        this._showStatus(state, '▶ ' + selLen + ' chars', 400);
-      }
+      this._setVisualSelectionFromAnchor(state, pdfWin, target.node, target.offset,
+        { updatePreferredX: false });
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByLine error: ' + e);
     }
@@ -4472,8 +4473,8 @@ Object.assign(ZoteroVim, {
         sel.removeAllRanges();
         sel.addRange(range);
         const selLen = sel.toString().length;
-        this._showStatus(state, '▶ ' + selLen + ' chars', 600);
         this._updateVisualCursor(state, pdfWin);
+        if (state.mode === 'visual') this._updateIndicator(state);
         Zotero.debug('[ZoteroVim] _extendByParagraph dir=' + direction + ' len=' + selLen);
       } catch (e) {
         Zotero.debug('[ZoteroVim] _extendByParagraph range error: ' + e);
@@ -4646,8 +4647,8 @@ Object.assign(ZoteroVim, {
         sel.removeAllRanges();
         sel.addRange(range);
         const selLen = sel.toString().length;
-        this._showStatus(state, '▶ ' + selLen + ' chars', 600);
         this._updateVisualCursor(state, pdfWin);
+        if (state.mode === 'visual') this._updateIndicator(state);
         Zotero.debug('[ZoteroVim] _extendBySentence dir=' + direction +
                      ' focusIdx=' + focusIdx + ' len=' + selLen);
       } catch (e) {

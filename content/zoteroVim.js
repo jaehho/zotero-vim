@@ -199,6 +199,15 @@ var ZoteroVim = {
     'main:  ':    'mainFuzzyAll',         // <leader><space> — fuzzy picker (original chord)
     'main: ff':   'mainFuzzyAll',         // <space>ff  — fuzzy picker, all items
     'main: fb':   'mainFuzzyCollection',  // <space>fb  — fuzzy picker, current collection
+    'main:s':     'mainToggleWorkset',    // s          — add/remove items from selection set
+    'main: ss':   'mainShowWorkset',      // <space>ss  — review selection set
+    'main: sc':   'mainClearWorkset',     // <space>sc  — clear selection set
+    'main: bc':   'mainCreateReadingGroup',   // <space>bc — create reading group
+    'main: ba':   'mainAppendReadingGroup',   // <space>ba — add PDFs to reading group
+    'main: bl':   'mainShowReadingGroups',    // <space>bl — browse reading groups
+    'main: ta':   'mainAddWorksetTag',        // <space>ta — add tag to selection
+    'main: tr':   'mainRemoveWorksetTag',     // <space>tr — remove tag from selection
+    'main: ca':   'mainAddWorksetToCollection', // <space>ca — add selection to collection
     'main: bj':   'mainTabPick',          // <space>bj  — pick/open tab by hint
     'main: n':    'mainNotesLayout',      // <space>n   — notes layout (current item + all notes)
     'main: rn':   'toggleReaderNotesSidebar', // <space>rn — reader notes sidebar (also note Normal mode)
@@ -544,6 +553,15 @@ var ZoteroVim = {
   SPACEKEYS_LABELS: {
     mainFuzzyAll: 'Fuzzy picker — all items',
     mainFuzzyCollection: 'Fuzzy picker — collection',
+    mainToggleWorkset: 'Selection set: add/remove item',
+    mainShowWorkset: 'Selection set: review',
+    mainClearWorkset: 'Selection set: clear',
+    mainCreateReadingGroup: 'Reading group: create',
+    mainAppendReadingGroup: 'Reading group: add PDFs',
+    mainShowReadingGroups: 'Reading group: browse',
+    mainAddWorksetTag: 'Selection: add tag',
+    mainRemoveWorksetTag: 'Selection: remove tag',
+    mainAddWorksetToCollection: 'Selection: add to collection',
     mainTabPick: 'Tab picker',
     mainNotesLayout: 'Notes layout',
     mainYankCitekey: 'Copy citekey',
@@ -1327,6 +1345,8 @@ var ZoteroVim = {
               };
             }
             if (!sel || sel.isCollapsed) state.selectionParams = null;
+            if (state.mode === 'visual' && !state._statusActive
+                && viewWin === (state.activePdfWin || state.pdfWin)) this._updateIndicator(state);
           } catch (_) {}
         },
         scroll: () => {
@@ -1565,6 +1585,7 @@ var ZoteroVim = {
       'position:fixed', 'bottom:10px', 'right:14px', 'z-index:9999',
       'font:bold 12px/1.4 monospace', 'color:#fff',
       'background:rgba(0,0,0,0.65)', 'padding:2px 8px',
+      'max-width:calc(100% - 28px)', 'box-sizing:border-box', 'overflow-wrap:anywhere',
       'border-radius:3px', 'pointer-events:none',
       'display:none', 'user-select:none',
     ].join(';'));
@@ -1670,6 +1691,39 @@ var ZoteroVim = {
     this._hideSpacekeys(state);
   },
 
+  /** Describe the selection in the active PDF pane and its available actions. */
+  _readerVisualIndicator(state, buffer) {
+    const pdfWin = state.activePdfWin || state.pdfWin;
+    if (!pdfWin) return '';
+    const text = this._readerSelectedText(state, pdfWin);
+    let count = 0;
+    for (const _ of text) count++;
+    const zh = this._isZhLocale();
+    const length = zh ? count + ' 字符' : count + (count === 1 ? ' char' : ' chars');
+    if (!count || buffer) return length;
+
+    const bindings = this.getBindings();
+    const visualKeys = Object.keys(bindings).filter(key => key.startsWith('visual:'));
+    const annotate = visualKeys.some(key => key.startsWith('visual:z')
+      && /^(highlight|underline|addNote)/.test(bindings[key]));
+    const hints = [];
+    for (const [preferred, action, en, cn] of [
+      ['y', 'copySelection', 'Copy', '复制'],
+      ['i', 'addNote', 'Comment', '批注'],
+      ['z', '', 'Annotate', '标注'],
+      ['t', 'translateSelection', 'Translate', '翻译'],
+    ]) {
+      let key = preferred;
+      if (action && bindings['visual:' + preferred] !== action) {
+        key = visualKeys.find(key => bindings[key] === action)?.slice('visual:'.length);
+      }
+      if (key && (action || annotate)) {
+        hints.push((this._shortcutKeyDisplay?.(key) || key) + ' ' + (zh ? cn : en));
+      }
+    }
+    return [length, ...hints].join(' · ');
+  },
+
   /** Refresh the mode indicator text (mode + any pending key buffer). */
   _updateIndicator(state, bufferOverride) {
     if (!state.indicatorEl) return;
@@ -1694,9 +1748,12 @@ var ZoteroVim = {
     }
     state.indicatorEl.style.display = 'block';
     const prefix = (state.countBuffer && mode === 'normal') ? state.countBuffer : '';
-    state.indicatorEl.textContent =
-      '-- ' + mode.toUpperCase() + ' --' + (prefix || buffer ? '  ' + prefix + buffer : '')
+    const visual = mode === 'visual' ? this._readerVisualIndicator(state, buffer) : '';
+    const label = '-- ' + mode.toUpperCase() + ' --'
+      + (prefix || buffer ? '  ' + prefix + buffer : '')
+      + (visual ? '  ·  ' + visual : '')
       + (progress ? '  ·  ' + progress : '');
+    if (state.indicatorEl.textContent !== label) state.indicatorEl.textContent = label;
     state.indicatorEl.style.fontWeight = 'bold';
     state.indicatorEl.style.background =
       mode === 'visual' ? 'rgba(80,120,200,0.85)' :

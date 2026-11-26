@@ -106,6 +106,7 @@ Object.assign(ZoteroVim, {
 
     const readerScanHandler = () => {
       this._syncShortcutHelp?.(mainWinState);
+      this._syncWorksetMarkers?.(win, mainWinState);
       this._rescanSelectedReader(win);
       this._syncMainContextNoteListener(win, mainWinState);
     };
@@ -136,6 +137,8 @@ Object.assign(ZoteroVim, {
     mainWinState.cleanup = () => {
       this._closeShortcutHelp?.(mainWinState, false);
       this._cancelLibrarySearch?.(mainWinState);
+      mainWinState._libraryWorkset?.clear();
+      this._clearWorksetMarkers?.(mainWinState);
       win.clearInterval(readerScanTimer);
       this._clearNoteDiagnostics?.(mainWinState);
       win.removeEventListener('keydown', pickerWindowKeyHandler, true);
@@ -288,6 +291,14 @@ Object.assign(ZoteroVim, {
         return;
       }
     } catch (_) {}
+
+    // Bare `s` belongs to the items pane only.  Checked after the reader
+    // forwarding above so the reader's own `s` (toggle spread) still works
+    // when a restored reader tab holds <browser> focus.
+    if (!winState.keyBuffer && directAction === 'mainToggleWorkset') {
+      if (this._mainDetectFocusedPanel(win, winState, { strict: true }) !== 'items') return;
+      if (e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
+    }
 
     // Count prefix digits — only when no chord prefix is pending, so that
     // bindings like `main:t1` can extend `t` with a digit (issue #3).
@@ -444,6 +455,9 @@ Object.assign(ZoteroVim, {
 
     this._mainSyncFocusedPanel(win, winState);
     Zotero.debug('[ZoteroVim] Main action: ' + action + ' count:' + count);
+    if (this._libraryActions?.includes(action)) {
+      return this._runLibraryAction(action, win, winState);
+    }
 
     // User-defined plugin commands (Settings → Plugin commands).
     if (this.isPluginCommandAction(action)) {
@@ -4587,7 +4601,7 @@ Object.assign(ZoteroVim, {
     return result;
   },
 
-  async _openFuzzyPicker(win, winState, scope) {
+  async _openFuzzyPicker(win, winState, scope, choices = null) {
     if (winState.pickerOpen) return;
     if (winState.notesLayoutOpen) this._closeMainNotesLayout(win, winState);
     winState.pickerOpen  = true;
@@ -4631,9 +4645,10 @@ Object.assign(ZoteroVim, {
 
     const input = h('input');
     input.type = 'text';
+    const form = choices?.form;
     const isItemPicker = scope === 'all' || scope === 'collection';
     const zh = this._isZhLocale();
-    input.placeholder = scope === 'tabs'
+    input.placeholder = choices ? choices.placeholder : scope === 'tabs'
       ? 'Pick tab by hint or search tab title...'
       : scope === 'collections' ? 'Search collections...'
       : 'Search items...';
@@ -4651,7 +4666,7 @@ Object.assign(ZoteroVim, {
     const hintBar = h('div');
     hintBar.style.cssText =
       'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
-    hintBar.textContent = scope === 'tabs'
+    hintBar.textContent = choices ? choices.hint : scope === 'tabs'
       ? 'Type hint letter (empty query) or search title  ·  Ctrl+j/k navigate  ·  Enter select  ·  Esc close'
       : scope === 'collections' ? 'Ctrl+j/k navigate  ·  Enter select collection  ·  Esc close'
       : zh ? 'Ctrl+j/k 导航 · Enter 选择 · Ctrl+o 打开 · Ctrl+y 复制引文 · ' +
@@ -4659,7 +4674,11 @@ Object.assign(ZoteroVim, {
       : 'Ctrl+j/k navigate · Enter select · Ctrl+o open · Ctrl+y yank citation · ' +
         'Ctrl+y×2 yank citekey · Ctrl+h/l search in · Ctrl+Shift+h/l item type · Esc close';
 
-    inputWrap.appendChild(input);
+    if (form) {
+      this._buildPickerForm(win, winState, modal, inputWrap, input, results, form, h);
+    } else {
+      inputWrap.appendChild(input);
+    }
     modal.appendChild(inputWrap);
     modal.appendChild(results);
     modal.appendChild(hintBar);
@@ -4674,6 +4693,7 @@ Object.assign(ZoteroVim, {
     winState._pickerLastKey  = null;
     winState._pickerYTimer   = null;
     winState._pickerScope    = scope;
+    winState._pickerChoices  = choices;
     const itemSearch = isItemPicker
       ? { zh, mode: 0, type: 0, data: null, request: 0 } : null;
     winState._pickerItemSearch = itemSearch;
@@ -4681,7 +4701,7 @@ Object.assign(ZoteroVim, {
 
     // Dismiss on backdrop click
     overlay.addEventListener('mousedown', (ev) => {
-      if (ev.target === overlay) this._closeFuzzyPicker(win, winState);
+      if (ev.target === overlay) this._closeFuzzyPicker(win, winState, true);
     });
 
     const onInput = () => {
@@ -4689,7 +4709,7 @@ Object.assign(ZoteroVim, {
       this._filterAndRenderPicker(winState, input.value);
     };
 
-    input.addEventListener('input', onInput);
+    if (!form) input.addEventListener('input', onInput);
 
     // Mouse-driven selection: use mousemove on the container and only update
     // when the hovered row changes.  A per-row mouseenter would re-fire on the
@@ -4714,8 +4734,13 @@ Object.assign(ZoteroVim, {
     // user clicks the picker.
     const focusInput = () => {
       try { win.focus(); } catch (_) {}
+      if (form && form.field === undefined) {
+        try { winState._pickerCancelButton?.focus(); } catch (_) {}
+        return;
+      }
       try { input.focus({ preventScroll: true }); }
       catch (_) { try { input.focus(); } catch (_) {} }
+      if (form) { try { input.select?.(); } catch (_) {} }
     };
     const onPickerFocusIn = (ev) => {
       if (!winState.pickerOpen) return;
@@ -4736,10 +4761,14 @@ Object.assign(ZoteroVim, {
     setTimeout(focusInput, 30);
     setTimeout(focusInput, 150);
 
+    if (form) return;
+
     // ── Load items ──────────────────────────────────────────────────────────
     try {
       let pickerItems;
-      if (scope === 'tabs') {
+      if (choices) {
+        pickerItems = choices.rows;
+      } else if (scope === 'tabs') {
         pickerItems = this._buildTabPickerItems(win);
       } else if (scope === 'collections') {
         pickerItems = await this._buildCollectionPickerItems(zh);
@@ -4761,7 +4790,75 @@ Object.assign(ZoteroVim, {
 
     if (winState.pickerOpen && winState._pickerInput === input) {
       this._filterAndRenderPicker(winState, input.value);
+      if (choices?.initialID) {
+        const index = winState._pickerFiltered.findIndex(row => row.id === choices.initialID);
+        if (index >= 0) {
+          winState._pickerSelected = index;
+          this._renderPickerResults(winState);
+        }
+      }
     }
+  },
+
+  /** Build the title/field/details/buttons form used by library actions. */
+  _buildPickerForm(win, state, modal, inputWrap, input, results, form, h) {
+    const zh = this._isZhLocale();
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', form.title);
+    modal.style.width = 'min(520px, 90vw)';
+
+    const title = h('div');
+    title.style.cssText = 'font-size:15px;font-weight:bold;padding:14px 12px 0;';
+    title.textContent = form.title;
+    modal.appendChild(title);
+
+    inputWrap.style.borderBottom = 'none';
+    if (form.field !== undefined) {
+      input.value = form.initial || '';
+      input.setAttribute('aria-label', form.field);
+      inputWrap.appendChild(input);
+    } else {
+      inputWrap.hidden = true;
+    }
+    results.removeChild(results.firstChild);
+    const details = h('div');
+    details.style.cssText = 'color:#bac2de;padding:4px 12px 12px;white-space:pre-wrap;'
+      + 'overflow-wrap:anywhere;';
+    details.textContent = form.details || '';
+    if (details.textContent) results.appendChild(details);
+
+    const controls = h('div');
+    controls.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;padding:8px 12px 12px;';
+    const button = (text, color, background, run) => {
+      const el = h('button');
+      el.type = 'button';
+      el.style.cssText = 'border:0;border-radius:4px;padding:5px 10px;cursor:pointer;'
+        + 'font:inherit;color:' + color + ';background:' + background + ';';
+      el.textContent = text;
+      el.addEventListener('click', run);
+      controls.appendChild(el);
+      return el;
+    };
+    state._pickerCancelButton = button(zh ? '取消' : 'Cancel', '#cdd6f4', '#313244',
+      () => this._closeFuzzyPicker(win, state, true));
+    const submit = button(form.confirm, '#1e1e2e', form.destructive ? '#f38ba8' : '#89b4fa',
+      () => this._submitPickerForm(win, state));
+    if (form.field !== undefined) {
+      const validate = () => { submit.disabled = !input.value.trim(); };
+      validate();
+      input.addEventListener('input', validate);
+    }
+    results.appendChild(controls);
+  },
+
+  async _submitPickerForm(win, state) {
+    const form = state._pickerChoices?.form;
+    if (!form) return;
+    const value = state._pickerInput.value.trim();
+    if (form.field !== undefined && !value) return;
+    this._closeFuzzyPicker(win, state);
+    try { await form.submit(value); } catch (e) { this._libraryActionError(win, e); }
   },
 
   _filterAndRenderPicker(winState, query) {
@@ -4778,9 +4875,10 @@ Object.assign(ZoteroVim, {
       return;
     }
 
-    // Tab and collection pickers keep the simple sequential match over the
-    // row's search text (tab title / collection name + path).
-    if (winState._pickerScope === 'tabs' || winState._pickerScope === 'collections') {
+    // Tab, collection and library-choice pickers keep the simple sequential
+    // match over the row's search text (title / kind / path).
+    if (winState._pickerChoices || winState._pickerScope === 'tabs'
+        || winState._pickerScope === 'collections') {
       winState._pickerFiltered = winState._pickerItems.filter(it => {
         let idx = 0;
         for (const c of raw) {
@@ -5138,6 +5236,33 @@ Object.assign(ZoteroVim, {
       return;
     }
 
+    // Library action forms own Enter/Tab/Escape; printable keys keep reaching
+    // the input so the user can type a name or tag.
+    const form = winState._pickerChoices?.form;
+    if (form) {
+      e.stopPropagation();
+      if (k === 'Escape') {
+        e.preventDefault();
+        this._closeFuzzyPicker(win, winState, true);
+      } else if (k === 'Enter') {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (e.target?.localName === 'button') e.target.click();
+          else this._submitPickerForm(win, winState);
+        }
+      } else if (k === 'Tab') {
+        const buttons = winState._pickerResults.querySelectorAll('button:not(:disabled)');
+        const input = winState._pickerInput;
+        const targets = form.field === undefined ? [...buttons] : [input, ...buttons];
+        const index = targets.indexOf(win.document.activeElement);
+        const next = index < 0 ? (e.shiftKey ? targets.length - 1 : 0)
+          : (index + (e.shiftKey ? -1 : 1) + targets.length) % targets.length;
+        e.preventDefault();
+        targets[next]?.focus();
+      }
+      return;
+    }
+
     // Enter/Space on a focused mode/type button activates it, as native
     // buttons do.  Checked before Enter so it does not select a row.
     if (itemSearch && e.target?.localName === 'button'
@@ -5152,6 +5277,15 @@ Object.assign(ZoteroVim, {
       clearTimeout(winState._pickerYTimer);
       winState._pickerLastKey = null;
       this._closeFuzzyPicker(win, winState);
+      return;
+    }
+    // Per-picker extra commands (Delete, Ctrl+r, Alt+↑/↓ …).
+    const choiceCommand = winState._pickerChoices?.commands?.[this._keyString(e)];
+    if (choiceCommand) {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      if (!e.repeat) this._pickerSelectItem(win, winState, false, choiceCommand);
       return;
     }
     if (k === 'Enter') {
@@ -5355,7 +5489,8 @@ Object.assign(ZoteroVim, {
         titleSpan.style.cssText = 'color:#cdd6f4;font-weight:bold;';
         titleSpan.textContent = mainText || '(empty)';
         line1.appendChild(titleSpan);
-        if (item.kind || (item.extraText && !item.title)) {
+        if ((item.kind && !winState._pickerChoices)
+            || (item.extraText && !item.title)) {
           const badge = h('span');
           badge.style.cssText =
             'color:#a6e3a1;font-size:10px;margin-left:6px;text-transform:uppercase;';
@@ -5377,7 +5512,9 @@ Object.assign(ZoteroVim, {
         : isItemPicker
           ? [[item.author, item.year].filter(Boolean).join(', '), item.kind, item.parent]
             .filter(Boolean).join(' · ')
-          : [item.author, item.year].filter(Boolean).join(', ');
+          : winState._pickerChoices
+            ? [item.kind, item.parent].filter(Boolean).join(' · ')
+            : [item.author, item.year].filter(Boolean).join(', ');
 
       row.appendChild(line1);
       if (meta.textContent) row.appendChild(meta);
@@ -5397,11 +5534,17 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  async _pickerSelectItem(win, winState, open = false) {
+  async _pickerSelectItem(win, winState, open = false, command) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
     const input = winState._pickerInput;
+    const choices = winState._pickerChoices;
     try {
+      if (choices) {
+        this._closeFuzzyPicker(win, winState);
+        await (command || choices.select)(item);
+        return;
+      }
       if (winState._pickerScope === 'tabs') {
         this._mainSelectTab(win, item.id);
         Zotero.debug('[ZoteroVim] pickerSelectTab: id=' + item.id);
@@ -5433,6 +5576,7 @@ Object.assign(ZoteroVim, {
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _pickerSelectItem error: ' + e);
+      if (choices) this._libraryActionError?.(win, e);
     }
     if (winState._pickerInput === input) this._closeFuzzyPicker(win, winState);
   },
@@ -5523,8 +5667,9 @@ Object.assign(ZoteroVim, {
     this._closeFuzzyPicker(win, winState);
   },
 
-  _closeFuzzyPicker(win, winState) {
+  _closeFuzzyPicker(win, winState, cancel = false) {
     if (!winState || !winState.pickerOpen) return;
+    const onCancel = cancel && winState._pickerChoices?.form?.cancel;
     winState.pickerOpen = false;
     try { winState._pickerCleanup?.(); } catch (_) {}
     try {
@@ -5539,6 +5684,8 @@ Object.assign(ZoteroVim, {
     winState._pickerCleanup  = null;
     winState._pickerLastKey  = null;
     winState._pickerScope    = null;
+    winState._pickerChoices  = null;
+    winState._pickerCancelButton = null;
     clearTimeout(winState._pickerYTimer);
     winState._pickerYTimer = null;
     clearTimeout(winState._pickerItemSearch?.timer);
@@ -5556,6 +5703,7 @@ Object.assign(ZoteroVim, {
       if (prevEl && prevEl.isConnected) prevEl.focus();
       else if (prevWin) prevWin.focus();
     } catch (_) {}
+    if (onCancel) Promise.resolve().then(onCancel).catch(e => this._libraryActionError(win, e));
   },
 
   _toggleMainNotesLayout(win, winState) {

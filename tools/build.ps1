@@ -22,6 +22,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'content/zoteroVimMain.js',
             'content/zoteroVimFocus.js',
             'content/zoteroVimSearch.js',
+            'content/zoteroVimLibrary.js',
             'content/zoteroVimNoteDiagnostics.js', 'content/prefs.js'
         )) {
             node --check $source

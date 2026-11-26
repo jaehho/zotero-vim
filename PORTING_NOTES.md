@@ -74,6 +74,19 @@ Re-adding any of these is possible but means editing plus's hint/marks logic;
 open an issue or ask if you want one of them back. (The fuzzy TOC picker was
 requested and has been restored — see the table above.)
 
+## Ported after 2.0.0 (library sets + Visual details)
+
+| Feature | Where |
+|---------|-------|
+| Temporary library selection set (`s` add/remove, `<space>ss` review, `<space>sc` clear) with row markers that follow virtualized scrolling | `content/zoteroVimLibrary.js`, hooks in `zoteroVimMain.js` |
+| Batch tag / collection edits with a target summary before confirming | `<space>ta`, `<space>tr`, `<space>ca` → `_editWorksetTag` / `_chooseWorksetCollection` |
+| Saved PDF reading groups (`<space>bc` create, `<space>ba` append, `<space>bl` browse; `Ctrl+r` rename, `Delete` delete, `Alt+↑/↓` reorder) | preference `library.readingGroups` + `zoteroVimLibrary.js` |
+| Persistent PDF Visual selection details (character count + copy/comment/annotate/translate reminders) in the mode/progress indicator | `_readerVisualIndicator` in `zoteroVim.js`; refreshes from `_setVisualSelectionFromAnchor`, selection changes and pane focus changes |
+
+The library feature reuses the local fuzzy picker (choices + form modes) and
+the local status/indicator styling instead of upstream's theme/settings help
+modules.
+
 ## Verifying
 
 ```bash

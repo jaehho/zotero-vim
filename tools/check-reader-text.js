@@ -222,6 +222,66 @@ check('page progress is compact and supports off, transient and always modes', (
   assert.equal(indicatorEl.style.display, 'block');
 });
 
+check('Visual mode indicator keeps selection size and action reminders', () => {
+  z._updateIndicator = realUpdateIndicator;
+  z.getReaderProgressMode = () => 'off';
+  const realGetBindings = z.getBindings;
+  const indicatorEl = { style: {}, textContent: '' };
+  let text = 'hello world';
+  const pdfWin = { getSelection: () => ({ isCollapsed: false, toString: () => text }) };
+  const state = { mode: 'visual', keyBuffer: '', countBuffer: '', indicatorEl,
+    pdfWin, activePdfWin: pdfWin, _progressVisible: false };
+  z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent,
+    /^-- VISUAL -- {2}· {2}11 chars · y Copy · i Comment · z Annotate · t Translate$/);
+  assert.equal(state.indicatorEl.style.display, 'block');
+  assert.equal(state._statusActive, undefined,
+    'persistent details never take over the transient status');
+
+  // A pending key still shows its buffer and omits the action reminders.
+  z._updateIndicator(state, 'z');
+  assert.match(state.indicatorEl.textContent, /11 chars/);
+  assert.match(state.indicatorEl.textContent, /  z/);
+  assert.doesNotMatch(state.indicatorEl.textContent, /Copy|Comment|Annotate|Translate/);
+
+  text = 'one';
+  z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent, /3 chars · y Copy/);
+  text = 'x';
+  z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent, /1 char · y Copy/);
+  text = '';
+  z._updateIndicator(state);
+  assert.doesNotMatch(state.indicatorEl.textContent, /Copy/);
+
+  // Remapped actions follow the binding table; unavailable ones are omitted.
+  z.getBindings = () => ({ 'visual:y': 'copySelection', 'visual:i': 'addNote' });
+  text = 'two words';
+  z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent, /9 chars · y Copy · i Comment$/);
+  z.getBindings = () => ({ 'visual:c': 'copySelection' });
+  z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent, /9 chars · c Copy$/);
+  z.getBindings = realGetBindings;
+});
+
+check('active PDF pane in Visual mode refreshes the indicator', () => {
+  z._updateIndicator = realUpdateIndicator;
+  z.getReaderProgressMode = () => 'off';
+  const indicatorEl = { style: {}, textContent: '' };
+  const first = { getSelection: () => ({ isCollapsed: false, toString: () => 'left pane' }) };
+  const second = { getSelection: () => ({ isCollapsed: false, toString: () => 'right pane!' }) };
+  const state = { mode: 'visual', keyBuffer: '', countBuffer: '', indicatorEl,
+    pdfWin: first, activePdfWin: first, _progressVisible: false };
+  z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent, /9 chars · y Copy/);
+  // The same path the focus cue uses when the pane changes.
+  const changedPane = state.activePdfWin !== second;
+  state.activePdfWin = second;
+  if (changedPane && state.mode === 'visual' && !state._statusActive) z._updateIndicator(state);
+  assert.match(state.indicatorEl.textContent, /11 chars · y Copy/);
+});
+
 check('typing while the comment overlay is open is never Normal mode', () => {
   z._nativeEditableFocused = () => false;
   z._smoothHoldSpecForEvent = () => null;
