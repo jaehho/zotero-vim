@@ -344,6 +344,9 @@ check('leader-options popup rows + labels', () => {
   assert.ok(mainRows.includes(' '));                                // <leader><space>
   const readerRows = z._spacekeysRows('normal:', ' ').map((r) => r.rest);
   assert.ok(readerRows.includes('e') && readerRows.includes('ff'));
+  assert.ok(readerRows.includes('rn'));
+  assert.ok(mainRows.includes('rn'));
+  assert.equal(z._spacekeysLabel('toggleReaderNotesSidebar'), 'Notes sidebar');
   assert.equal(z._spacekeysRows('main:', ' f').map((r) => r.rest).join(','), 'b,f');
   assert.equal(z._spacekeysRows('normal:', ' z').length, 0);        // no such chord
   assert.match(z._spacekeysLabel('mainFuzzyAll'), /Fuzzy picker/);

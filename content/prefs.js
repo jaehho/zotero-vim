@@ -117,6 +117,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal: |":   "toggleReaderSplitVertical",
   "normal: s":   "toggleReaderSpread",
   "normal: S":   "toggleReaderSpreadParity",
+  "normal: rn":  "toggleReaderNotesSidebar",
   "normal: bj":  "mainTabPick",
   "normal: ff":  "mainFuzzyAll",
   "normal: fb":  "mainFuzzyCollection",
@@ -152,6 +153,7 @@ const ZV_DEFAULT_BINDINGS = {
   "visual:i":       "addNote",
   "visual:y":       "copySelection",
   "visual:yy":      "yankParagraph",
+  "visual:t":       "translateSelection",
   "visual:#":       "searchSelection",
   "visual:o":       "swapVisualEnds",
   "visual:.":       "repeatLastChange",
@@ -186,6 +188,7 @@ const ZV_DEFAULT_BINDINGS = {
   "main: fb":   "mainFuzzyCollection",
   "main: bj":   "mainTabPick",
   "main: n":    "mainNotesLayout",
+  "main: rn":   "toggleReaderNotesSidebar",
   "main: e":    "mainFocusTree",
   "main: yy":   "mainYankCitekey",
   "main: o":    "mainOpenPDF",
@@ -310,6 +313,7 @@ const ZV_ACTION_LABELS = {
   highlightPurple:         "Highlight — Purple",
   addNote:                 "Add note / comment",
   copySelection:           "Copy selection to clipboard",
+  translateSelection:      "Translate selection with Translate for Zotero (t)",
   searchSelection:         "Open find bar and search for selection (#)",
   swapVisualEnds:          "Swap selection anchor/focus — jump to other end (o)",
   editAnnotation:          "Open annotation comment for editing (after [ / ])",
@@ -332,6 +336,7 @@ const ZV_ACTION_LABELS = {
   mainFuzzyAll:        "Main window: fuzzy picker — all items (<space>ff)",
   mainFuzzyCollection: "Main window: fuzzy picker — current collection (<space>fb)",
   mainNotesLayout:     "Main window: open notes layout (<space>n)",
+  toggleReaderNotesSidebar: "Reader: toggle notes sidebar (<space>rn)",
   mainFocusTree:       "Main window: focus collection tree (<space>e)",
   mainFocusLeft:       "Main window: focus collection tree (<space>wh)",
   mainFocusRight:      "Main window: focus detail pane (<space>wl)",
@@ -1124,6 +1129,12 @@ function _zvLoadBindings() {
   try {
     const saved = JSON.parse(_zvGet("bindings", "") || "{}");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      if (typeof saved["normal: r"] === "string" && saved["normal: r"]) {
+        delete bindings["normal: rn"];
+      }
+      if (typeof saved["main: r"] === "string" && saved["main: r"]) {
+        delete bindings["main: rn"];
+      }
       for (const [key, action] of Object.entries(saved)) {
         if (action === null) delete bindings[key];
         else if (typeof action === "string" && action) bindings[key] = action;

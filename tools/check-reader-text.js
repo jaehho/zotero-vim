@@ -291,4 +291,129 @@ check('selecting a new annotation keeps the viewport where it was', () => {
   assert.equal(z._selectAnnotationQuietly(null, 'X'), false);
 });
 
+check('PDF find options toggle with Ctrl+j/k/l and return focus after Enter', () => {
+  const handlers = {};
+  const hints = [];
+  const clicks = { 'highlight-all': 0, 'case-sensitive': 0, 'entire-word': 0 };
+  const optionsSelector = '.row.options input[type="checkbox"]';
+  const close = { clicks: 0, click() { this.clicks++; } };
+  let inputFocused = 0;
+  let pdfFocused = 0;
+  const pdfWin = { focus() { pdfFocused++; } };
+  const popup = {};
+  const optionFor = id => ({
+    children: [],
+    appendChild(child) { this.children.push(child); if (child.className === 'zv-find-option-key') hints.push(child); },
+    querySelector(sel) {
+      return sel === '.zv-find-option-key'
+        ? this.children.find(child => child.className === 'zv-find-option-key') || null
+        : null;
+    },
+    closest(sel) { return sel === '.find-popup' ? popup : null; },
+  });
+  const options = {};
+  const boxes = {};
+  for (const id of Object.keys(clicks)) {
+    options[id] = optionFor(id);
+    boxes[id] = {
+      tagName: 'INPUT',
+      closest(sel) {
+        if (sel === '.option') return options[id];
+        return sel === '.find-popup' ? popup : null;
+      },
+      matches(sel) { return sel === optionsSelector; },
+      click() { clicks[id]++; },
+    };
+  }
+  const input = {
+    tagName: 'INPUT',
+    focused: 0,
+    closest(sel) { return sel === '.find-popup' ? popup : null; },
+    matches() { return false; },
+    focus() { inputFocused++; },
+  };
+  popup.querySelector = sel => {
+    const match = /#([\w-]+)$/.exec(sel);
+    if (match) return boxes[match[1]] || null;
+    if (sel === 'input[type="text"]') return input;
+    if (sel === 'button.close') return close;
+    return null;
+  };
+  popup.closest = () => null;
+  const doc = {
+    activeElement: input,
+    head: { appendChild() {} },
+    documentElement: { appendChild() {} },
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), className: '', textContent: '', remove() {} };
+    },
+    addEventListener(type, fn) { handlers[type] = fn; },
+    removeEventListener(type, fn) { if (handlers[type] === fn) delete handlers[type]; },
+    querySelectorAll() { return hints; },
+    hasFocus() { return true; },
+  };
+  const state = { reader: { _iframeWindow: { document: doc }, _internalReader: {
+    _primaryView: { _iframeWindow: pdfWin },
+  } } };
+  const detach = z._attachReaderFindShortcuts(state, {});
+
+  assert.equal(hints.length, 3, 'each option gets its keyboard hint');
+  assert.deepEqual(hints.map(hint => hint.textContent), ['Ctrl+j', 'Ctrl+k', 'Ctrl+l']);
+
+  const press = (key, extra = {}) => {
+    const event = {
+      key, ctrlKey: true, altKey: false, metaKey: false, shiftKey: false,
+      preventDefault() { this.prevented = true; },
+      stopImmediatePropagation() { this.stopped = true; },
+      ...extra,
+    };
+    handlers.keydown(event);
+    return event;
+  };
+  assert.equal(press('j').stopped, true);
+  assert.equal(press('k').stopped, true);
+  assert.equal(press('l').stopped, true);
+  assert.deepEqual(clicks, { 'highlight-all': 1, 'case-sensitive': 1, 'entire-word': 1 });
+
+  // Gecko may report a control character for Ctrl+J; fall back to event.code.
+  const controlJ = press('\n', { code: 'KeyJ' });
+  assert.equal(controlJ.prevented, true);
+  assert.equal(clicks['highlight-all'], 2);
+
+  // Repeats are consumed without toggling twice.
+  const repeat = press('j', { repeat: true });
+  assert.equal(repeat.stopped, true);
+  assert.equal(clicks['highlight-all'], 2);
+
+  // Escape on a focused option closes the popup and returns to the PDF.
+  doc.activeElement = boxes['highlight-all'];
+  const escape = {
+    key: 'Escape', preventDefault() { this.prevented = true; },
+    stopImmediatePropagation() { this.stopped = true; },
+  };
+  handlers.keydown(escape);
+  assert.equal(escape.prevented, true);
+  assert.equal(close.clicks, 1);
+  assert.equal(pdfFocused, 1);
+
+  // Enter in the query hands focus back to the PDF after Zotero's search.
+  const originalSetTimeout = context.setTimeout;
+  context.setTimeout = fn => { fn(); return 1; };
+  doc.activeElement = input;
+  handlers.keydown({ key: 'Enter', preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(pdfFocused, 2);
+  assert.equal(inputFocused, 0);
+  context.setTimeout = originalSetTimeout;
+
+  // Ctrl+j outside the find popup stays untouched.
+  doc.activeElement = { closest: () => null };
+  const outside = press('j');
+  assert.equal(outside.prevented, undefined);
+  assert.equal(outside.stopped, undefined);
+  assert.equal(clicks['highlight-all'], 2);
+
+  detach();
+  assert.equal(hints.every(hint => hint.removed === true || hint.remove), true);
+});
+
 console.log('Reader text checks passed (' + pass + ' cases).');

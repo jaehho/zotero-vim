@@ -112,6 +112,7 @@ var ZoteroVim = {
     'normal: |':   'toggleReaderSplitVertical',
     'normal: s':   'toggleReaderSpread',
     'normal: S':   'toggleReaderSpreadParity',
+    'normal: rn':  'toggleReaderNotesSidebar',
     'normal: ff':  'mainFuzzyAll',
     'normal: fb':  'mainFuzzyCollection',
     'normal: fg':  'readerCaptionPick',
@@ -150,6 +151,7 @@ var ZoteroVim = {
     'visual:i':       'addNote',
     'visual:y':       'copySelection',
     'visual:yy':      'yankParagraph',
+    'visual:t':       'translateSelection',
     // Visual mode — search selection
     'visual:#':       'searchSelection',
     // Visual mode — swap anchor/focus
@@ -189,6 +191,7 @@ var ZoteroVim = {
     'main: fb':   'mainFuzzyCollection',  // <space>fb  — fuzzy picker, current collection
     'main: bj':   'mainTabPick',          // <space>bj  — pick/open tab by hint
     'main: n':    'mainNotesLayout',      // <space>n   — notes layout (current item + all notes)
+    'main: rn':   'toggleReaderNotesSidebar', // <space>rn — reader notes sidebar (also note Normal mode)
     'main: e':    'mainFocusTree',        // <space>e   — focus collection tree
     'main: yy':   'mainYankCitekey',      // <space>yy  — copy citekey of selected item
     'main: o':    'mainOpenPDF',          // <space>o   — open selected item's PDF
@@ -347,6 +350,13 @@ var ZoteroVim = {
     try {
       const saved = JSON.parse(this.getPref('bindings', '') || '{}');
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        // Keep an existing custom Space r action immediately executable.
+        if (typeof saved['normal: r'] === 'string' && saved['normal: r']) {
+          delete bindings['normal: rn'];
+        }
+        if (typeof saved['main: r'] === 'string' && saved['main: r']) {
+          delete bindings['main: rn'];
+        }
         for (const [key, action] of Object.entries(saved)) {
           // A null override is an explicit unbinding, not a missing default.
           // Legacy flat binding maps continue to work as string overrides.
@@ -491,6 +501,7 @@ var ZoteroVim = {
     toggleReaderSplitVertical: 'Split: vertical',
     toggleReaderSpread: 'Two-page view',
     toggleReaderSpreadParity: 'Odd/even spreads',
+    toggleReaderNotesSidebar: 'Notes sidebar',
     toggleMarksExplorer: 'Marks explorer',
     fuzzyTOC: 'Table of contents',
     focusReaderSplitLeft: 'Focus left pane',
@@ -862,6 +873,7 @@ var ZoteroVim = {
       _marksExplorerOverlay: null,
       _marksExplorerList: null,
       _marksExplorerStatus: null,
+      _translationPopup: null,
       smoothHold: {
         active: false,
         releasing: false,
@@ -974,28 +986,15 @@ var ZoteroVim = {
     // handled by Zotero (Read Aloud, hand/pointer tools, find, etc.).
 
     // Vim-style search flow: Zotero's find popup keeps focus in its input, so
-    // pressing n/N after searching would type into the box.  When Enter or
-    // Shift+Enter is pressed inside the find popup, wait for Zotero to process
-    // the key, then blur the input and return focus to the PDF — back in
-    // Normal mode, where `n`/`N` now cycle the matches.
-    const findBarReturnBridge = (e) => {
-      if (e.key !== 'Enter') return;
-      const active = outerDoc?.activeElement;
-      if (!active || active.tagName !== 'INPUT') return;
-      if (typeof active.closest !== 'function' || !active.closest('.find-popup')) return;
-      setTimeout(() => {
-        try {
-          active.blur();
-          const targetWin = this._activeReaderPdfWin(reader, pdfWin) || pdfWin;
-          targetWin.focus();
-        } catch (_) {}
-      }, 150);
-    };
+    // pressing n/N after searching would type into the box.  The helpers
+    // attached below return focus to the PDF after Enter, let Ctrl+j/k/l
+    // toggle the find options, and keep the plugin inert while the popup
+    // owns the keyboard — `/`, `n`/`N` and `Escape` behave as before.
+    const detachFindShortcuts = this._attachReaderFindShortcuts(state, pdfWin);
 
     if (outerDoc) {
       outerDoc.addEventListener('focusin', outerFocusinHandover, true);
       outerDoc.addEventListener('keydown', outerKeyHandler, true);
-      outerDoc.addEventListener('keydown', findBarReturnBridge, true);
     }
 
     state.cleanup = () => {
@@ -1003,6 +1002,7 @@ var ZoteroVim = {
       state._insertSessionID = (state._insertSessionID || 0) + 1;
       this._stopSmoothHoldScroll(state, pdfWin);
       this._closeTOCPicker(state);
+      this._closeTranslationPopup(state, false);
       this._clearLinkHints(state);
       this._hideSpacekeys(state);
       this._closeReaderOutlineExplorer(state);
@@ -1012,7 +1012,7 @@ var ZoteroVim = {
       this._clearReaderPdfViewListeners(state);
       if (outerDoc) outerDoc.removeEventListener('focusin', outerFocusinHandover, true);
       if (outerDoc) outerDoc.removeEventListener('keydown', outerKeyHandler, true);
-      if (outerDoc) outerDoc.removeEventListener('keydown', findBarReturnBridge, true);
+      detachFindShortcuts?.();
       state.indicatorEl?.remove();
       try { for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove(); } catch (_) {}
       clearTimeout(state.keyTimeout);
@@ -1106,12 +1106,18 @@ var ZoteroVim = {
   _nativeEditableFocused(reader, event, pdfWin) {
     try {
       const t = this._realEventTarget(event);
-      if (this._isEditableNode(t) && !this._isOwnOverlayNode(t)) return true;
+      if ((this._isEditableNode(t) || this._inFindPopup(t)) && !this._isOwnOverlayNode(t)) return true;
       const a1 = this._deepActiveElement(reader?._iframeWindow?.document);
-      if (this._isEditableNode(a1) && !this._isOwnOverlayNode(a1)) return true;
+      if ((this._isEditableNode(a1) || this._inFindPopup(a1)) && !this._isOwnOverlayNode(a1)) return true;
       const a2 = this._deepActiveElement(pdfWin?.document);
-      if (this._isEditableNode(a2) && !this._isOwnOverlayNode(a2)) return true;
+      if ((this._isEditableNode(a2) || this._inFindPopup(a2)) && !this._isOwnOverlayNode(a2)) return true;
     } catch (_) {}
+    return false;
+  },
+
+  /** Whether a node is inside Zotero's native find popup. */
+  _inFindPopup(el) {
+    try { return !!el?.closest?.('.find-popup'); } catch (_) {}
     return false;
   },
 
@@ -1174,6 +1180,9 @@ var ZoteroVim = {
 
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
       if (wantedWins.includes(viewWin)) continue;
+      if (state._translationPopup?.pdfWin === viewWin) {
+        this._closeTranslationPopup(state, false);
+      }
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
@@ -1363,6 +1372,7 @@ var ZoteroVim = {
         const orig = view._textAnnotationFocused;
         const wrapperFn = function () {
           try {
+            if (state._translationPopup?.pdfWin === view._iframeWindow) return true;
             if (state._readerLinkHints?.pdfWin === view._iframeWindow) return true;
             const input = state._commentOverlayInput;
             if (input?.isConnected
@@ -1509,6 +1519,9 @@ var ZoteroVim = {
   },
 
   _setMode(state, mode) {
+    if (state._translationPopup && mode !== state.mode) {
+      this._closeTranslationPopup(state, false);
+    }
     if (mode !== state.mode) this._closeReaderLinkHints?.(state);
     if (mode !== 'normal') this._stopSmoothHoldScroll(state, state.pdfWin);
     // Leaving insert mode invalidates any insert session that is still being
@@ -1765,6 +1778,11 @@ var ZoteroVim = {
     // editors loses focus.  Open link hints close rather than linger.
     if (this._nativeEditableFocused(reader, event, pdfWin)) {
       this._closeReaderLinkHints?.(state);
+      return;
+    }
+
+    if (state._translationPopup) {
+      this._onTranslationPopupKeyDown(event, state);
       return;
     }
 
@@ -2215,6 +2233,7 @@ var ZoteroVim = {
    */
   _readerConsumesKey(state, keyStr) {
     if (!keyStr) return false;
+    if (state._translationPopup) return true;
     if (state.mode === 'insert') {
       if (this.getBindings()['insert:' + keyStr]) return true;
       // While editing an annotation comment the plugin traps printable
@@ -2423,7 +2442,7 @@ var ZoteroVim = {
           }
           break;
 
-        case 'openSearch':      this._openSearch(reader, pdfWin);           break;
+        case 'openSearch':      this._openSearch(reader);                  break;
         case 'fuzzyTOC':        this._openTOCPicker(state, reader, pdfWin); break;
         case 'readerCaptionPick':
           this._openTOCPicker(state, reader, pdfWin, 'captions'); break;
@@ -2555,6 +2574,10 @@ var ZoteroVim = {
         case 'highlightPurple':  this._highlight(state, reader, pdfWin, this.COLORS.purple);  break;
         case 'addNote':          this._addNote(state, reader, pdfWin);                         break;
         case 'copySelection':    this._copySelection(state, pdfWin);                           break;
+        case 'translateSelection':
+          this._translateSelection(state, reader, pdfWin)
+            .catch(e => Zotero.debug('[ZoteroVim] _translateSelection error: ' + e));
+          break;
         case 'searchSelection':  this._searchSelection(state, reader, pdfWin);                 break;
         case 'swapVisualEnds':   this._swapVisualEnds(state, pdfWin);                          break;
 
@@ -2580,6 +2603,7 @@ var ZoteroVim = {
         case 'mainFuzzyCollection':
         case 'mainTabPick':
         case 'mainNotesLayout':
+        case 'toggleReaderNotesSidebar':
         case 'mainYankCitekey':
         case 'mainOpenPDF':
         case 'mainClosePDF':
