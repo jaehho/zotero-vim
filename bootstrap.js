@@ -39,6 +39,7 @@ async function startup({ id, version, rootURI }) {
   log('startup called at ' + T0 + ' (app process start +' + (T0 - APP_START_TS) + 'ms)');
   zvLogFile('startup called (app process +' + (T0 - APP_START_TS) + 'ms)');
 
+  Services.scriptloader.loadSubScript(rootURI + 'content/i18n.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/theme.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVim.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimReader.js');

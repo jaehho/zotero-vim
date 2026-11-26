@@ -27,6 +27,7 @@ if command -v node >/dev/null 2>&1; then
   node --check content/zoteroVimNoteDiagnostics.js
   node --check content/prefs.js
   node tools/check-sync.js
+  node tools/check-i18n.js
   node tools/check-bindings.js
   node tools/check-library-search.js
   node tools/check-fuzzy-picker.js
