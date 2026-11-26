@@ -220,12 +220,12 @@ with a count jump to that page number (`5G` / `5gg` = page 5).
 | `<space>bj` | Open tab picker (see below) |
 
 The picker opens a search box in the middle of the screen. Start typing to
-filter items. Matching is **ranked** (restored from the original plugin):
-exact and word matches rank above scattered fuzzy matches, and the query
-searches titles, citekeys, authors, years **and note/annotation text**.
-Results show the **title first (bold)**, the item's citekey as a small blue
-tag **only when one exists**, and a `note` badge for notes/annotations shown
-by their text. Then:
+filter items. The default view lists recently added **references**; matching
+is **ranked** — exact and whole-word matches rank above scattered fuzzy
+matches, and the title/creator/year scope searches titles, citekeys, authors
+and years (note and annotation body text is searched when that item type is
+selected). Results show the **title first (bold)**, the item's citekey as a
+small blue tag **only when one exists**, and a type/note badge. Then:
 
 | Key | Action |
 |-----|--------|
@@ -234,7 +234,13 @@ by their text. Then:
 | `Ctrl+o` | Open the selected item's PDF (items picker only) |
 | `Ctrl+y` | Copy the selected item's full citation to the clipboard |
 | `Ctrl+y` `Ctrl+y` | Copy the selected item's citekey to the clipboard |
+| `Ctrl+Shift+y` | Copy the citekey immediately (alias) |
+| `Ctrl+h` / `Ctrl+l` | Previous / next search scope: Title/Creator/Year, All Fields & Tags, Everything (indexed attachment full text) |
+| `Ctrl+Shift+h` / `Ctrl+Shift+l` | Previous / next item type: references, any item, top-level, attachments, notes, annotations |
 | `Escape` | Close the picker |
+
+The scope/type buttons above the results can also be clicked. The tab picker
+has no item scopes or types.
 
 The **tab picker** (`<space>bj`) uses the same interface for the currently
 open tabs, plus **hint letters**: each tab shows a letter label, and typing
@@ -560,6 +566,15 @@ list) when that pane has focus.
 | `M` | Collapse all collections in the current library tree |
 | `y` | Copy the selected item's **full bibliographic reference** (e.g. APA entry) |
 | `yy` | Copy the selected item's **BetterBibTeX citekey** |
+| `/` | Search the focused pane: filter collections in the tree, or open Zotero's native quick search in the item list |
+
+While the native search field has focus, type normally; `Ctrl+h` / `Ctrl+l`
+cycle Zotero's native search scope (Title/Creator/Year, All Fields & Tags,
+Everything), `Enter` keeps the query and returns focus to the pane, and
+`Escape` clears it and returns. Item search uses Zotero's own filtered list
+navigation, so `j`/`k`, counts, `gg` and `G` only visit visible matches. On
+older Zotero versions without the native collection filter, `/` in the tree
+opens the searchable collection picker instead.
 
 #### Main window `<space>` chords
 
@@ -579,6 +594,7 @@ whatever has focus:
 | `<space>o` | Open the selected item's PDF |
 | `<space>q` | Close the active PDF tab |
 | `<space>/` | Focus Zotero's search bar |
+| `/` | Filter collections / search items in the focused library pane |
 | `<space>wh` | Focus the collection tree (left pane) |
 | `<space>wl` | Focus the detail pane (right pane) |
 | `<space>ww` | Focus the item list (middle pane) |
@@ -1055,6 +1071,7 @@ failures are reported to `zv-startup.log` in the profile directory with
 | `mainFocusLeft` | Focus the collection tree (left pane) |
 | `mainFocusRight` | Focus the detail pane (right pane) |
 | `mainFocusSearch` | Focus Zotero's search bar |
+| `mainSearch` | Filter collections / search items in the focused library pane |
 | `mainNavDown` | Move selection down (collections tree / item list) |
 | `mainNavUp` | Move selection up (collections tree / item list) |
 | `mainNavFirst` | Jump to the first row |

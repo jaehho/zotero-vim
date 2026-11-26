@@ -1,6 +1,15 @@
 /* global Zotero, Components, Services */
 /* eslint-disable no-unused-vars */
 
+const ITEM_PICKER_TYPES = [
+  ['regular', 'References', '文献'],
+  ['any', 'Any item', '任意条目'],
+  ['top', 'Top-level', '顶级条目'],
+  ['attachment', 'Attachments', '附件'],
+  ['note', 'Notes', '笔记'],
+  ['annotation', 'Annotations', '批注'],
+];
+
 /**
  * Zotero Vim — main-window methods: window injection, note
  * editor, split views, fuzzy picker, notes layout. Loaded by
@@ -122,6 +131,7 @@ Object.assign(ZoteroVim, {
     win.addEventListener('keydown', pickerWindowKeyHandler, true);
 
     mainWinState.cleanup = () => {
+      this._cancelLibrarySearch?.(mainWinState);
       win.clearInterval(readerScanTimer);
       this._clearNoteDiagnostics?.(mainWinState);
       win.removeEventListener('keydown', pickerWindowKeyHandler, true);
@@ -153,6 +163,11 @@ Object.assign(ZoteroVim, {
       this._onMainNotesKeyDown(e, win, winState);
       return;
     }
+
+    // Native library search owns the keyboard while it has focus. Ordinary
+    // typing passes through untouched; only Ctrl+h/l and Enter/Escape are
+    // consumed by the plugin (see zoteroVimSearch.js).
+    if (this._onLibrarySearchKeyDown?.(e, win, winState)) return;
 
     // In standalone note tabs, route keys to note-vim first.
     // This prevents main item-list handlers from stealing hjkl/backspace.
@@ -455,6 +470,7 @@ Object.assign(ZoteroVim, {
       case 'mainPrevTab':          this._mainCycleTab(win, -1);                        break;
       case 'mainNextTab':          this._mainCycleTab(win, +1);                        break;
       case 'mainFocusSearch':      this._mainFocusSearch(win);                         break;
+      case 'mainSearch':           this._mainOpenSearch(win, winState);                break;
       case 'mainNavDown':          this._mainNavigate(win, winState, +1, count);       break;
       case 'mainNavUp':            this._mainNavigate(win, winState, -1, count);       break;
       case 'mainTreeToggle':       this._mainTreeToggle(win, winState);                break;
@@ -554,7 +570,7 @@ Object.assign(ZoteroVim, {
     return winState.activePanelFocus;
   },
 
-  _mainDetectFocusedPanel(win, winState) {
+  _mainDetectFocusedPanel(win, winState, { strict = false } = {}) {
     const active = win?.document?.activeElement;
     const zp = win?.ZoteroPane;
     const cv = zp?.collectionsView;
@@ -587,15 +603,26 @@ Object.assign(ZoteroVim, {
 
     if (active) {
       for (const target of collectionTargets) {
-        if (isWithin(target, active) || isWithin(active, target)) return 'collections';
+        // Non-strict callers keep the original symmetric containment check so
+        // focus on a pane container still resolves; strict (bare `/`) only
+        // follows real focus into the pane.
+        if (isWithin(target, active) || (!strict && isWithin(active, target))) {
+          return 'collections';
+        }
       }
       for (const target of itemTargets) {
-        if (isWithin(target, active) || isWithin(active, target)) return 'items';
+        if (isWithin(target, active) || (!strict && isWithin(active, target))) {
+          return 'items';
+        }
       }
       if (active.id === 'collection-tree' || active.id === 'zotero-collections-tree') return 'collections';
       if (active.id === 'item-tree-main-default' || active.id === 'zotero-items-tree') return 'items';
     }
 
+    // Callers that open a pane-scoped UI (bare `/`) must not infer focus from
+    // a selection or the last active pane: a toolbar/menu focus should do
+    // nothing instead of filtering the tree.
+    if (strict) return null;
     if (cv?.selection?.count) return 'collections';
     return winState?.activePanelFocus || 'items';
   },
@@ -3693,12 +3720,44 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  /** Native filtered navigation skips dim ancestor/context rows and honors counts. */
+  _mainNavigateFilteredCollections(win, winState, view, direction, count) {
+    if (!view._isFilterEmpty || view._isFilterEmpty()
+        || !view.focusNextMatchingRow) return false;
+    const tab = win.Zotero_Tabs?.selectedID;
+    const run = async () => {
+      if (direction === 'first') await view.focusFirstMatchingRow(true);
+      else if (direction === 'last') await view.focusLastMatchingRow();
+      else {
+        for (let i = 0; i < Math.max(1, count || 1); i++) {
+          if (win.closed || tab !== win.Zotero_Tabs?.selectedID
+              || view !== win.ZoteroPane?.collectionsView
+              || this._mainWindowState.get(win) !== winState
+              || this._mainDetectFocusedPanel(win, winState, { strict: true }) !== 'collections') break;
+          if (!await view.focusNextMatchingRow(view.selection.focused, direction < 0)) break;
+        }
+      }
+    };
+    // Selection APIs are async; queue repeats so held j/k and counts do not race.
+    winState._collectionFilterNavigation = Promise.resolve(winState._collectionFilterNavigation)
+      .then(() => {
+        if (tab === win.Zotero_Tabs?.selectedID
+            && view === win.ZoteroPane?.collectionsView
+            && this._mainWindowState.get(win) === winState
+            && this._mainDetectFocusedPanel(win, winState, { strict: true }) === 'collections') {
+          return run();
+        }
+      }).catch(error => Zotero.debug('[ZoteroVim] filtered navigation error: ' + error));
+    return true;
+  },
+
   _mainNavigate(win, winState, dir, count) {
     try {
       const zp = win.ZoteroPane;
       if (this._mainSyncFocusedPanel(win, winState) === 'collections') {
         const cv = zp.collectionsView;
         if (!cv) return;
+        if (this._mainNavigateFilteredCollections(win, winState, cv, dir, count)) return;
         const cur  = cv.selection?.focused ?? 0;
         const last = (cv.rowCount || 1) - 1;
         const next = dir === 'first' ? 0
@@ -4013,7 +4072,7 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  async _mainOpenPDF(win, winState) {
+  async _mainOpenPDF(win, winState, item = null) {
     // Mirrors Zotero's native Enter/double-click behaviour (zoteroPane.js
     // viewItems): attachments open via viewAttachment, regular items open
     // their best attachment (Zotero's getBestAttachment order — PDF matching
@@ -4021,13 +4080,15 @@ Object.assign(ZoteroVim, {
     // without any attachment fall back to the URL field / DOI in an external
     // browser.  Notes open as notes.
     try {
-      let items = win.ZoteroPane.getSelectedItems();
-      if (!items.length) {
-        this._mainEnsureItemsSelection(win.ZoteroPane?.itemsView);
-        items = win.ZoteroPane.getSelectedItems();
+      if (!item) {
+        let items = win.ZoteroPane.getSelectedItems();
+        if (!items.length) {
+          this._mainEnsureItemsSelection(win.ZoteroPane?.itemsView);
+          items = win.ZoteroPane.getSelectedItems();
+        }
+        item = items[0];
       }
-      if (!items.length) { this._mainShowStatus(win, '✗ No item selected'); return; }
-      const item = items[0];
+      if (!item) { this._mainShowStatus(win, '✗ No item selected'); return; }
 
       if (item.isAttachment()) {
         win.ZoteroPane.viewAttachment(item.id);
@@ -4178,11 +4239,17 @@ Object.assign(ZoteroVim, {
 
   _mainFocusSearch(win) {
     try {
-      const el = win.document.querySelector('#zotero-tb-search-input') ||
+      const host = win.document.getElementById('zotero-tb-search');
+      const el = host?.searchTextbox ||
+                 win.document.getElementById('zotero-tb-search-textbox') ||
+                 win.document.querySelector('#zotero-tb-search-input') ||
                  win.document.querySelector('#zotero-tb-search input') ||
                  win.document.querySelector('input[type="search"]');
-      if (el) { el.focus(); el.select(); }
-      else Zotero.debug('[ZoteroVim] _mainFocusSearch: search input not found');
+      if (el) {
+        const input = this._librarySearchInput?.(el) || el;
+        input.focus();
+        input.select?.();
+      } else Zotero.debug('[ZoteroVim] _mainFocusSearch: search input not found');
     } catch (e) {
       Zotero.debug('[ZoteroVim] _mainFocusSearch error: ' + e);
     }
@@ -4346,6 +4413,45 @@ Object.assign(ZoteroVim, {
     return Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
   },
 
+  /**
+   * Rows for the older-UI collection picker. Includes collapsed descendants,
+   * library names and saved searches (native collection filtering is missing).
+   */
+  async _buildCollectionPickerItems(zh = this._isZhLocale()) {
+    const libraries = Zotero.Libraries.getAll();
+    const result = [];
+    const personalLibrary = zh ? '我的文库' : 'My Library';
+    for (const library of libraries) {
+      const libraryID = library.libraryID;
+      const name = libraryID === Zotero.Libraries.userLibraryID
+        ? personalLibrary : library.name || personalLibrary;
+      const add = (id, title, path, kind) => {
+        result.push({ id, title, path, kind,
+          searchStr: [title, path].join(' ').toLowerCase() });
+      };
+      add('L' + libraryID, name, '', zh ? '文献库' : 'Library');
+      const collections = Zotero.Collections.getByLibrary(libraryID, true);
+      const byID = new Map(collections.map(collection => [collection.id, collection]));
+      for (const collection of collections) {
+        const parents = [name];
+        const seen = new Set([collection.id]);
+        let parent = byID.get(collection.parentID);
+        while (parent && !seen.has(parent.id)) {
+          seen.add(parent.id);
+          parents.splice(1, 0, parent.name);
+          parent = byID.get(parent.parentID);
+        }
+        add('C' + collection.id, collection.name, parents.join(' / '),
+          zh ? '分类' : 'Collection');
+      }
+      const searches = await Zotero.Searches?.getAll(libraryID) || [];
+      for (const search of searches) {
+        add('S' + search.id, search.name, name, zh ? '保存的搜索' : 'Saved search');
+      }
+    }
+    return result;
+  },
+
   async _openFuzzyPicker(win, winState, scope) {
     if (winState.pickerOpen) return;
     if (winState.notesLayoutOpen) this._closeMainNotesLayout(win, winState);
@@ -4390,7 +4496,12 @@ Object.assign(ZoteroVim, {
 
     const input = h('input');
     input.type = 'text';
-    input.placeholder = scope === 'tabs' ? 'Pick tab by hint or search tab title...' : 'Search items...';
+    const isItemPicker = scope === 'all' || scope === 'collection';
+    const zh = this._isZhLocale();
+    input.placeholder = scope === 'tabs'
+      ? 'Pick tab by hint or search tab title...'
+      : scope === 'collections' ? 'Search collections...'
+      : 'Search items...';
     input.style.cssText =
       'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;' +
       'border:none;outline:none;border-radius:4px;padding:6px 10px;font:13px/1 monospace;';
@@ -4407,7 +4518,11 @@ Object.assign(ZoteroVim, {
       'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
     hintBar.textContent = scope === 'tabs'
       ? 'Type hint letter (empty query) or search title  ·  Ctrl+j/k navigate  ·  Enter select  ·  Esc close'
-      : 'Ctrl+j/k navigate  ·  Enter select  ·  Ctrl+o open PDF  ·  Ctrl+y yank citation  ·  Ctrl+y ×2 yank citekey  ·  Esc close';
+      : scope === 'collections' ? 'Ctrl+j/k navigate  ·  Enter select collection  ·  Esc close'
+      : zh ? 'Ctrl+j/k 导航 · Enter 选择 · Ctrl+o 打开 · Ctrl+y 复制引文 · ' +
+        '再按 Ctrl+y 复制引用键 · Ctrl+h/l 搜索范围 · Ctrl+Shift+h/l 条目类型 · Esc 关闭'
+      : 'Ctrl+j/k navigate · Enter select · Ctrl+o open · Ctrl+y yank citation · ' +
+        'Ctrl+y×2 yank citekey · Ctrl+h/l search in · Ctrl+Shift+h/l item type · Esc close';
 
     inputWrap.appendChild(input);
     modal.appendChild(inputWrap);
@@ -4424,6 +4539,10 @@ Object.assign(ZoteroVim, {
     winState._pickerLastKey  = null;
     winState._pickerYTimer   = null;
     winState._pickerScope    = scope;
+    const itemSearch = isItemPicker
+      ? { zh, mode: 0, type: 0, data: null, request: 0 } : null;
+    winState._pickerItemSearch = itemSearch;
+    if (itemSearch) this._buildItemPickerControls(winState, inputWrap);
 
     // Dismiss on backdrop click
     overlay.addEventListener('mousedown', (ev) => {
@@ -4484,86 +4603,38 @@ Object.assign(ZoteroVim, {
 
     // ── Load items ──────────────────────────────────────────────────────────
     try {
+      let pickerItems;
       if (scope === 'tabs') {
-        winState._pickerItems = this._buildTabPickerItems(win);
-      } else {
-        const libID = Zotero.Libraries.userLibraryID;
-        let items;
-        if (scope === 'collection') {
-          items = await this._collectionPickerItems(win, libID);
-        } else {
-          // onlyTopLevel=true avoids duplicates from child items; deleted=false
-          items = Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
-        }
-        items = items.filter(item => !item.isAttachment());
-
-        const _stripHtml = (html) => (html || '')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&nbsp;/g, ' ')
-          .replace(/&amp;/g, '&')
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/&quot;/g, '"')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        winState._pickerItems = items.map(item => {
-          const citekey  = Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey || '';
-          const title    = item.getField('title') || '';
-          const year     = item.getField('year')  || '';
-          const creators = item.getCreators?.() || [];
-          const author   = creators.length > 0
-            ? creators.map(c => c.lastName || c.name || '').filter(Boolean).join(' ')
-            : '';
-
-          // Fallback text for items without a title (notes, annotations).
-          let extraText = '';
-          if (item.isAnnotation?.()) {
-            try { extraText = item.getField('annotationText') || ''; } catch (_) {}
-            if (!extraText) {
-              try { extraText = item.getField('annotationComment') || ''; } catch (_) {}
-            }
-          }
-          if (!extraText && item.isNote?.()) {
-            try { extraText = _stripHtml(item.getNote()); } catch (_) {}
-          }
-          if (!extraText && !title && item.getNotes) {
-            const childNoteIDs = item.getNotes();
-            for (const noteID of childNoteIDs) {
-              const noteItem = Zotero.Items.get(noteID);
-              if (!noteItem) continue;
-              if (noteItem.isAnnotation?.()) {
-                try { extraText = noteItem.getField('annotationText') || ''; } catch (_) {}
-                if (!extraText) {
-                  try { extraText = noteItem.getField('annotationComment') || ''; } catch (_) {}
-                }
-              } else if (noteItem.isNote?.()) {
-                try { extraText = _stripHtml(noteItem.getNote()); } catch (_) {}
-              }
-              if (extraText) break;
-            }
-          }
-
-          return {
-            id: item.id, citekey, title, year, author, extraText,
-            searchStr: [citekey, title, author, year, extraText].join(' ').toLowerCase(),
-          };
-        }).filter(item => item.title || item.extraText);
+        pickerItems = this._buildTabPickerItems(win);
+      } else if (scope === 'collections') {
+        pickerItems = await this._buildCollectionPickerItems(zh);
+      } else if (itemSearch) {
+        itemSearch.data = await this._loadItemPickerItems(win, scope);
       }
+      if (!winState.pickerOpen || winState._pickerInput !== input) return;
+      winState._pickerItems = pickerItems || [];
     } catch (e) {
+      if (!winState.pickerOpen || winState._pickerInput !== input) return;
       Zotero.debug('[ZoteroVim] _openFuzzyPicker load error: ' + e);
       while (results.firstChild) results.removeChild(results.firstChild);
       const errEl = doc.createElementNS('http://www.w3.org/1999/xhtml', 'div');
       errEl.style.cssText = 'padding:12px;color:#f38ba8';
-      errEl.textContent = 'Error loading items: ' + String(e).slice(0, 80);
+      errEl.textContent = (zh ? '加载失败：' : 'Error loading items: ') + String(e).slice(0, 80);
       results.appendChild(errEl);
       return;
     }
 
-    this._filterAndRenderPicker(winState, '');
+    if (winState.pickerOpen && winState._pickerInput === input) {
+      this._filterAndRenderPicker(winState, input.value);
+    }
   },
 
   _filterAndRenderPicker(winState, query) {
+    if (winState._pickerItemSearch) {
+      this._filterItemPicker(winState, query);
+      return;
+    }
+
     const raw = query.toLowerCase().trim();
 
     if (!raw) {
@@ -4572,8 +4643,9 @@ Object.assign(ZoteroVim, {
       return;
     }
 
-    // Tab picker keeps the simple sequential match (tab titles only).
-    if (winState._pickerScope === 'tabs') {
+    // Tab and collection pickers keep the simple sequential match over the
+    // row's search text (tab title / collection name + path).
+    if (winState._pickerScope === 'tabs' || winState._pickerScope === 'collections') {
       winState._pickerFiltered = winState._pickerItems.filter(it => {
         let idx = 0;
         for (const c of raw) {
@@ -4596,7 +4668,8 @@ Object.assign(ZoteroVim, {
     }
 
     // Rank every item by how well it matches all terms (restored from the
-    // original plugin's improved fuzzy finder).
+    // original plugin's improved fuzzy finder; item pickers now use the
+    // record-based ranker below instead).
     const scored = [];
     for (const item of winState._pickerItems) {
       const score = this._scoreItem(item, terms);
@@ -4605,6 +4678,215 @@ Object.assign(ZoteroVim, {
     scored.sort((a, b) => b.score - a.score);
     winState._pickerFiltered = scored.slice(0, 100).map(s => s.item);
     this._renderPickerResults(winState);
+  },
+
+  /** Add independent mode and type controls. Both use the same path as their shortcuts. */
+  _buildItemPickerControls(winState, container) {
+    const search = winState._pickerItemSearch;
+    const h = tag => container.ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', tag);
+    const groups = [
+      ['mode', this.ITEM_SEARCH_MODES, search.zh ? '搜索范围' : 'Search in', 'Ctrl+h/l'],
+      ['type', ITEM_PICKER_TYPES, search.zh ? '条目类型' : 'Item type', 'Ctrl+Shift+h/l'],
+    ];
+    search.buttons = {};
+    for (const [setting, choices, label, keys] of groups) {
+      const group = h('div');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      group.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;';
+      const caption = h('span');
+      caption.style.cssText = 'color:#a6adc8;font-size:11px;margin-right:4px;';
+      caption.textContent = label + ' · ' + keys;
+      group.appendChild(caption);
+      search.buttons[setting] = choices.map((choice, index) => {
+        const button = h('button');
+        button.type = 'button';
+        button.textContent = choice[search.zh ? 2 : 1];
+        button.style.cssText = 'cursor:pointer;color:#cdd6f4;border:1px solid #45475a;' +
+          'border-radius:4px;padding:2px 6px;font:inherit;font-size:11px;';
+        button.addEventListener('click', () => this._setItemPickerOption(winState, setting, index));
+        group.appendChild(button);
+        return button;
+      });
+      container.appendChild(group);
+      this._updateItemPickerButtons(search, setting);
+    }
+  },
+
+  _updateItemPickerButtons(search, setting) {
+    search.buttons[setting].forEach((button, index) => {
+      const active = search[setting] === index;
+      button.setAttribute('aria-pressed', String(active));
+      button.style.backgroundColor = active ? '#45475a' : 'transparent';
+      button.style.borderColor = active ? '#89b4fa' : '#45475a';
+    });
+  },
+
+  _setItemPickerOption(winState, setting, index) {
+    const search = winState._pickerItemSearch;
+    const input = winState._pickerInput;
+    search[setting] = index;
+    this._updateItemPickerButtons(search, setting);
+    winState._pickerSelected = 0;
+    input.focus();
+    this._filterItemPicker(winState, input.value);
+  },
+
+  /** Capture the picker scope and resolve each item's top-level parent for grouped hits. */
+  async _loadItemPickerItems(win, scope) {
+    const pane = win.ZoteroPane;
+    const collection = scope === 'collection' ? this._pickerFirstSelectedCollection(win) : null;
+    const selectedLibraryID = pane.getSelectedLibraryIDs
+      ? pane.getSelectedLibraryIDs()[0] : pane.getSelectedLibraryID?.();
+    const libraryID = collection?.libraryID ?? selectedLibraryID ?? Zotero.Libraries.userLibraryID;
+    const items = scope === 'collection'
+      ? await this._collectionPickerItems(win, libraryID)
+      : Array.from((await Zotero.Items.getAll(libraryID, false, false)) || []);
+    if (scope === 'collection') {
+      // Collections contain only their top-level items; include attachments,
+      // notes and annotations so the type controls can reach them.
+      const seen = new Set(items.map(item => item.id));
+      const add = (item) => {
+        if (!item || seen.has(item.id)) return;
+        seen.add(item.id);
+        items.push(item);
+      };
+      for (const item of items) {
+        if (item.isRegularItem()) {
+          const childIDs = (item.getAttachments?.() || []).concat(item.getNotes?.() || []);
+          if (childIDs.length) Zotero.Items.get(childIDs).forEach(add);
+        } else if (item.isAttachment?.() && item.isFileAttachment?.()) {
+          (item.getAnnotations?.() || []).forEach(add);
+        }
+      }
+    }
+
+    const itemsByID = new Map(items.filter(item => item && !item.deleted).map(item => [item.id, item]));
+    const records = new Map();
+    for (const item of itemsByID.values()) {
+      let root = item;
+      while (root?.parentID) root = itemsByID.get(root.parentID);
+      if (!root) continue; // An ancestor is outside the scope or in the trash.
+      records.set(item.id, { item, rootID: root.id,
+        type: item.isRegularItem() ? 'regular' : item.itemType,
+        dateAdded: item.dateAdded || '' });
+    }
+    const recent = [...records.values()].sort((a, b) =>
+      String(b.dateAdded).localeCompare(String(a.dateAdded)) || b.item.id - a.item.id);
+    return { libraryID, records, recent };
+  },
+
+  /** First selected collection, tolerant of Zotero 10's multi-row selections. */
+  _pickerFirstSelectedCollection(win) {
+    const cv = win?.ZoteroPane?.collectionsView;
+    try {
+      if (typeof cv?.getSelectedCollections === 'function') {
+        return (cv.getSelectedCollections() || [])[0] || null;
+      }
+      if (typeof cv?.getSelectedCollection === 'function') {
+        return cv.getSelectedCollection() || null;
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _pickerFirstSelectedCollection: ' + e);
+    }
+    return null;
+  },
+
+  _stripPickerHtml(html) {
+    return String(html || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim();
+  },
+
+  /** Build and cache the fields only when a record is needed for matching or display. */
+  _itemPickerRow(record, search) {
+    if (record.row) return record.row;
+    const { item, type, rootID } = record;
+    const rawTitle = item.getDisplayTitle?.() || item.getField?.('title')
+      || (type === 'annotation' && (item.annotationText || item.annotationComment)) || '';
+    const creators = type === 'regular' ? item.getCreators?.() || [] : [];
+    const author = creators.map(creator => creator.lastName || creator.name || '')
+      .filter(Boolean).join(' ');
+    const year = type === 'regular' ? item.getField?.('year') || '' : '';
+    const citekey = type === 'regular' ? (
+      Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey
+      || (Zotero.ItemFields?.getID('citationKey') && item.getField?.('citationKey')) || ''
+    ) : '';
+    let extraText = '';
+    if (type === 'annotation') {
+      extraText = item.annotationText || item.annotationComment
+        || item.getField?.('annotationText') || item.getField?.('annotationComment') || '';
+    } else if (type === 'note') {
+      try { extraText = this._stripPickerHtml(item.getNote?.()); } catch (_) {}
+    }
+    const fields = [rawTitle, extraText, year, citekey, ...creators.flatMap(creator => [
+      creator.name, creator.lastName, [creator.firstName, creator.lastName].filter(Boolean).join(' '),
+    ])].map(value => this._pickerSearchField(value)).filter(field => field.text);
+    const typeChoice = ITEM_PICKER_TYPES.find(choice => choice[0] === type);
+    const kind = type === 'regular' ? '' : typeChoice?.[search.zh ? 2 : 1] || type;
+    const parent = rootID === item.id ? ''
+      : search.data.records.get(rootID)?.item.getDisplayTitle?.();
+    record.row = { id: item.id, source: item, type,
+      title: rawTitle || (search.zh ? '无标题' : 'Untitled'),
+      citekey, author, year, kind, parent, extraText, fields };
+    return record.row;
+  },
+
+  /** Apply the active item type and search mode. Stale native searches cannot replace rows. */
+  _filterItemPicker(winState, input) {
+    const search = winState._pickerItemSearch;
+    const data = search.data;
+    if (!data) return;
+    clearTimeout(search.timer);
+    const request = ++search.request;
+    const mode = this.ITEM_SEARCH_MODES[search.mode][0];
+    const type = ITEM_PICKER_TYPES[search.type][0];
+    const query = this._normalizePickerSearchText(input).replace(/(^| )@(?=\S)/g, '$1');
+    const terms = query.split(' ');
+    const candidates = data.recent.filter(({ item, rootID, type: itemType }) =>
+      type === 'any' || (type === 'top' ? item.id === rootID : itemType === type));
+    const show = (rows, message) => {
+      winState._pickerFiltered = rows;
+      this._renderPickerResults(winState, message);
+    };
+    const rank = (records, native = false) => records.map(record => {
+      const row = this._itemPickerRow(record, search);
+      return { row, rank: this._rankPickerMatch(row.fields, query, terms) };
+    }).filter(match => native || match.rank > 0).sort((a, b) => b.rank - a.rank)
+      .slice(0, 100).map(match => match.row);
+
+    if (!query) {
+      show(candidates.slice(0, 100).map(record => this._itemPickerRow(record, search)));
+    } else if (mode === 'titleCreatorYear') {
+      show(rank(candidates));
+    } else {
+      show([], search.zh ? '搜索中…' : 'Searching…');
+      const isCurrent = () => winState._pickerItemSearch === search && search.request === request;
+      search.timer = setTimeout(async () => {
+        try {
+          const native = new Zotero.Search();
+          native.libraryID = data.libraryID;
+          native.addCondition('quicksearch-' + mode, 'contains', input.trim());
+          const results = await native.search();
+          if (!isCurrent()) return;
+          const matches = new Set();
+          for (const id of results) {
+            const record = data.records.get(id);
+            if (record) matches.add(type === 'regular' || type === 'top' ? record.rootID : id);
+          }
+          show(rank(candidates.filter(record => matches.has(record.item.id)), true));
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] _filterItemPicker search error: ' + e);
+          if (isCurrent()) show([], search.zh ? '搜索失败' : 'Search failed');
+        }
+      }, 150);
+    }
   },
 
   /**
@@ -4713,6 +4995,22 @@ Object.assign(ZoteroVim, {
     const keyLower = String(k || '').toLowerCase();
     const code = String(e.code || '');
     const maxIdx = Math.max(0, (winState._pickerFiltered.length || 1) - 1);
+    const itemSearch = winState._pickerItemSearch;
+
+    // IME composition confirmation/cancellation must reach Gecko unchanged.
+    if (e.isComposing || e.keyCode === 229) {
+      e.stopPropagation();
+      return;
+    }
+
+    // Enter/Space on a focused mode/type button activates it, as native
+    // buttons do.  Checked before Enter so it does not select a row.
+    if (itemSearch && e.target?.localName === 'button'
+        && (k === 'Enter' || k === ' ')) {
+      e.preventDefault(); e.stopPropagation();
+      e.target.click();
+      return;
+    }
 
     if (k === 'Escape') {
       e.preventDefault(); e.stopPropagation();
@@ -4728,22 +5026,10 @@ Object.assign(ZoteroVim, {
       this._pickerSelectItem(win, winState);
       return;
     }
-    // Ctrl+o = open the PDF of the selected item (items scope only — in the
-    // tab picker 'o' stays a hint letter).  A bare 'o' always types into the
-    // search box so queries containing 'o' are unaffected.  _pickerSelectItem
-    // selects the item and closes the picker; _mainOpenPDF then opens its PDF
-    // attachment.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && keyLower === 'o' && winState._pickerScope !== 'tabs') {
-      e.preventDefault(); e.stopPropagation();
-      clearTimeout(winState._pickerYTimer);
-      winState._pickerLastKey = null;
-      this._pickerSelectItem(win, winState);
-      this._mainOpenPDF(win, winState);
-      return;
-    }
+
     // Resolve the pressed letter from e.key, e.code, or a control character
     // (macOS can deliver Ctrl+letter as \n / \u000B with no usable key/code),
-    // and accept Cmd as well as Ctrl.
+    // and accept Cmd as well as Ctrl for navigation.
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
     let letter = keyLower;
     if (!/^[a-z]$/.test(letter)) {
@@ -4751,7 +5037,31 @@ Object.assign(ZoteroVim, {
       if (m) letter = m[1].toLowerCase();
     }
     if (letter.length === 1 && letter.charCodeAt(0) < 32) {
-      letter = { 10: 'j', 11: 'k', 14: 'n', 16: 'p', 8: 'h', 9: 'i', 13: 'm' }[letter.charCodeAt(0)] || letter;
+      letter = { 10: 'j', 11: 'k', 14: 'n', 16: 'p', 8: 'h', 9: 'i', 13: 'm', 25: 'y' }[letter.charCodeAt(0)] || letter;
+    }
+
+    // Ctrl+h/l cycles the search scope; Ctrl+Shift+h/l cycles the item type.
+    if (itemSearch && e.ctrlKey && !e.altKey && !e.metaKey
+        && (letter === 'h' || letter === 'l')) {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      const setting = e.shiftKey ? 'type' : 'mode';
+      const count = itemSearch.buttons[setting].length;
+      const offset = letter === 'h' ? -1 : 1;
+      this._setItemPickerOption(winState, setting, (itemSearch[setting] + offset + count) % count);
+      return;
+    }
+
+    // Ctrl+o = open the selected item directly.  The result row is passed to
+    // _mainOpenPDF so an asynchronous Zotero selection cannot race the open.
+    if (itemSearch && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey
+        && letter === 'o') {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      this._pickerSelectItem(win, winState, true);
+      return;
     }
     const isCtrlDown = ctrlOrMeta && (letter === 'n' || letter === 'j');
     const isCtrlUp = ctrlOrMeta && (letter === 'p' || letter === 'k');
@@ -4786,16 +5096,21 @@ Object.assign(ZoteroVim, {
         }
       }
     }
-    // Ctrl+y = yank full citation; Ctrl+y Ctrl+y = yank citekey only.
-    // A bare 'y' must type into the search box — intercepting it made any
-    // query containing 'y' (e.g. "provably") yank and close the picker.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && letter === 'y') {
-      if (winState._pickerScope === 'tabs') {
+    // Local chords (kept): Ctrl+y = yank full citation; Ctrl+y Ctrl+y = citekey.
+    // Ctrl+Shift+y is an additional immediate citekey alias.  A bare 'y' must
+    // type into the search box — intercepting it made any query containing
+    // 'y' (e.g. "provably") yank and close the picker.
+    if (e.ctrlKey && !e.metaKey && !e.altKey && letter === 'y') {
+      if (winState._pickerScope === 'tabs' || winState._pickerScope === 'collections') {
         e.stopPropagation();
         return;
       }
       e.preventDefault(); e.stopPropagation();
-      if (winState._pickerLastKey === 'y') {
+      if (e.shiftKey) {
+        clearTimeout(winState._pickerYTimer);
+        winState._pickerLastKey = null;
+        this._pickerYankCitekey(win, winState);
+      } else if (winState._pickerLastKey === 'y') {
         clearTimeout(winState._pickerYTimer);
         winState._pickerLastKey = null;
         this._pickerYankCitekey(win, winState);
@@ -4819,6 +5134,11 @@ Object.assign(ZoteroVim, {
   _pickerYankCitation(win, winState) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
+    if (item.type && item.type !== 'regular') {
+      this._mainShowStatus(win, winState._pickerItemSearch?.zh
+        ? '请选择文献以复制引文' : 'Select a reference to copy its citation');
+      return;
+    }
     const parts = [];
     if (item.citekey) parts.push('@' + item.citekey);
     if (item.title)   parts.push(item.title);
@@ -4836,7 +5156,7 @@ Object.assign(ZoteroVim, {
     this._closeFuzzyPicker(win, winState);
   },
 
-  _renderPickerResults(winState) {
+  _renderPickerResults(winState, message) {
     const container = winState._pickerResults;
     if (!container) return;
     const items    = winState._pickerFiltered || [];
@@ -4850,7 +5170,8 @@ Object.assign(ZoteroVim, {
     if (items.length === 0) {
       const noEl = h('div');
       noEl.style.cssText = 'padding:12px;color:#6c7086';
-      noEl.textContent = 'No results';
+      const zh = winState._pickerItemSearch?.zh ?? this._isZhLocale();
+      noEl.textContent = message || (zh ? '无结果' : 'No results');
       container.appendChild(noEl);
       return;
     }
@@ -4858,6 +5179,8 @@ Object.assign(ZoteroVim, {
     const frag = doc.createDocumentFragment();
     const win  = winState._pickerWin;
     const isTabPicker = winState._pickerScope === 'tabs';
+    const isCollectionPicker = winState._pickerScope === 'collections';
+    const isItemPicker = !!winState._pickerItemSearch;
 
     items.forEach((item, i) => {
       const row = h('div');
@@ -4877,6 +5200,15 @@ Object.assign(ZoteroVim, {
         tabTitle.textContent = item.title;
         line1.appendChild(label);
         line1.appendChild(tabTitle);
+      } else if (isCollectionPicker) {
+        const kind = h('span');
+        kind.style.cssText = 'color:#89b4fa;font-size:11px;margin-right:8px;';
+        kind.textContent = item.kind || '';
+        const titleSpan = h('span');
+        titleSpan.style.cssText = 'color:#cdd6f4;';
+        titleSpan.textContent = item.title;
+        line1.appendChild(kind);
+        line1.appendChild(titleSpan);
       } else {
         // Title first (bold); note text as fallback; citekey shown only when
         // present — restored from the original plugin (no "(no citekey)" noise).
@@ -4888,11 +5220,11 @@ Object.assign(ZoteroVim, {
         titleSpan.style.cssText = 'color:#cdd6f4;font-weight:bold;';
         titleSpan.textContent = mainText || '(empty)';
         line1.appendChild(titleSpan);
-        if (item.extraText && !item.title) {
+        if (item.kind || (item.extraText && !item.title)) {
           const badge = h('span');
           badge.style.cssText =
             'color:#a6e3a1;font-size:10px;margin-left:6px;text-transform:uppercase;';
-          badge.textContent = 'note';
+          badge.textContent = item.kind || 'note';
           line1.appendChild(badge);
         }
         if (item.citekey) {
@@ -4905,12 +5237,15 @@ Object.assign(ZoteroVim, {
 
       const meta = h('div');
       meta.style.cssText = 'color:#6c7086;font-size:11px;margin-top:1px;padding-left:2px;';
-      meta.textContent   = isTabPicker
+      meta.textContent = isCollectionPicker ? item.path : isTabPicker
         ? [item.kind, item.selected ? 'selected' : ''].filter(Boolean).join(' · ')
-        : [item.author, item.year].filter(Boolean).join(', ');
+        : isItemPicker
+          ? [[item.author, item.year].filter(Boolean).join(', '), item.kind, item.parent]
+            .filter(Boolean).join(' · ')
+          : [item.author, item.year].filter(Boolean).join(', ');
 
       row.appendChild(line1);
-      row.appendChild(meta);
+      if (meta.textContent) row.appendChild(meta);
       frag.appendChild(row);
 
       row.addEventListener('click', () => {
@@ -4927,21 +5262,44 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _pickerSelectItem(win, winState) {
+  async _pickerSelectItem(win, winState, open = false) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
+    const input = winState._pickerInput;
     try {
       if (winState._pickerScope === 'tabs') {
         this._mainSelectTab(win, item.id);
         Zotero.debug('[ZoteroVim] pickerSelectTab: id=' + item.id);
+      } else if (winState._pickerScope === 'collections') {
+        const tab = win.Zotero_Tabs?.selectedID;
+        const view = win.ZoteroPane.collectionsView;
+        this._closeFuzzyPicker(win, winState);
+        const active = win.document.activeElement;
+        await view.selectByID(item.id);
+        if (!win.closed && win.Zotero_Tabs?.selectedID === tab
+            && win.document.activeElement === active
+            && this._mainWindowState.get(win) === winState) {
+          this._mainFocusPanel(win, winState, 'collections');
+        }
+        return;
       } else {
-        win.ZoteroPane.selectItem(item.id);
-        Zotero.debug('[ZoteroVim] pickerSelectItem: id=' + item.id);
+        // Close first and pass the captured item: selecting in Zotero can be
+        // asynchronous and would otherwise lose the highlighted result.
+        this._closeFuzzyPicker(win, winState);
+        if (item.type === 'annotation' && item.source) {
+          await win.ZoteroPane.viewAttachment(item.source.parentID, null, false, {
+            location: { annotationID: item.source.key },
+          });
+        } else {
+          await win.ZoteroPane.selectItem(item.id);
+          if (open && !win.closed) await this._mainOpenPDF(win, winState, item.source || null);
+        }
+        return;
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _pickerSelectItem error: ' + e);
     }
-    this._closeFuzzyPicker(win, winState);
+    if (winState._pickerInput === input) this._closeFuzzyPicker(win, winState);
   },
 
   _buildTabPickerItems(win) {
@@ -5041,10 +5399,15 @@ Object.assign(ZoteroVim, {
     winState._pickerOverlay  = null;
     winState._pickerInput    = null;
     winState._pickerResults  = null;
+    winState._pickerItems    = [];
     winState._pickerFiltered = [];
     winState._pickerCleanup  = null;
     winState._pickerLastKey  = null;
     winState._pickerScope    = null;
+    clearTimeout(winState._pickerYTimer);
+    winState._pickerYTimer = null;
+    clearTimeout(winState._pickerItemSearch?.timer);
+    winState._pickerItemSearch = null;
 
     // Restore focus to wherever it was before the picker opened.  The overlay
     // removal leaves focus on <body>: if the selected tab is a reader, the

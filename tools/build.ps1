@@ -20,6 +20,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'bootstrap.js', 'content/i18n.js', 'content/zoteroVim.js',
             'content/zoteroVimReader.js', 'content/zoteroVimLinks.js',
             'content/zoteroVimMain.js',
+            'content/zoteroVimSearch.js',
             'content/zoteroVimNoteDiagnostics.js', 'content/prefs.js'
         )) {
             node --check $source
@@ -27,6 +28,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
         }
         foreach ($check in @(
             'tools/check-sync.js', 'tools/check-bindings.js',
+            'tools/check-library-search.js', 'tools/check-fuzzy-picker.js',
             'tools/check-reader-history.js', 'tools/check-plugin-manifest.js',
             'tools/check-reader-layout.js',
             'tools/check-reader-text.js',
