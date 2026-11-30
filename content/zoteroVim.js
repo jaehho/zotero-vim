@@ -2368,7 +2368,9 @@ var ZoteroVim = {
         case 'clearSearch':       this._clearSearch(reader, pdfWin);         break;
         case 'findNext':
           if (!this._isSearchActive(reader)) {
-            this._showStatus(state, 'No active search — press / to search', 1500);
+            if (!this._resumeSearch(reader, pdfWin, false)) {
+              this._showStatus(state, 'No active search — press / to search', 1500);
+            }
             break;
           }
           try { reader._internalReader?.findNext?.(); } catch (e) {
@@ -2376,7 +2378,9 @@ var ZoteroVim = {
           break;
         case 'findPrevious':
           if (!this._isSearchActive(reader)) {
-            this._showStatus(state, 'No active search — press / to search', 1500);
+            if (!this._resumeSearch(reader, pdfWin, true)) {
+              this._showStatus(state, 'No active search — press / to search', 1500);
+            }
             break;
           }
           try { reader._internalReader?.findPrevious?.(); } catch (e) {

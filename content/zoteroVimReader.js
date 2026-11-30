@@ -4309,12 +4309,68 @@ Object.assign(ZoteroVim, {
     } catch (_) { return true; }
   },
 
+  /** Whether pdfWin is the primary pane's PDF window (else the secondary's). */
+  _readerPanePrimary(reader, pdfWin) {
+    const ir = reader?._internalReader;
+    if (ir?._secondaryView && ir._secondaryView._iframeWindow === pdfWin) return false;
+    if (ir?._primaryView && ir._primaryView._iframeWindow === pdfWin) return true;
+    return ir?._lastViewPrimary !== false;
+  },
+
+  _readerFindStateKey(primary) {
+    return primary ? 'primaryViewFindState' : 'secondaryViewFindState';
+  },
+
+  /**
+   * Re-run the pane's last query after Escape ended the search, as n/N do
+   * after :nohlsearch.  Returns false when the pane has no query to resume.
+   */
+  _resumeSearch(reader, pdfWin, backward) {
+    const ir = reader?._internalReader;
+    const primary = this._readerPanePrimary(reader, pdfWin);
+    const key = this._readerFindStateKey(primary);
+    const findState = ir?._state?.[key];
+    if (!findState?.query || typeof ir._handleFindStateChange !== 'function') return false;
+    ir._handleFindStateChange(primary, Components.utils.cloneInto(
+      { ...findState, active: true, result: null }, reader._iframeWindow));
+    if (backward) {
+      // Activating always finds forward from the current page; step back once
+      // that first match is known.
+      const started = Date.now();
+      const stepBack = () => {
+        if (ir._state?.[key]?.result) {
+          try { ir.findPrevious(); } catch (e) {
+            Zotero.debug('[ZoteroVim] resumeSearch findPrevious: ' + e); }
+        } else if (Date.now() - started < 2000) {
+          setTimeout(stepBack, 50);
+        }
+      };
+      setTimeout(stepBack, 50);
+    }
+    return true;
+  },
+
   _clearSearch(reader, pdfWin) {
-    // Close the find popup via the reader app (deactivates the search and
-    // clears highlights, matching Zotero's own Escape semantics).  Do NOT
-    // re-dispatch an Escape keydown into the PDF.js document — the plugin's
-    // own capture listener would process it again (normal:escape →
-    // clearSearch), causing unbounded recursion.
+    // Zotero's own Escape in the find popup also sets active: false, which
+    // removes the highlights; toggleFindPopup({ open: false }) alone leaves
+    // them.  The query stays for _resumeSearch.  Do NOT re-dispatch an Escape
+    // keydown into the PDF.js document — the plugin's own capture listener
+    // would process it again (normal:escape → clearSearch), causing unbounded
+    // recursion.
+    try {
+      const ir = reader?._internalReader;
+      const primary = this._readerPanePrimary(reader, pdfWin);
+      const findState = ir?._state?.[this._readerFindStateKey(primary)];
+      if (findState && typeof ir._handleFindStateChange === 'function') {
+        ir._handleFindStateChange(primary, Components.utils.cloneInto(
+          { ...findState, popupOpen: false, active: false, result: null },
+          reader._iframeWindow));
+        return;
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _clearSearch find state error: ' + e);
+    }
+
     try {
       const ir = reader?._internalReader;
       if (typeof ir?.toggleFindPopup === 'function') {
