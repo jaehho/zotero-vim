@@ -45,6 +45,13 @@ Object.assign(ZoteroVim, {
       jl.entries.splice(0, jl.entries.length - this.JUMPLIST_MAX);
     }
     jl.index = jl.entries.length;
+    Zotero.debug('[ZoteroVim] jumplist: ' + this._jumplistDescribe(jl));
+  },
+
+  _jumplistDescribe(jl) {
+    return jl.entries.map((e, i) => (i === jl.index ? '>' : '') + e.itemID + ':'
+      + (Number.isInteger(e.location?.dest?.[0]) ? 'p' + (e.location.dest[0] + 1) : '?'))
+      .join(' ') + (jl.index >= jl.entries.length ? ' >' : '');
   },
 
   /**
@@ -60,6 +67,7 @@ Object.assign(ZoteroVim, {
     const target = jl.index + (forward ? count : -count);
     if (target < 0 || target >= jl.entries.length) return null;
     jl.index = target;
+    Zotero.debug('[ZoteroVim] jumplist: ' + this._jumplistDescribe(jl));
     return jl.entries[target];
   },
 
