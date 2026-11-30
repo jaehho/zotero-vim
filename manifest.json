@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Vim Mode",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "Vim-like keybindings for the Zotero PDF reader and note editors. Navigate, annotate, search and edit rich-text notes with keyboard shortcuts inspired by Vim.",
   "author": "Alex Fink",
   "homepage_url": "https://codeberg.org/alexfink/zotero-vim",
