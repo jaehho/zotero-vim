@@ -3,7 +3,7 @@
 # Usage: ./build.sh
 set -euo pipefail
 
-PLUGIN_ID="zotero-vim@zotero-vim"
+PLUGIN_ID="zotero-vim@jaeho.dev"
 OUTPUT="zotero-vim.xpi"
 
 # Optional sanity checks. Only `zip` is required to build; if `node` is

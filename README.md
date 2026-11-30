@@ -10,6 +10,15 @@ annotate, search and edit rich-text notes without touching the mouse.
 > count-prefix toggle, `Shift+V` cursor alias and reader `y`/`yy` fallback from
 > the original Zotero Vim.
 
+> **This is a fork** of [Vim Mode](https://codeberg.org/finktank/zotero-vim) by
+> Alex Fink, with its own plugin ID (`zotero-vim@jaeho.dev`) and releases. It
+> adds a jumplist across reader tabs for `Ctrl+o`/`Ctrl+i`, makes `Escape` clear
+> search highlights (`n`/`N` then resume the search), makes Enter in the find
+> box search the typed text at once, and stops `zv-startup.log` from growing
+> while a reader is open. Upstream releases are merged in from the `upstream`
+> remote; `make check` runs upstream's checks and a live suite in a headless
+> Zotero.
+
 ![Brief Demo Video (no audio)](BriefDemoVideo.gif)
 
 ---
@@ -85,16 +94,15 @@ annotate, search and edit rich-text notes without touching the mouse.
 
 ## Installation
 
-1. Download `zoetero-vim-plus.xpi` from the [latest release](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest) (or build it yourself —
+1. Download the `.xpi` from the [latest release](https://github.com/jaehho/zotero-vim/releases/latest) (or build it yourself —
    see below).
 2. Open Zotero.
 3. Go to **Tools → Plugins**.
 4. Click the **gear icon (⚙)** in the top-right of the Plugins window.
-5. Choose **Install Plugin From File…** and select `zoetero-vim-plus.xpi`.
-6. Restart Zotero when prompted.
+5. Choose **Install Plugin From File…** and select the `.xpi`.
 
-To update, repeat the same steps with the new `.xpi`. Zotero will replace the
-old version automatically.
+Zotero updates the plugin from this fork's releases afterwards. Remove upstream
+Vim Mode first if it is installed: both would handle the same keys.
 
 ---
 

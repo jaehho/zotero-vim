@@ -33,3 +33,4 @@ yarn-error.log*
 *.tmp
 *.bak
 *.orig
+build/
