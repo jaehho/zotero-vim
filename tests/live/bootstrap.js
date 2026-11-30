@@ -1,0 +1,321 @@
+/* global Zotero, Services, Components, IOUtils, PathUtils */
+/* eslint-disable no-unused-vars */
+
+// Live suite for Vim Mode, installed only into the throwaway profile that
+// scripts/live-test.sh builds. Keys go in through nsITextInputProcessor, so
+// they are trusted events like a keyboard's; synthetic dispatchEvent keys are
+// not, and Zotero's reader ignores some of those.
+
+const ARM = 'zotero-vim-livetest.json';
+const NOTE_VIM_PREF = 'extensions.zotero-vim@zotero-vim.noteEditor.enabled';
+const KEYCODES = { Shift: 16, Control: 17, Escape: 27, Enter: 13 };
+const SETTLE_MS = 700;
+// Zotero's find popup selects its text 100 ms after it opens (toggleFindPopup).
+const FIND_SELECT_MS = 250;
+
+const delay = ms => Zotero.Promise.delay(ms);
+
+async function waitFor(fn, what, timeout = 8000, describe = null) {
+  const start = Date.now();
+  for (;;) {
+    let value;
+    try { value = fn(); } catch (_) {}
+    if (value) return value;
+    if (Date.now() - start > timeout) {
+      let state = '';
+      try { state = describe ? ' (' + describe() + ')' : ''; } catch (e) { state = ' (' + e + ')'; }
+      throw new Error('timed out waiting for ' + what + state);
+    }
+    await delay(50);
+  }
+}
+
+function describeFind(reader) {
+  const od = reader._iframeWindow.document;
+  const input = od.querySelector('.find-popup input');
+  const f = findState(reader);
+  return `page ${page(reader)}, box ${JSON.stringify(input?.value)}, focused ${od.activeElement === input}, `
+    + `query ${JSON.stringify(f.query)}, active ${f.active}, popupOpen ${f.popupOpen}, `
+    + `total ${f.result?.total}`;
+}
+
+/** spec: one character ('j', 'G', '/', '5'), a key name ('Escape', 'Enter'), or 'C-o'. */
+function press(win, spec) {
+  let key = spec;
+  const mods = [];
+  if (/^C-.$/.test(spec)) { mods.push('Control'); key = spec[2]; }
+  if (key.length === 1 && key !== key.toLowerCase()) mods.push('Shift');
+  let code, keyCode;
+  if (/^[a-z]$/i.test(key)) { code = 'Key' + key.toUpperCase(); keyCode = key.toUpperCase().charCodeAt(0); }
+  else if (/^[0-9]$/.test(key)) { code = 'Digit' + key; keyCode = key.charCodeAt(0); }
+  else if (key === '/') { code = 'Slash'; keyCode = 191; }
+  else { code = key; keyCode = KEYCODES[key] || 0; }
+  // KeyboardEvent from a chrome window: one built from a content window loses
+  // its key when TIP reads it across compartments.
+  const KE = Zotero.getMainWindow().KeyboardEvent;
+  const tip = Components.classes['@mozilla.org/text-input-processor;1']
+    .createInstance(Components.interfaces.nsITextInputProcessor);
+  if (!tip.beginInputTransactionForTests(win)) throw new Error('text input processor refused');
+  for (const m of mods) tip.keydown(new KE('', { key: m, code: m + 'Left', keyCode: KEYCODES[m] }));
+  tip.keydown(new KE('', { key, code, keyCode }));
+  tip.keyup(new KE('', { key, code, keyCode }));
+  for (const m of mods.reverse()) tip.keyup(new KE('', { key: m, code: m + 'Left', keyCode: KEYCODES[m] }));
+}
+
+async function keys(win, ...specs) {
+  for (const spec of specs) {
+    win.focus();
+    press(win, spec);
+    await delay(60);
+  }
+}
+
+const pdfOf = reader => reader._internalReader._primaryView._iframeWindow;
+const page = reader => pdfOf(reader).PDFViewerApplication.page;
+const pageCount = reader => pdfOf(reader).PDFViewerApplication.pagesCount;
+const selectedReader = () => Zotero.Reader.getByTabID(Zotero.getMainWindow().Zotero_Tabs.selectedID);
+const findState = reader => reader._internalReader._state.primaryViewFindState;
+
+async function openReader(itemID) {
+  const reader = await Zotero.Reader.open(itemID);
+  await reader._initPromise;
+  await waitFor(() => pageCount(reader) > 0, 'the PDF to load');
+  await waitFor(() => reader._iframeWindow.document.getElementById('zotero-vim-mode-indicator'),
+    'Vim Mode to attach to the reader');
+  await delay(SETTLE_MS);
+  return reader;
+}
+
+/** Give the reader keyboard focus back, as a click in it would. */
+async function focusReader(reader) {
+  await reader.focus();
+  pdfOf(reader).focus();
+  await delay(200);
+}
+
+async function goToPage(reader, specs, expected) {
+  await keys(pdfOf(reader), ...specs);
+  await waitFor(() => page(reader) === expected, `${specs.join('')} to reach page ${expected}`);
+  await delay(SETTLE_MS);
+}
+
+async function typeInto(win, text) {
+  for (const ch of text) { press(win, ch); await delay(40); }
+}
+
+async function startup() {
+  await Zotero.initializationPromise;
+  const armPath = PathUtils.join(Zotero.DataDirectory.dir, ARM);
+  if (!(await IOUtils.exists(armPath))) return;
+  const cfg = await IOUtils.readJSON(armPath);
+  await IOUtils.remove(armPath);
+  let report;
+  try {
+    report = await runSuite(cfg);
+  } catch (e) {
+    report = { passed: 0, failed: ['suite'],
+      checks: [{ name: 'suite', pass: false, detail: e + '\n' + e.stack }] };
+  }
+  await IOUtils.writeJSON(cfg.report, report);
+}
+
+function shutdown() {}
+function install() {}
+function uninstall() {}
+
+async function runSuite(cfg) {
+  await Zotero.uiReadyPromise;
+  const win = Zotero.getMainWindow();
+  const checks = [];
+  async function check(name, fn) {
+    try {
+      const detail = await fn();
+      checks.push({ name, pass: true, detail: detail || '' });
+    } catch (e) {
+      checks.push({ name, pass: false, detail: String(e && e.message || e) });
+    }
+  }
+  const libraryID = Zotero.Libraries.userLibraryID;
+  const itemA = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+  const itemB = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+  let A = await openReader(itemA.id);
+  const pages = pageCount(A);
+
+  await check('j/k scroll; gg, G, h, l and 5G move by page', async () => {
+    const w = pdfOf(A);
+    const container = w.document.getElementById('viewerContainer');
+    await goToPage(A, ['g', 'g'], 1);
+    const top = container.scrollTop;
+    await keys(w, 'j', 'j');
+    await waitFor(() => container.scrollTop > top, 'j to scroll down');
+    const lower = container.scrollTop;
+    await keys(w, 'k');
+    await waitFor(() => container.scrollTop < lower, 'k to scroll up');
+    await goToPage(A, ['G'], pages);
+    await goToPage(A, ['g', 'g'], 1);
+    await goToPage(A, ['l'], 2);
+    await goToPage(A, ['h'], 1);
+    await goToPage(A, ['5', 'G'], 5);
+  });
+
+  await check('letters typed in the find box, a comment and a note stay text; the PDF stays put',
+    async () => {
+      const w = pdfOf(A);
+      const outer = A._iframeWindow;
+      const od = outer.document;
+      await goToPage(A, ['g', 'g'], 1);
+
+      await keys(w, '/');
+      const input = await waitFor(() => od.activeElement?.closest?.('.find-popup') && od.activeElement,
+        'the find box to take focus');
+      await delay(FIND_SELECT_MS);
+      await typeInto(outer, 'jjGgg');
+      await delay(400);
+      if (input.value !== 'jjGgg') throw new Error('find box holds ' + JSON.stringify(input.value));
+      if (page(A) !== 1) throw new Error('find-box typing moved the PDF to page ' + page(A));
+      press(outer, 'Escape');
+      await waitFor(() => !findState(A).popupOpen, 'Escape to close the find box');
+
+      const annotation = new Zotero.Item('annotation');
+      annotation.libraryID = libraryID;
+      annotation.parentID = itemA.id;
+      annotation.annotationType = 'highlight';
+      annotation.annotationText = 'Alice';
+      annotation.annotationColor = '#ffd400';
+      annotation.annotationSortIndex = '00000|000100|00100';
+      annotation.annotationPosition = JSON.stringify({ pageIndex: 0, rects: [[100, 600, 300, 612]] });
+      annotation.annotationPageLabel = '1';
+      await annotation.saveTx();
+      A.toggleSidebar(true);
+      await waitFor(() => A._internalReader._state.annotations.length, 'the annotation in the reader');
+      A._internalReader.setSelectedAnnotations(Components.utils.cloneInto([annotation.key], outer));
+      const comment = await waitFor(() => od.querySelector('.editor .content[contenteditable="true"]'),
+        'the comment editor');
+      comment.focus();
+      // The comment editor places its caret after it takes focus.
+      await delay(250);
+      await typeInto(outer, 'jkG');
+      await delay(400);
+      if (comment.textContent !== 'jkG') throw new Error('comment holds ' + JSON.stringify(comment.textContent));
+      if (page(A) !== 1) throw new Error('comment typing moved the PDF to page ' + page(A));
+
+      Services.prefs.setBoolPref(NOTE_VIM_PREF, false);
+      const note = new Zotero.Item('note');
+      note.libraryID = libraryID;
+      note.setNote('<p>start</p>');
+      await note.saveTx();
+      const pane = win.ZoteroContextPane;
+      if (pane.splitter.getAttribute('state') === 'collapsed') pane.togglePane();
+      pane.context.mode = 'notes';
+      await delay(300);
+      const notes = [...win.document.querySelectorAll('notes-context')];
+      const context = notes.find(n => n.checkVisibility?.()) || notes[0];
+      context._setPinnedNote(note);
+      const editor = await waitFor(() => context._getCurrentEditor(), 'the note editor');
+      const frame = await waitFor(() => editor._iframe || editor.querySelector('iframe'), 'the note frame');
+      const prose = await waitFor(() => frame.contentDocument.querySelector('.ProseMirror'),
+        'the note text');
+      prose.focus();
+      const selection = frame.contentWindow.getSelection();
+      selection.selectAllChildren(prose);
+      selection.collapseToEnd();
+      await typeInto(frame.contentWindow, 'jjG');
+      await delay(400);
+      if (!prose.textContent.endsWith('jjG')) throw new Error('note holds ' + JSON.stringify(prose.textContent));
+      if (page(A) !== 1) throw new Error('note typing moved the PDF to page ' + page(A));
+    });
+
+  await check('Escape ends a search and clears its highlights; n resumes it', async () => {
+    const w = pdfOf(A);
+    const outer = A._iframeWindow;
+    await focusReader(A);
+    await goToPage(A, ['g', 'g'], 1);
+    await keys(w, '/');
+    await waitFor(() => outer.document.activeElement?.closest?.('.find-popup'), 'the find box');
+    await delay(FIND_SELECT_MS);
+    await typeInto(outer, 'Alice');
+    press(outer, 'Enter');
+    await waitFor(() => findState(A).active && findState(A).result?.total > 0, 'search results', 8000,
+      () => describeFind(A));
+    await delay(400);
+    await keys(w, 'Escape');
+    await waitFor(() => !findState(A).popupOpen && !findState(A).active, 'Escape to end the search');
+    await keys(w, 'n');
+    await waitFor(() => findState(A).active && findState(A).result?.total > 0, 'n to resume the search');
+    await keys(w, 'Escape');
+    await waitFor(() => !findState(A).active, 'Escape again');
+  });
+
+  await check('an open reader adds nothing to zv-startup.log and no deprecation warnings', async () => {
+    const log = PathUtils.join(PathUtils.profileDir, 'zv-startup.log');
+    const before = await IOUtils.readUTF8(log);
+    await delay(6000);
+    const after = await IOUtils.readUTF8(log);
+    if (after !== before) throw new Error('log grew by ' + (after.length - before.length) + ' bytes');
+    if (after.includes('newlyInjected=0')) throw new Error('log has idle rescan lines');
+    const warnings = Services.console.getMessageArray()
+      .filter(m => String(m.message || m).includes('getProfileDirectory'));
+    if (warnings.length) throw new Error(warnings.length + ' getProfileDirectory warnings');
+    return after.split('\n').filter(Boolean).length + ' lines in the session log';
+  });
+
+  await check('Ctrl+o/Ctrl+i walk back and forth through jumps in one PDF', async () => {
+    await goToPage(A, ['g', 'g'], 1);
+    await goToPage(A, ['1', '0', 'G'], 10);
+    await goToPage(A, ['G'], pages);
+    await goToPage(A, ['C-o'], 10);
+    await goToPage(A, ['C-o'], 1);
+    await goToPage(A, ['C-i'], 10);
+    await goToPage(A, ['C-i'], pages);
+  });
+
+  await check('Ctrl+o/Ctrl+i cross tabs, and Ctrl+o reopens a closed PDF where it left', async () => {
+    const B = await openReader(itemB.id);
+    await waitFor(() => page(B) === 1, 'the second PDF at page 1');
+    await goToPage(B, ['5', 'G'], 5);
+    await goToPage(B, ['C-o'], 1);
+    await keys(pdfOf(B), 'C-o');
+    await waitFor(() => selectedReader() === A && page(A) === pages, 'Ctrl+o back to the first tab');
+    await delay(SETTLE_MS);
+    // Page turns are not jumps; they leave the closed tab's saved position
+    // different from its jumplist entry.
+    await goToPage(A, ['h', 'h', 'h'], pages - 3);
+    await keys(pdfOf(A), 'C-i');
+    await waitFor(() => selectedReader() === B && page(B) === 1, 'Ctrl+i forward to the second tab');
+    await delay(SETTLE_MS);
+    await goToPage(B, ['C-i'], 5);
+    win.Zotero_Tabs.close(A.tabID);
+    await delay(SETTLE_MS);
+    await goToPage(B, ['C-o'], 1);
+    await keys(pdfOf(B), 'C-o');
+    const reopened = await waitFor(() => {
+      const r = selectedReader();
+      return r && r.itemID === itemA.id && r;
+    }, 'Ctrl+o to reopen the closed PDF');
+    await waitFor(() => pageCount(reopened) > 0, 'the reopened PDF to load');
+    await waitFor(() => page(reopened) === pages, `the reopened PDF at page ${pages}, not where it closed`);
+    A = reopened;
+    await delay(SETTLE_MS);
+  });
+
+  await check('/ counts as a jump: Ctrl+o returns to where the search started', async () => {
+    await waitFor(() => A._iframeWindow.document.getElementById('zotero-vim-mode-indicator'),
+      'Vim Mode in the reopened reader');
+    await focusReader(A);
+    await goToPage(A, ['g', 'g'], 1);
+    const outer = A._iframeWindow;
+    await keys(pdfOf(A), '/');
+    await waitFor(() => outer.document.activeElement?.closest?.('.find-popup'), 'the find box');
+    await delay(FIND_SELECT_MS);
+    await typeInto(outer, cfg.searchWord);
+    press(outer, 'Enter');
+    await waitFor(() => page(A) === cfg.searchPage, `the search to reach page ${cfg.searchPage}`, 8000,
+      () => describeFind(A));
+    await delay(SETTLE_MS);
+    await goToPage(A, ['C-o'], 1);
+    await goToPage(A, ['C-i'], cfg.searchPage);
+  });
+
+  const failed = checks.filter(c => !c.pass).map(c => c.name);
+  return { passed: checks.length - failed.length, failed, checks };
+}

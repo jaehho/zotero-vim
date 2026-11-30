@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Vim Mode live tests",
+  "version": "1",
+  "description": "Drives Vim Mode with real key events in a throwaway Zotero; installed only by scripts/live-test.sh",
+  "applications": {
+    "zotero": {
+      "id": "zotero-vim-livetest@jaeho.dev",
+      "update_url": "https://github.com/jaehho/zotero-vim/releases/latest/download/updates.json",
+      "strict_min_version": "7.999",
+      "strict_max_version": "10.*"
+    }
+  }
+}
