@@ -966,10 +966,14 @@ var ZoteroVim = {
     // the key, then blur the input and return focus to the PDF — back in
     // Normal mode, where `n`/`N` now cycle the matches.
     const findBarReturnBridge = (e) => {
-      if (e.key !== 'Enter') return;
+      if (e.key !== 'Enter' || e.isComposing) return;
       const active = outerDoc?.activeElement;
       if (!active || active.tagName !== 'INPUT') return;
       if (typeof active.closest !== 'function' || !active.closest('.find-popup')) return;
+      if (this._commitFindInput(reader, active)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       setTimeout(() => {
         try {
           active.blur();

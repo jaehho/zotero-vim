@@ -4311,6 +4311,26 @@ Object.assign(ZoteroVim, {
     return true;
   },
 
+  /**
+   * Search the find box's text now, on Enter.  Zotero commits typed text 500 ms
+   * after the last keystroke (DEBOUNCE_FIND_POPUP_INPUT) and its own Enter
+   * searches the committed query: an older word, or nothing on a first search,
+   * where handing focus back to the PDF makes Zotero close the popup as empty
+   * (_closeFindPopupIfEmpty) and the typed word is lost.  Returns false when
+   * Zotero's Enter already does the right thing (find next).
+   */
+  _commitFindInput(reader, input) {
+    const ir = reader?._internalReader;
+    const primary = !input.closest('.secondary-view');
+    const findState = ir?._state?.[this._readerFindStateKey(primary)];
+    const query = input.value;
+    if (!findState || !query.trim() || typeof ir._handleFindStateChange !== 'function') return false;
+    if (findState.active && findState.query === query) return false;
+    ir._handleFindStateChange(primary, Components.utils.cloneInto(
+      { ...findState, query, active: true, result: null }, reader._iframeWindow));
+    return true;
+  },
+
   _clearSearch(reader, pdfWin) {
     // Zotero's own Escape in the find popup also sets active: false, which
     // removes the highlights; toggleFindPopup({ open: false }) alone leaves
