@@ -316,6 +316,25 @@ async function runSuite(cfg) {
     await goToPage(A, ['C-i'], cfg.searchPage);
   });
 
+  await check('closing a PDF tab leaves no errors behind', async () => {
+    const itemC = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+    const C = await openReader(itemC.id);
+    const errors = [];
+    const listener = {
+      observe(message) {
+        const text = String(message.message || message);
+        if (text.includes('zoteroVim') || text.includes('dead object')) errors.push(text);
+      },
+    };
+    Services.console.registerListener(listener);
+    win.Zotero_Tabs.close(C.tabID);
+    await delay(2000);
+    Services.console.unregisterListener(listener);
+    if (errors.length) throw new Error(errors.length + ' errors in 2 s, first: ' + errors[0]);
+    await focusReader(A);
+    await goToPage(A, ['g', 'g'], 1);
+  });
+
   const failed = checks.filter(c => !c.pass).map(c => c.name);
   return { passed: checks.length - failed.length, failed, checks };
 }

@@ -920,6 +920,12 @@ var ZoteroVim = {
     this._injectSelectionCSS(pdfWin);
     this._syncReaderPdfViewListeners(reader, state);
     state._pdfViewSyncTimer = setInterval(() => {
+      // Zotero drops a reader from Zotero.Reader._readers when its tab or
+      // window closes; its windows are dead objects from then on.
+      if (!this._readerIsOpen(reader)) {
+        this._dropReaderState(instanceID, state);
+        return;
+      }
       this._syncReaderPdfViewListeners(reader, state);
     }, 250);
 
@@ -992,21 +998,27 @@ var ZoteroVim = {
     state.cleanup = () => {
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
-      this._stopSmoothHoldScroll(state, pdfWin);
-      this._closeTOCPicker(state);
-      this._clearLinkHints(state);
-      this._hideSpacekeys(state);
-      this._closeReaderOutlineExplorer(state);
+      // After a tab closes, its windows are dead objects and every DOM step
+      // throws; one must not skip the timers and maps below.
+      const attempt = (step) => { try { step(); } catch (_) {} };
       clearInterval(state._pdfViewSyncTimer);
-      this._restoreReaderKeyForwarding(reader, state);
-      this._restoreJumplistHistory(state);
-      this._restoreAnnotationDeletionFlag(state, reader);
-      this._clearReaderPdfViewListeners(state);
-      if (outerDoc) outerDoc.removeEventListener('focusin', outerFocusinHandover, true);
-      if (outerDoc) outerDoc.removeEventListener('keydown', outerKeyHandler, true);
-      if (outerDoc) outerDoc.removeEventListener('keydown', findBarReturnBridge, true);
-      state.indicatorEl?.remove();
-      try { for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove(); } catch (_) {}
+      attempt(() => this._stopSmoothHoldScroll(state, pdfWin));
+      attempt(() => this._closeTOCPicker(state));
+      attempt(() => this._clearLinkHints(state));
+      attempt(() => this._hideSpacekeys(state));
+      attempt(() => this._closeReaderOutlineExplorer(state));
+      attempt(() => this._restoreReaderKeyForwarding(reader, state));
+      attempt(() => this._restoreJumplistHistory(state));
+      attempt(() => this._restoreAnnotationDeletionFlag(state, reader));
+      attempt(() => this._clearReaderPdfViewListeners(state));
+      attempt(() => outerDoc?.removeEventListener('focusin', outerFocusinHandover, true));
+      attempt(() => outerDoc?.removeEventListener('keydown', outerKeyHandler, true));
+      attempt(() => outerDoc?.removeEventListener('keydown', findBarReturnBridge, true));
+      attempt(() => state.indicatorEl?.remove());
+      state.indicatorEl = null;
+      attempt(() => {
+        for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove();
+      });
       clearTimeout(state.keyTimeout);
       clearTimeout(state.insertWatchdog);
       clearTimeout(state._commentAutosaveTimer);
@@ -1148,6 +1160,18 @@ var ZoteroVim = {
     } catch (err) {
       Zotero.debug('[ZoteroVim] _forwardReaderKey error: ' + err);
     }
+  },
+
+  _readerIsOpen(reader) {
+    const all = Zotero.Reader._readers;
+    if (Array.isArray(all)) return all.includes(reader);
+    if (all && typeof all.values === 'function') return [...all.values()].includes(reader);
+    return true;
+  },
+
+  _dropReaderState(instanceID, state) {
+    state.cleanup();
+    this._readerState.delete(instanceID);
   },
 
   _syncReaderPdfViewListeners(reader, state) {

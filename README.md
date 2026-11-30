@@ -14,8 +14,8 @@ annotate, search and edit rich-text notes without touching the mouse.
 > Alex Fink, with its own plugin ID (`zotero-vim@jaeho.dev`) and releases. It
 > adds a jumplist across reader tabs for `Ctrl+o`/`Ctrl+i`, makes `Escape` clear
 > search highlights (`n`/`N` then resume the search), makes Enter in the find
-> box search the typed text at once, and stops `zv-startup.log` from growing
-> while a reader is open. Upstream releases are merged in from the `upstream`
+> box search the typed text at once, stops `zv-startup.log` from growing while
+> a reader is open, and cleans up after a closed reader tab. Upstream releases are merged in from the `upstream`
 > remote; `make check` runs upstream's checks and a live suite in a headless
 > Zotero.
 
