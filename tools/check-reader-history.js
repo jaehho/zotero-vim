@@ -1,5 +1,6 @@
 /* global require, __dirname, console */
-// Reader history uses native view history, not a parallel plugin stack or marks.
+// By default reader history uses native view history, not a parallel plugin
+// stack or marks; the opt-in jumplist (reader.jumplist) is in check-reader-jumplist.js.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +10,7 @@ const context = vm.createContext({
   Zotero: { debug() {} }, setTimeout() {}, clearTimeout() {},
   Components: { utils: { cloneInto: value => value } },
 });
-for (const name of ['zoteroVim.js', 'zoteroVimReader.js']) {
+for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimJumplist.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'content', name), 'utf8'), context);
 }
 const z = context.ZoteroVim;

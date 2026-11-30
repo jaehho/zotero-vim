@@ -60,7 +60,7 @@ const LOCAL_ONLY = [
   'zv.hint.case.upper', 'zv.hint.case.help', 'zv.plugins', 'zv.plugins.help',
   'zv.plugins.usage', 'zv.plugins.browse', 'zv.plugins.add', 'zv.plugins.nomatch',
   'zv.plugins.nofound', 'zv.leader', 'zv.leader.space', 'zv.leader.comma',
-  'zv.leader.semicolon', 'zv.leader.backslash',
+  'zv.leader.semicolon', 'zv.leader.backslash', 'zv.reader.jumplist',
 ];
 
 check('supports exactly the nine upstream languages in order', () => {
@@ -71,7 +71,7 @@ check('English and Simplified Chinese keep every local key and extra local strin
   const en = context.ZV_I18N.en;
   const zh = context.ZV_I18N['zh-CN'];
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
-  assert.equal(Object.keys(en).length, 137);
+  assert.equal(Object.keys(en).length, 138);
   for (const key of LOCAL_ONLY) {
     assert.ok(key in en, key);
     assert.ok(key in zh, key);

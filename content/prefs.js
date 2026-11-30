@@ -932,6 +932,7 @@ function _zvInit() {
     const noteEditorCb = document.getElementById("zv-note-editor-enabled");
     const noteNumbersCb = document.getElementById("zv-note-line-numbers");
     const mainCountCb = document.getElementById("zv-main-count-prefix");
+    const jumplistCb = document.getElementById("zv-reader-jumplist");
     const readerProgressSelect = document.getElementById("zv-reader-progress");
     const modesStatus = document.getElementById("zv-modes-status");
     const notesStatus = document.getElementById("zv-notes-status") || modesStatus;
@@ -959,6 +960,10 @@ function _zvInit() {
     if (mainCountCb) {
       mainCountCb.checked = _zvGet("mainCountPrefix", true);
       _zvSaveCheckbox(mainCountCb, "mainCountPrefix", modesStatus);
+    }
+    if (jumplistCb) {
+      jumplistCb.checked = _zvGet("reader.jumplist", false);
+      _zvSaveCheckbox(jumplistCb, "reader.jumplist", modesStatus);
     }
     if (readerProgressSelect) {
       const progress = _zvGet("reader.progress", "transient");

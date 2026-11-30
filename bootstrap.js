@@ -48,6 +48,7 @@ async function startup({ id, version, rootURI }) {
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimMain.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimFocus.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimSearch.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimJumplist.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimLibrary.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimHelp.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimSettings.js');

@@ -346,6 +346,7 @@ var ZoteroVim = {
     this._readerState.clear();
     this._readerStateByItemID.clear();
     this._injectedReaders.clear();
+    this._stopJumplist?.();
     this._lastSelectionParams = null;
     for (const win of this._windows) { this._removeFromWindow(win); }
     this._windows.clear();
@@ -1219,6 +1220,7 @@ var ZoteroVim = {
       attempt(() => this._hideSpacekeys(state));
       attempt(() => this._closeReaderOutlineExplorer(state));
       attempt(() => this._restoreReaderKeyForwarding(reader, state));
+      attempt(() => this._restoreJumplistHistory?.(state));
       attempt(() => this._restoreAnnotationDeletionFlag(state, reader));
       attempt(() => this._clearReaderPdfViewListeners(state));
       attempt(() => outerDoc?.removeEventListener('focusin', outerFocusinHandover, true));
@@ -1419,6 +1421,7 @@ var ZoteroVim = {
 
   _syncReaderPdfViewListeners(reader, state) {
     if (!state?._pdfViewHandlers) return;
+    this._syncJumplist?.(reader, state);
     this._syncShortcutHelp?.(state);
     this._syncReaderThemePicker(state);
     if (state._readerFlash && !this._readerFlashCurrent(state)) {
@@ -2862,7 +2865,11 @@ var ZoteroVim = {
         case 'zoomReset':    clearAnnotation(); this._zoomReset(pdfWin);                       break;
         case 'navigateBack':
         case 'navigateForward':
-          this._navigateReaderHistory(reader, state, pdfWin, action === 'navigateForward', n);
+          if (this._jumplistEnabled?.()) {
+            this._navigateJumplist(reader, state, pdfWin, action === 'navigateForward', n);
+          } else {
+            this._navigateReaderHistory(reader, state, pdfWin, action === 'navigateForward', n);
+          }
           break;
 
         case 'prevPage':
@@ -2933,15 +2940,20 @@ var ZoteroVim = {
           }
           break;
 
-        case 'openSearch':      this._openSearch(reader);                  break;
+        case 'openSearch':
+          this._jumplistMark?.(reader, pdfWin);
+          this._openSearch(reader);
+          break;
         case 'fuzzyTOC':        this._openTOCPicker(state, reader, pdfWin); break;
         case 'readerCaptionPick':
           this._openTOCPicker(state, reader, pdfWin, 'captions'); break;
         case 'followLink':      this._showLinkHints(state, pdfWin);         break;
         case 'searchWordForward':
+          this._jumplistMark?.(reader, pdfWin);
           this._searchWordUnderCursor(state, reader, pdfWin, false);
           break;
         case 'searchWordBackward':
+          this._jumplistMark?.(reader, pdfWin);
           this._searchWordUnderCursor(state, reader, pdfWin, true);
           break;
         case 'prevAnnotation':  this._navigateAnnotation(state, reader, -1, pdfWin); break;
@@ -2979,6 +2991,7 @@ var ZoteroVim = {
         case 'yankParagraph':         this._yankParagraph(state, pdfWin);           break;
         case 'clearSearch':       this._clearSearch(reader, pdfWin);         break;
         case 'findNext':
+          this._jumplistMark?.(reader, pdfWin);
           if (!this._isSearchActive(reader)) {
             if (!this._resumeSearch(reader, pdfWin, false)) {
               this._showStatus(state, 'No active search — press / to search', 1500);
@@ -2989,6 +3002,7 @@ var ZoteroVim = {
             Zotero.debug('[ZoteroVim] findNext: ' + e); }
           break;
         case 'findPrevious':
+          this._jumplistMark?.(reader, pdfWin);
           if (!this._isSearchActive(reader)) {
             if (!this._resumeSearch(reader, pdfWin, true)) {
               this._showStatus(state, 'No active search — press / to search', 1500);

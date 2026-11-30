@@ -24,6 +24,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'content/zoteroVimMain.js',
             'content/zoteroVimFocus.js',
             'content/zoteroVimSearch.js',
+            'content/zoteroVimJumplist.js',
             'content/zoteroVimLibrary.js',
             'content/zoteroVimHelp.js',
             'content/zoteroVimNoteDiagnostics.js', 'content/prefs.js'
@@ -35,7 +36,8 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'tools/check-sync.js', 'tools/check-bindings.js',
             'tools/check-library-search.js', 'tools/check-fuzzy-picker.js',
             'tools/check-reader-outline-picker.js', 'tools/check-reader-focus.js',
-            'tools/check-reader-history.js', 'tools/check-plugin-manifest.js',
+            'tools/check-reader-history.js', 'tools/check-reader-jumplist.js',
+            'tools/check-plugin-manifest.js',
             'tools/check-reader-layout.js',
             'tools/check-reader-text.js',
             'tools/check-reader-translation.js',
