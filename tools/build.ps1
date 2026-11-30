@@ -17,9 +17,16 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     Push-Location $Root
     try {
         foreach ($source in @(
-            'bootstrap.js', 'content/i18n.js', 'content/zoteroVim.js',
-            'content/zoteroVimReader.js', 'content/zoteroVimMain.js',
+            'bootstrap.js', 'content/i18n.js', 'content/theme.js',
+            'content/zoteroVimSettings.js', 'content/zoteroVim.js',
+            'content/zoteroVimReader.js', 'content/zoteroVimLinks.js',
+            'content/zoteroVimFlash.js',
+            'content/zoteroVimMain.js',
+            'content/zoteroVimFocus.js',
+            'content/zoteroVimSearch.js',
             'content/zoteroVimJumplist.js',
+            'content/zoteroVimLibrary.js',
+            'content/zoteroVimHelp.js',
             'content/zoteroVimNoteDiagnostics.js', 'content/prefs.js'
         )) {
             node --check $source
@@ -27,17 +34,24 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
         }
         foreach ($check in @(
             'tools/check-sync.js', 'tools/check-bindings.js',
-            'tools/check-reader-history.js', 'tools/check-plugin-manifest.js',
+            'tools/check-library-search.js', 'tools/check-fuzzy-picker.js',
+            'tools/check-reader-outline-picker.js', 'tools/check-reader-focus.js',
+            'tools/check-reader-history.js', 'tools/check-reader-jumplist.js',
+            'tools/check-plugin-manifest.js',
             'tools/check-reader-layout.js',
             'tools/check-reader-text.js',
+            'tools/check-reader-translation.js',
+            'tools/check-reader-links.js',
             'tools/check-note-editor-routing.js',
             'tools/check-note-native-input.js',
             'tools/check-note-input-guard.js',
             'tools/check-note-diagnostics.js',
             'tools/check-note-editing.js', 'tools/check-note-line-numbers.js',
             'tools/check-note-advanced.js',
+            'tools/check-note-layout.js',
             'tools/check-insert-mode-shifts.js',
-            'tools/check-count-digit-guard.js', 'tools/check-reader-listeners.js'
+            'tools/check-count-digit-guard.js', 'tools/check-reader-listeners.js',
+            'tools/check-theme-settings.js'
         )) {
             node $check
             if ($LASTEXITCODE -ne 0) { throw "Regression check failed: $check" }

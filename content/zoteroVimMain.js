@@ -1,6 +1,15 @@
 /* global Zotero, Components, Services */
 /* eslint-disable no-unused-vars */
 
+const ITEM_PICKER_TYPES = [
+  ['regular', 'References', '文献'],
+  ['any', 'Any item', '任意条目'],
+  ['top', 'Top-level', '顶级条目'],
+  ['attachment', 'Attachments', '附件'],
+  ['note', 'Notes', '笔记'],
+  ['annotation', 'Annotations', '批注'],
+];
+
 /**
  * Zotero Vim — main-window methods: window injection, note
  * editor, split views, fuzzy picker, notes layout. Loaded by
@@ -12,14 +21,15 @@ Object.assign(ZoteroVim, {
 
   _injectIntoMainWindow(win) {
     Zotero.debug('[ZoteroVim] Injecting into main window');
+    this._attachTheme(win.document);
 
     // Main window is a XUL document — must use HTML namespace for HTML elements.
     const _H = 'http://www.w3.org/1999/xhtml';
     const statusEl = win.document.createElementNS(_H, 'div');
     statusEl.setAttribute('style', [
       'position:fixed', 'bottom:10px', 'right:14px', 'z-index:99999',
-      'font:bold 12px/1.4 monospace', 'color:#fff',
-      'background:rgba(0,0,0,0.65)', 'padding:2px 8px',
+      'font:bold 12px/1.4 monospace', 'color:var(--zv-theme-text, #fff)',
+      'background:var(--zv-theme-surface, rgba(0,0,0,0.65))', 'padding:2px 8px',
       'border-radius:3px', 'pointer-events:none',
       'display:none', 'user-select:none',
     ].join(';'));
@@ -52,10 +62,21 @@ Object.assign(ZoteroVim, {
       _notesListPane: null,
       _notesPreviewPane: null,
       _notesFocusPane: 'list',
-      _notesCurrentList: null,
-      _notesAllList: null,
-      _notesCurrentRows: [],
-      _notesAllRows: [],
+      _notesShortcutLabels: null,
+      _notesPaneLabels: null,
+      _notesList: null,
+      _notesPreview: null,
+      _notesScopeButtons: null,
+      _notesCreateButtons: null,
+      _notesScope: 'current',
+      _notesScopes: null,
+      _notesRenderedRows: null,
+      _notesPreviewRow: null,
+      _notesBaseItem: null,
+      _notesLoading: false,
+      _notesLoadError: false,
+      _notesCreating: null,
+      _notesReturnFocus: null,
       _notesNavRows: [],
       _notesSelected: 0,
       _notesHintBuffer: '',
@@ -96,6 +117,8 @@ Object.assign(ZoteroVim, {
     this._initNoteDiagnostics?.(win, mainWinState);
 
     const readerScanHandler = () => {
+      this._syncShortcutHelp?.(mainWinState);
+      this._syncWorksetMarkers?.(win, mainWinState);
       this._rescanSelectedReader(win);
       this._syncMainContextNoteListener(win, mainWinState);
     };
@@ -117,11 +140,17 @@ Object.assign(ZoteroVim, {
     // shortcuts such as Ctrl+j).  _onPickerKeyDown guards re-entrancy with
     // the _zvPickerHandled flag.
     const pickerWindowKeyHandler = (e) => {
+      const help = this._shortcutHelpForWindow?.(win);
+      if (help) { this._onShortcutHelpKeyDown(e, help); return; }
       if (mainWinState.pickerOpen) this._onPickerKeyDown(e, win, mainWinState);
     };
     win.addEventListener('keydown', pickerWindowKeyHandler, true);
 
     mainWinState.cleanup = () => {
+      this._closeShortcutHelp?.(mainWinState, false);
+      this._cancelLibrarySearch?.(mainWinState);
+      mainWinState._libraryWorkset?.clear();
+      this._clearWorksetMarkers?.(mainWinState);
       win.clearInterval(readerScanTimer);
       this._clearNoteDiagnostics?.(mainWinState);
       win.removeEventListener('keydown', pickerWindowKeyHandler, true);
@@ -140,6 +169,8 @@ Object.assign(ZoteroVim, {
   },
 
   _onMainKeyDown(e, win, winState) {
+    const help = this._shortcutHelpForWindow?.(win);
+    if (help) { this._onShortcutHelpKeyDown(e, help); return; }
     if (e._zvNoteEditorCommand) return;
     // When picker is open, delegate to _onPickerKeyDown.  Nav keys get full
     // preventDefault+stopPropagation; regular keys only get stopPropagation
@@ -153,6 +184,11 @@ Object.assign(ZoteroVim, {
       this._onMainNotesKeyDown(e, win, winState);
       return;
     }
+
+    // Native library search owns the keyboard while it has focus. Ordinary
+    // typing passes through untouched; only Ctrl+h/l and Enter/Escape are
+    // consumed by the plugin (see zoteroVimSearch.js).
+    if (this._onLibrarySearchKeyDown?.(e, win, winState)) return;
 
     // In standalone note tabs, route keys to note-vim first.
     // This prevents main item-list handlers from stealing hjkl/backspace.
@@ -267,6 +303,14 @@ Object.assign(ZoteroVim, {
         return;
       }
     } catch (_) {}
+
+    // Bare `s` belongs to the items pane only.  Checked after the reader
+    // forwarding above so the reader's own `s` (toggle spread) still works
+    // when a restored reader tab holds <browser> focus.
+    if (!winState.keyBuffer && directAction === 'mainToggleWorkset') {
+      if (this._mainDetectFocusedPanel(win, winState, { strict: true }) !== 'items') return;
+      if (e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
+    }
 
     // Count prefix digits — only when no chord prefix is pending, so that
     // bindings like `main:t1` can extend `t` with a digit (issue #3).
@@ -400,7 +444,22 @@ Object.assign(ZoteroVim, {
     return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true;
   },
 
-  _executeMainAction(action, win, winState, count) {
+  _executeMainAction(action, win, winState, count, libraryPanel = null) {
+    this._cancelWindowSpacekeys?.(win);
+    if (action === 'openSettings') {
+      this._openSettings(winState, win);
+      return;
+    }
+    if (action === 'showShortcutHelp') {
+      this._openShortcutHelp(winState, win);
+      return;
+    }
+    if (action === 'openCommandPalette') {
+      const noteWin = winState._contextNoteEditorWin;
+      const source = noteWin && Services.focus?.focusedWindow === noteWin ? noteWin : win;
+      this._openShortcutHelp(winState, win, source, true);
+      return;
+    }
     if (action === 'mainPrevTab' || action === 'mainNextTab') {
       const now = Date.now();
       if (winState._lastDedupedAction === action && now - (winState._lastDedupedActionTS || 0) < 220) {
@@ -412,6 +471,9 @@ Object.assign(ZoteroVim, {
 
     this._mainSyncFocusedPanel(win, winState);
     Zotero.debug('[ZoteroVim] Main action: ' + action + ' count:' + count);
+    if (this._libraryActions?.includes(action)) {
+      return this._runLibraryAction(action, win, winState);
+    }
 
     // User-defined plugin commands (Settings → Plugin commands).
     if (this.isPluginCommandAction(action)) {
@@ -438,6 +500,9 @@ Object.assign(ZoteroVim, {
       case 'mainFuzzyCollection':  this._openFuzzyPicker(win, winState, 'collection');  break;
       case 'mainTabPick':          this._openFuzzyPicker(win, winState, 'tabs');        break;
       case 'mainNotesLayout':      this._toggleMainNotesLayout(win, winState);          break;
+      case 'toggleReaderNotesSidebar':
+        this._toggleReaderNotesSidebar(win, winState);
+        break;
       case 'mainFocusTree':
       case 'mainFocusLeft':        this._mainFocusPanel(win, winState, 'collections');  break;
       case 'mainFocusItems':
@@ -452,6 +517,7 @@ Object.assign(ZoteroVim, {
       case 'mainPrevTab':          this._mainCycleTab(win, -1);                        break;
       case 'mainNextTab':          this._mainCycleTab(win, +1);                        break;
       case 'mainFocusSearch':      this._mainFocusSearch(win);                         break;
+      case 'mainSearch':           this._mainOpenSearch(win, winState, libraryPanel);  break;
       case 'mainNavDown':          this._mainNavigate(win, winState, +1, count);       break;
       case 'mainNavUp':            this._mainNavigate(win, winState, -1, count);       break;
       case 'mainTreeToggle':       this._mainTreeToggle(win, winState);                break;
@@ -551,7 +617,7 @@ Object.assign(ZoteroVim, {
     return winState.activePanelFocus;
   },
 
-  _mainDetectFocusedPanel(win, winState) {
+  _mainDetectFocusedPanel(win, winState, { strict = false } = {}) {
     const active = win?.document?.activeElement;
     const zp = win?.ZoteroPane;
     const cv = zp?.collectionsView;
@@ -584,17 +650,92 @@ Object.assign(ZoteroVim, {
 
     if (active) {
       for (const target of collectionTargets) {
-        if (isWithin(target, active) || isWithin(active, target)) return 'collections';
+        // Non-strict callers keep the original symmetric containment check so
+        // focus on a pane container still resolves; strict (bare `/`) only
+        // follows real focus into the pane.
+        if (isWithin(target, active) || (!strict && isWithin(active, target))) {
+          return 'collections';
+        }
       }
       for (const target of itemTargets) {
-        if (isWithin(target, active) || isWithin(active, target)) return 'items';
+        if (isWithin(target, active) || (!strict && isWithin(active, target))) {
+          return 'items';
+        }
       }
       if (active.id === 'collection-tree' || active.id === 'zotero-collections-tree') return 'collections';
       if (active.id === 'item-tree-main-default' || active.id === 'zotero-items-tree') return 'items';
     }
 
+    // Callers that open a pane-scoped UI (bare `/`) must not infer focus from
+    // a selection or the last active pane: a toolbar/menu focus should do
+    // nothing instead of filtering the tree.
+    if (strict) return null;
     if (cv?.selection?.count) return 'collections';
     return winState?.activePanelFocus || 'items';
+  },
+
+  /**
+   * Native PDF viewers add padding around every page. In a split reader,
+   * remove only the two adjoining edges so they do not form a wide gutter.
+   * Preserve other edges, document page gaps, zoom, scroll and the splitter.
+   */
+  _syncReaderSplitGutters(reader, state) {
+    const ir = reader?._internalReader;
+    const views = [ir?._primaryView, ir?._secondaryView];
+    const desired = new Map();
+    if (views.every(view => view?._iframeWindow)
+        && ['vertical', 'horizontal'].includes(ir.splitType)) {
+      const horizontal = ir.splitType === 'horizontal';
+      const position = view => {
+        const frame = view._iframe || view._iframeWindow.frameElement;
+        const bounds = frame?.getBoundingClientRect();
+        return bounds ? bounds[horizontal ? 'top' : 'left'] : null;
+      };
+      const first = position(views[0]);
+      const second = position(views[1]);
+      const ordered = first !== null && second !== null && first > second
+        ? [views[1], views[0]] : views;
+      ordered.forEach((view, index) => {
+        const doc = view._iframeWindow.document;
+        const viewer = doc.getElementById('viewer') || doc.querySelector('.pdfViewer');
+        if (viewer?.style) {
+          desired.set(viewer, horizontal
+            ? (index ? 'padding-top' : 'padding-bottom')
+            : (index ? 'padding-left' : 'padding-right'));
+        }
+      });
+    }
+    const saved = state._readerSplitGutters || (state._readerSplitGutters = new Map());
+    for (const [viewer, record] of saved) {
+      if (desired.get(viewer) === record.property) continue;
+      this._restoreReaderSplitGutter(viewer, record);
+      saved.delete(viewer);
+    }
+    for (const [viewer, property] of desired) {
+      const style = viewer.style;
+      if (!saved.has(viewer)) {
+        saved.set(viewer, { property, value: style.getPropertyValue(property),
+          priority: style.getPropertyPriority(property) });
+      }
+      if (style.getPropertyValue(property) !== '0px'
+          || style.getPropertyPriority(property) !== 'important') {
+        style.setProperty(property, '0px', 'important');
+      }
+    }
+  },
+
+  _restoreReaderSplitGutter(viewer, record) {
+    try {
+      if (record.value) viewer.style.setProperty(record.property, record.value, record.priority);
+      else viewer.style.removeProperty(record.property);
+    } catch (_) {} // The view may already have been destroyed.
+  },
+
+  _clearReaderSplitGutters(state) {
+    for (const [viewer, record] of state._readerSplitGutters || []) {
+      this._restoreReaderSplitGutter(viewer, record);
+    }
+    state._readerSplitGutters?.clear();
   },
 
   _toggleReaderSplit(state, reader, orientation) {
@@ -605,7 +746,7 @@ Object.assign(ZoteroVim, {
 
     const method = orientation === 'vertical' ? 'toggleVerticalSplit' : 'toggleHorizontalSplit';
     const ir = reader._internalReader;
-    const fallbackPrimaryWin = ir?._primaryView?._iframeWindow || state?.activePdfWin || null;
+    const previousSplit = String(ir?.splitType || '');
     let ok = false;
 
     try {
@@ -625,27 +766,61 @@ Object.assign(ZoteroVim, {
       return;
     }
 
-    const syncAndRecoverFocus = () => {
-      this._syncReaderPdfViewListeners(reader, state);
-
-      const irNow = reader?._internalReader;
-      const splitTypeNow = String(irNow?.splitType || '');
-      const primaryNow = irNow?._primaryView?._iframeWindow || fallbackPrimaryWin;
-      const secondaryNow = irNow?._secondaryView?._iframeWindow;
-      const splitActive = !!(primaryNow && secondaryNow && ['vertical', 'horizontal'].includes(splitTypeNow));
-
-      // When split is just closed, focus can remain on a defunct secondary iframe.
-      // Pull focus back to a live reader pane so hjkl continues to work immediately.
-      if (!splitActive && primaryNow) {
-        this._focusReaderPdfWindow(primaryNow, state);
-      }
-    };
-
-    setTimeout(syncAndRecoverFocus, 60);
-    setTimeout(syncAndRecoverFocus, 220);
+    // Opening a split hands input to the new pane, matching the next Vim key's
+    // destination. Wait for native PDF initialization, not an arbitrary delay.
+    // Changing an existing split's orientation preserves its current focus.
+    state._readerSplitFocus = !previousSplit
+      ? { role: 'secondary', orientation, view: null, waiting: false, ready: false }
+      : previousSplit === orientation
+        ? { role: 'primary', orientation: '', view: null, waiting: false, ready: false } : null;
+    const sync = () => this._syncReaderPdfViewListeners(reader, state);
+    sync();
+    setTimeout(sync, 60);
+    setTimeout(sync, 220);
 
     this._showStatus(state, orientation === 'vertical' ? '→ split vertical' : '→ split horizontal', 900);
   },
+
+  /** Complete a split command once its target PDF is ready; later input cancels it. */
+  _syncReaderSplitFocus(reader, state) {
+    const request = state._readerSplitFocus;
+    if (!request) return;
+    const ir = reader?._internalReader;
+    if (String(ir?.splitType || '') !== request.orientation) {
+      state._readerSplitFocus = null;
+      return;
+    }
+    const cue = state._focusCue;
+    if (cue && (!cue.active || !this._readerFocusCueSelected(cue, reader))) {
+      state._readerSplitFocus = null;
+      return;
+    }
+    const view = request.role === 'secondary' ? ir?._secondaryView : ir?._primaryView;
+    if (!view) return;
+    if (request.view && request.view !== view) {
+      state._readerSplitFocus = null;
+      return;
+    }
+    request.view = view;
+    if (!request.waiting && view.initializedPromise) {
+      request.waiting = true;
+      Promise.resolve(view.initializedPromise).then(() => {
+        if (state._readerSplitFocus !== request) return;
+        request.ready = true;
+        this._syncReaderPdfViewListeners(reader, state);
+      }).catch(e => {
+        if (state._readerSplitFocus === request) state._readerSplitFocus = null;
+        Zotero.debug('[ZoteroVim] split target initialization: ' + e);
+      });
+      return;
+    }
+    if (request.waiting && !request.ready) return;
+    const win = view._iframeWindow;
+    if (!win?.document?.body) return;
+    state._readerSplitFocus = null;
+    this._focusReaderPdfWindow(win, state);
+  },
+
 
   _getActiveContextNoteEditor(win) {
     try {
@@ -911,6 +1086,7 @@ Object.assign(ZoteroVim, {
     this._clearMainContextNoteListener(winState);
 
     if (!noteWin || !winState) return;
+    this._attachTheme(noteDoc);
     const handler = (event) => this._onMainContextNoteKeyDown(event, win, winState);
     try { noteWin.addEventListener('keydown', handler, true); } catch (_) { return; }
     try { noteDoc?.addEventListener('keydown', handler, true); } catch (_) {}
@@ -1001,6 +1177,8 @@ Object.assign(ZoteroVim, {
   },
 
   _handleMainContextNoteKeyDown(event, win, winState) {
+    const help = this._shortcutHelpForWindow?.(win);
+    if (help) { this._onShortcutHelpKeyDown(event, help); return; }
     if (winState._contextNoteSearchUI) {
       this._noteSearchKeyDown(event, win, winState);
       return;
@@ -1076,6 +1254,17 @@ Object.assign(ZoteroVim, {
 
     if (mode === 'visual' || mode === 'visual-line') {
       this._handleNoteVisualKey(event, keyStr, win, winState);
+      return;
+    }
+
+    if (keyStr === ':' && !winState._contextNoteKeyBuffer
+        && !winState._contextNoteMainBuffer) {
+      this._clearMainContextNoteKeyState(winState);
+      const doc = event.target?.ownerDocument;
+      if (doc && doc === winState._contextNoteEditorDoc
+          && !event.repeat && !event.isComposing && event.keyCode !== 229) {
+        this._openShortcutHelp(winState, win, doc.defaultView, true);
+      }
       return;
     }
 
@@ -1357,24 +1546,24 @@ Object.assign(ZoteroVim, {
       style.textContent = [
         'html.zv-note-normal-mode, html.zv-note-normal-mode body,',
         'html.zv-note-normal-mode [contenteditable="true"], html.zv-note-normal-mode textarea, html.zv-note-normal-mode input {',
-        '  caret-color: rgb(96, 150, 255) !important;',
+        '  caret-color: var(--zv-theme-accent, rgb(96, 150, 255)) !important;',
         '  caret-animation: auto !important;',
         '}',
         'html.zv-note-visual-mode [contenteditable="true"],',
-        'html.zv-note-visual-mode textarea { caret-color: rgb(170, 130, 240) !important; }',
+        'html.zv-note-visual-mode textarea { caret-color: var(--zv-theme-accent, rgb(170, 130, 240)) !important; }',
         'html.zv-note-insert-mode, html.zv-note-insert-mode body,',
         'html.zv-note-insert-mode [contenteditable="true"], html.zv-note-insert-mode textarea, html.zv-note-insert-mode input {',
-        '  caret-color: rgb(255, 148, 77) !important;',
+        '  caret-color: var(--zv-theme-hint-text, rgb(255, 148, 77)) !important;',
         '  caret-animation: auto !important;',
         '}',
         '@media (prefers-color-scheme: dark) {',
         '  html.zv-note-normal-mode, html.zv-note-normal-mode body,',
         '  html.zv-note-normal-mode [contenteditable="true"], html.zv-note-normal-mode textarea, html.zv-note-normal-mode input {',
-        '    caret-color: rgb(180, 206, 255) !important;',
+        '    caret-color: var(--zv-theme-accent, rgb(180, 206, 255)) !important;',
         '  }',
         '  html.zv-note-insert-mode, html.zv-note-insert-mode body,',
         '  html.zv-note-insert-mode [contenteditable="true"], html.zv-note-insert-mode textarea, html.zv-note-insert-mode input {',
-        '    caret-color: rgb(255, 176, 118) !important;',
+        '    caret-color: var(--zv-theme-hint-text, rgb(255, 176, 118)) !important;',
         '  }',
         '}',
       ].join('\n');
@@ -1697,19 +1886,19 @@ Object.assign(ZoteroVim, {
       '}',
       '.zv-note-line-numbers > span {',
       '  position: absolute; box-sizing: border-box; text-align: right; padding-right: 4px;',
-      '  font: 12px monospace; color: var(--fill-tertiary, #777); border-radius: 3px;',
+      '  font: 12px monospace; color: var(--zv-theme-muted, var(--fill-tertiary, #777)); border-radius: 3px;',
       '}',
       '.zv-note-line-numbers > .zv-note-current-line {',
-      '  color: var(--accent-blue, #3975d5); background: var(--accent-blue10, #e5efff);',
+      '  color: var(--zv-theme-accent, var(--accent-blue, #3975d5)); background: var(--zv-theme-accent-tint, var(--accent-blue10, #e5efff));',
       '  font-weight: bold;',
       '}',
       '.zv-note-line-numbers > .zv-note-heading-line {',
       '  font-size: 9px; text-align: center; padding: 0 1px; border-radius: 2px;',
       '}',
       '@media (prefers-color-scheme: dark) {',
-      '  .zv-note-line-numbers > span { color: var(--fill-tertiary, #aaa); }',
+      '  .zv-note-line-numbers > span { color: var(--zv-theme-muted, var(--fill-tertiary, #aaa)); }',
       '  .zv-note-line-numbers > .zv-note-current-line {',
-      '    color: var(--accent-blue, #b4ceff); background: var(--accent-blue10, #263b57);',
+      '    color: var(--zv-theme-accent, var(--accent-blue, #b4ceff)); background: var(--zv-theme-accent-tint, var(--accent-blue10, #263b57));',
       '  }',
       '}',
       '@media print { .zv-note-line-numbers { display: none !important; } }',
@@ -3526,7 +3715,12 @@ Object.assign(ZoteroVim, {
     if (!viewWin) return false;
 
     try {
-      if (state) state.activePdfWin = viewWin;
+      if (state) {
+        state._readerSplitFocus = null;
+        state.activePdfWin = viewWin;
+        if (state.outlineExplorerOpen) this._setReaderOutlineExplorerFocus(state, false);
+        this._setReaderFocusCueOwner?.(state, 'pdf', viewWin);
+      }
       viewWin.focus?.();
 
       const doc = viewWin.document;
@@ -3554,6 +3748,7 @@ Object.assign(ZoteroVim, {
       const noteEditor = this._getActiveContextNoteEditor(win);
       if (noteEditor?.focus) {
         await noteEditor.focus();
+        this._focusCueContextNote?.(win);
         return true;
       }
 
@@ -3563,10 +3758,33 @@ Object.assign(ZoteroVim, {
       const doc = noteWin.document;
       const target = doc?.querySelector?.('[contenteditable="true"], .ProseMirror, .editor, .editor-core, body') || doc?.body || null;
       target?.focus?.({ preventScroll: true });
+      this._focusCueContextNote?.(win);
       return true;
     } catch (e) {
       Zotero.debug('[ZoteroVim] _focusContextNoteEditor error: ' + e);
       return false;
+    }
+  },
+
+  /** Toggle the reader's native notes pane without replacing its selected note. */
+  _toggleReaderNotesSidebar(win, winState) {
+    try {
+      const tabID = win?.Zotero_Tabs?.selectedID;
+      const reader = tabID && Zotero.Reader.getByTabID?.(tabID);
+      const pane = win?.ZoteroContextPane;
+      if (!reader || !pane?.context) return;
+
+      if (!pane.collapsed && pane.context.mode === 'notes') {
+        pane.collapsed = true;
+        void this._focusReaderContent(win);
+      } else {
+        pane.context.mode = 'notes';
+        if (pane.collapsed) pane.collapsed = false;
+        else pane.updateAddToNote?.();
+      }
+      this._syncMainContextNoteListener(win, winState);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _toggleReaderNotesSidebar error: ' + e);
     }
   },
 
@@ -3668,12 +3886,44 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  /** Native filtered navigation skips dim ancestor/context rows and honors counts. */
+  _mainNavigateFilteredCollections(win, winState, view, direction, count) {
+    if (!view._isFilterEmpty || view._isFilterEmpty()
+        || !view.focusNextMatchingRow) return false;
+    const tab = win.Zotero_Tabs?.selectedID;
+    const run = async () => {
+      if (direction === 'first') await view.focusFirstMatchingRow(true);
+      else if (direction === 'last') await view.focusLastMatchingRow();
+      else {
+        for (let i = 0; i < Math.max(1, count || 1); i++) {
+          if (win.closed || tab !== win.Zotero_Tabs?.selectedID
+              || view !== win.ZoteroPane?.collectionsView
+              || this._mainWindowState.get(win) !== winState
+              || this._mainDetectFocusedPanel(win, winState, { strict: true }) !== 'collections') break;
+          if (!await view.focusNextMatchingRow(view.selection.focused, direction < 0)) break;
+        }
+      }
+    };
+    // Selection APIs are async; queue repeats so held j/k and counts do not race.
+    winState._collectionFilterNavigation = Promise.resolve(winState._collectionFilterNavigation)
+      .then(() => {
+        if (tab === win.Zotero_Tabs?.selectedID
+            && view === win.ZoteroPane?.collectionsView
+            && this._mainWindowState.get(win) === winState
+            && this._mainDetectFocusedPanel(win, winState, { strict: true }) === 'collections') {
+          return run();
+        }
+      }).catch(error => Zotero.debug('[ZoteroVim] filtered navigation error: ' + error));
+    return true;
+  },
+
   _mainNavigate(win, winState, dir, count) {
     try {
       const zp = win.ZoteroPane;
       if (this._mainSyncFocusedPanel(win, winState) === 'collections') {
         const cv = zp.collectionsView;
         if (!cv) return;
+        if (this._mainNavigateFilteredCollections(win, winState, cv, dir, count)) return;
         const cur  = cv.selection?.focused ?? 0;
         const last = (cv.rowCount || 1) - 1;
         const next = dir === 'first' ? 0
@@ -3988,7 +4238,7 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  async _mainOpenPDF(win, winState) {
+  async _mainOpenPDF(win, winState, item = null) {
     // Mirrors Zotero's native Enter/double-click behaviour (zoteroPane.js
     // viewItems): attachments open via viewAttachment, regular items open
     // their best attachment (Zotero's getBestAttachment order — PDF matching
@@ -3996,13 +4246,15 @@ Object.assign(ZoteroVim, {
     // without any attachment fall back to the URL field / DOI in an external
     // browser.  Notes open as notes.
     try {
-      let items = win.ZoteroPane.getSelectedItems();
-      if (!items.length) {
-        this._mainEnsureItemsSelection(win.ZoteroPane?.itemsView);
-        items = win.ZoteroPane.getSelectedItems();
+      if (!item) {
+        let items = win.ZoteroPane.getSelectedItems();
+        if (!items.length) {
+          this._mainEnsureItemsSelection(win.ZoteroPane?.itemsView);
+          items = win.ZoteroPane.getSelectedItems();
+        }
+        item = items[0];
       }
-      if (!items.length) { this._mainShowStatus(win, '✗ No item selected'); return; }
-      const item = items[0];
+      if (!item) { this._mainShowStatus(win, '✗ No item selected'); return; }
 
       if (item.isAttachment()) {
         win.ZoteroPane.viewAttachment(item.id);
@@ -4153,11 +4405,17 @@ Object.assign(ZoteroVim, {
 
   _mainFocusSearch(win) {
     try {
-      const el = win.document.querySelector('#zotero-tb-search-input') ||
+      const host = win.document.getElementById('zotero-tb-search');
+      const el = host?.searchTextbox ||
+                 win.document.getElementById('zotero-tb-search-textbox') ||
+                 win.document.querySelector('#zotero-tb-search-input') ||
                  win.document.querySelector('#zotero-tb-search input') ||
                  win.document.querySelector('input[type="search"]');
-      if (el) { el.focus(); el.select(); }
-      else Zotero.debug('[ZoteroVim] _mainFocusSearch: search input not found');
+      if (el) {
+        const input = this._librarySearchInput?.(el) || el;
+        input.focus();
+        input.select?.();
+      } else Zotero.debug('[ZoteroVim] _mainFocusSearch: search input not found');
     } catch (e) {
       Zotero.debug('[ZoteroVim] _mainFocusSearch error: ' + e);
     }
@@ -4249,10 +4507,10 @@ Object.assign(ZoteroVim, {
       el.style.display = 'block';
       el.textContent = msg;
       el.style.background =
-        msg.startsWith('✓') ? 'rgba(50,150,50,0.9)'   :
-        msg.startsWith('→') ? 'rgba(60,100,180,0.9)'  :
-        msg.startsWith('▶') ? 'rgba(60,100,180,0.9)'  :
-                              'rgba(180,40,40,0.9)';
+        msg.startsWith('✓') ? 'var(--zv-theme-success-tint, rgba(50,150,50,0.9))'   :
+        msg.startsWith('→') ? 'var(--zv-theme-accent-tint, rgba(60,100,180,0.9))'  :
+        msg.startsWith('▶') ? 'var(--zv-theme-accent-tint, rgba(60,100,180,0.9))'  :
+                              'var(--zv-theme-danger-tint, rgba(180,40,40,0.9))';
       clearTimeout(winState._statusTimer);
       winState._statusTimer = setTimeout(() => { el.style.display = 'none'; }, ms);
     } catch (e) {
@@ -4321,7 +4579,46 @@ Object.assign(ZoteroVim, {
     return Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
   },
 
-  async _openFuzzyPicker(win, winState, scope) {
+  /**
+   * Rows for the older-UI collection picker. Includes collapsed descendants,
+   * library names and saved searches (native collection filtering is missing).
+   */
+  async _buildCollectionPickerItems(zh = this._isZhLocale()) {
+    const libraries = Zotero.Libraries.getAll();
+    const result = [];
+    const personalLibrary = zh ? '我的文库' : 'My Library';
+    for (const library of libraries) {
+      const libraryID = library.libraryID;
+      const name = libraryID === Zotero.Libraries.userLibraryID
+        ? personalLibrary : library.name || personalLibrary;
+      const add = (id, title, path, kind) => {
+        result.push({ id, title, path, kind,
+          searchStr: [title, path].join(' ').toLowerCase() });
+      };
+      add('L' + libraryID, name, '', zh ? '文献库' : 'Library');
+      const collections = Zotero.Collections.getByLibrary(libraryID, true);
+      const byID = new Map(collections.map(collection => [collection.id, collection]));
+      for (const collection of collections) {
+        const parents = [name];
+        const seen = new Set([collection.id]);
+        let parent = byID.get(collection.parentID);
+        while (parent && !seen.has(parent.id)) {
+          seen.add(parent.id);
+          parents.splice(1, 0, parent.name);
+          parent = byID.get(parent.parentID);
+        }
+        add('C' + collection.id, collection.name, parents.join(' / '),
+          zh ? '分类' : 'Collection');
+      }
+      const searches = await Zotero.Searches?.getAll(libraryID) || [];
+      for (const search of searches) {
+        add('S' + search.id, search.name, name, zh ? '保存的搜索' : 'Saved search');
+      }
+    }
+    return result;
+  },
+
+  async _openFuzzyPicker(win, winState, scope, choices = null) {
     if (winState.pickerOpen) return;
     if (winState.notesLayoutOpen) this._closeMainNotesLayout(win, winState);
     winState.pickerOpen  = true;
@@ -4356,35 +4653,49 @@ Object.assign(ZoteroVim, {
 
     const modal = h('div');
     modal.style.cssText =
-      'background:#1e1e2e;color:#cdd6f4;width:60vw;max-height:70vh;' +
+      'background:var(--zv-theme-surface, #1e1e2e);color:var(--zv-theme-text, #cdd6f4);width:60vw;max-height:70vh;' +
       'border-radius:8px;overflow:hidden;display:flex;flex-direction:column;' +
       'box-shadow:0 20px 60px rgba(0,0,0,0.8);font:13px/1.4 monospace;';
 
     const inputWrap = h('div');
-    inputWrap.style.cssText = 'padding:10px 12px;border-bottom:1px solid #313244;';
+    inputWrap.style.cssText = 'padding:10px 12px;border-bottom:1px solid var(--zv-theme-control, #313244);';
 
     const input = h('input');
     input.type = 'text';
-    input.placeholder = scope === 'tabs' ? 'Pick tab by hint or search tab title...' : 'Search items...';
+    const form = choices?.form;
+    const isItemPicker = scope === 'all' || scope === 'collection';
+    const zh = this._isZhLocale();
+    input.placeholder = choices ? choices.placeholder : scope === 'tabs'
+      ? 'Pick tab by hint or search tab title...'
+      : scope === 'collections' ? 'Search collections...'
+      : 'Search items...';
     input.style.cssText =
-      'width:100%;box-sizing:border-box;background:#313244;color:#cdd6f4;' +
+      'width:100%;box-sizing:border-box;background:var(--zv-theme-control, #313244);color:var(--zv-theme-text, #cdd6f4);' +
       'border:none;outline:none;border-radius:4px;padding:6px 10px;font:13px/1 monospace;';
 
     const results = h('div');
     results.style.cssText = 'overflow-y:auto;flex:1;max-height:55vh;';
     const loadingMsg = h('div');
-    loadingMsg.style.cssText = 'padding:12px;color:#6c7086';
+    loadingMsg.style.cssText = 'padding:12px;color:var(--zv-theme-muted, #6c7086)';
     loadingMsg.textContent = 'Loading…';
     results.appendChild(loadingMsg);
 
     const hintBar = h('div');
     hintBar.style.cssText =
-      'padding:4px 12px;font-size:11px;color:#6c7086;border-top:1px solid #313244;flex-shrink:0;';
-    hintBar.textContent = scope === 'tabs'
+      'padding:4px 12px;font-size:11px;color:var(--zv-theme-muted, #6c7086);border-top:1px solid var(--zv-theme-control, #313244);flex-shrink:0;';
+    hintBar.textContent = choices ? choices.hint : scope === 'tabs'
       ? 'Type hint letter (empty query) or search title  ·  Ctrl+j/k navigate  ·  Enter select  ·  Esc close'
-      : 'Ctrl+j/k navigate  ·  Enter select  ·  Ctrl+o open PDF  ·  Ctrl+y yank citation  ·  Ctrl+y ×2 yank citekey  ·  Esc close';
+      : scope === 'collections' ? 'Ctrl+j/k navigate  ·  Enter select collection  ·  Esc close'
+      : zh ? 'Ctrl+j/k 导航 · Enter 选择 · Ctrl+o 打开 · Ctrl+y 复制引文 · ' +
+        '再按 Ctrl+y 复制引用键 · Ctrl+h/l 搜索范围 · Ctrl+Shift+h/l 条目类型 · Esc 关闭'
+      : 'Ctrl+j/k navigate · Enter select · Ctrl+o open · Ctrl+y yank citation · ' +
+        'Ctrl+y×2 yank citekey · Ctrl+h/l search in · Ctrl+Shift+h/l item type · Esc close';
 
-    inputWrap.appendChild(input);
+    if (form) {
+      this._buildPickerForm(win, winState, modal, inputWrap, input, results, form, h);
+    } else {
+      inputWrap.appendChild(input);
+    }
     modal.appendChild(inputWrap);
     modal.appendChild(results);
     modal.appendChild(hintBar);
@@ -4399,10 +4710,15 @@ Object.assign(ZoteroVim, {
     winState._pickerLastKey  = null;
     winState._pickerYTimer   = null;
     winState._pickerScope    = scope;
+    winState._pickerChoices  = choices;
+    const itemSearch = isItemPicker
+      ? { zh, mode: 0, type: 0, data: null, request: 0 } : null;
+    winState._pickerItemSearch = itemSearch;
+    if (itemSearch) this._buildItemPickerControls(winState, inputWrap);
 
     // Dismiss on backdrop click
     overlay.addEventListener('mousedown', (ev) => {
-      if (ev.target === overlay) this._closeFuzzyPicker(win, winState);
+      if (ev.target === overlay) this._closeFuzzyPicker(win, winState, true);
     });
 
     const onInput = () => {
@@ -4410,7 +4726,7 @@ Object.assign(ZoteroVim, {
       this._filterAndRenderPicker(winState, input.value);
     };
 
-    input.addEventListener('input', onInput);
+    if (!form) input.addEventListener('input', onInput);
 
     // Mouse-driven selection: use mousemove on the container and only update
     // when the hovered row changes.  A per-row mouseenter would re-fire on the
@@ -4435,8 +4751,13 @@ Object.assign(ZoteroVim, {
     // user clicks the picker.
     const focusInput = () => {
       try { win.focus(); } catch (_) {}
+      if (form && form.field === undefined) {
+        try { winState._pickerCancelButton?.focus(); } catch (_) {}
+        return;
+      }
       try { input.focus({ preventScroll: true }); }
       catch (_) { try { input.focus(); } catch (_) {} }
+      if (form) { try { input.select?.(); } catch (_) {} }
     };
     const onPickerFocusIn = (ev) => {
       if (!winState.pickerOpen) return;
@@ -4457,88 +4778,112 @@ Object.assign(ZoteroVim, {
     setTimeout(focusInput, 30);
     setTimeout(focusInput, 150);
 
+    if (form) return;
+
     // ── Load items ──────────────────────────────────────────────────────────
     try {
-      if (scope === 'tabs') {
-        winState._pickerItems = this._buildTabPickerItems(win);
-      } else {
-        const libID = Zotero.Libraries.userLibraryID;
-        let items;
-        if (scope === 'collection') {
-          items = await this._collectionPickerItems(win, libID);
-        } else {
-          // onlyTopLevel=true avoids duplicates from child items; deleted=false
-          items = Array.from((await Zotero.Items.getAll(libID, true, false)) || []);
-        }
-        items = items.filter(item => !item.isAttachment());
-
-        const _stripHtml = (html) => (html || '')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&nbsp;/g, ' ')
-          .replace(/&amp;/g, '&')
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/&quot;/g, '"')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        winState._pickerItems = items.map(item => {
-          const citekey  = Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey || '';
-          const title    = item.getField('title') || '';
-          const year     = item.getField('year')  || '';
-          const creators = item.getCreators?.() || [];
-          const author   = creators.length > 0
-            ? creators.map(c => c.lastName || c.name || '').filter(Boolean).join(' ')
-            : '';
-
-          // Fallback text for items without a title (notes, annotations).
-          let extraText = '';
-          if (item.isAnnotation?.()) {
-            try { extraText = item.getField('annotationText') || ''; } catch (_) {}
-            if (!extraText) {
-              try { extraText = item.getField('annotationComment') || ''; } catch (_) {}
-            }
-          }
-          if (!extraText && item.isNote?.()) {
-            try { extraText = _stripHtml(item.getNote()); } catch (_) {}
-          }
-          if (!extraText && !title && item.getNotes) {
-            const childNoteIDs = item.getNotes();
-            for (const noteID of childNoteIDs) {
-              const noteItem = Zotero.Items.get(noteID);
-              if (!noteItem) continue;
-              if (noteItem.isAnnotation?.()) {
-                try { extraText = noteItem.getField('annotationText') || ''; } catch (_) {}
-                if (!extraText) {
-                  try { extraText = noteItem.getField('annotationComment') || ''; } catch (_) {}
-                }
-              } else if (noteItem.isNote?.()) {
-                try { extraText = _stripHtml(noteItem.getNote()); } catch (_) {}
-              }
-              if (extraText) break;
-            }
-          }
-
-          return {
-            id: item.id, citekey, title, year, author, extraText,
-            searchStr: [citekey, title, author, year, extraText].join(' ').toLowerCase(),
-          };
-        }).filter(item => item.title || item.extraText);
+      let pickerItems;
+      if (choices) {
+        pickerItems = choices.rows;
+      } else if (scope === 'tabs') {
+        pickerItems = this._buildTabPickerItems(win);
+      } else if (scope === 'collections') {
+        pickerItems = await this._buildCollectionPickerItems(zh);
+      } else if (itemSearch) {
+        itemSearch.data = await this._loadItemPickerItems(win, scope);
       }
+      if (!winState.pickerOpen || winState._pickerInput !== input) return;
+      winState._pickerItems = pickerItems || [];
     } catch (e) {
+      if (!winState.pickerOpen || winState._pickerInput !== input) return;
       Zotero.debug('[ZoteroVim] _openFuzzyPicker load error: ' + e);
       while (results.firstChild) results.removeChild(results.firstChild);
       const errEl = doc.createElementNS('http://www.w3.org/1999/xhtml', 'div');
-      errEl.style.cssText = 'padding:12px;color:#f38ba8';
-      errEl.textContent = 'Error loading items: ' + String(e).slice(0, 80);
+      errEl.style.cssText = 'padding:12px;color:var(--zv-theme-danger, #f38ba8)';
+      errEl.textContent = (zh ? '加载失败：' : 'Error loading items: ') + String(e).slice(0, 80);
       results.appendChild(errEl);
       return;
     }
 
-    this._filterAndRenderPicker(winState, '');
+    if (winState.pickerOpen && winState._pickerInput === input) {
+      this._filterAndRenderPicker(winState, input.value);
+      if (choices?.initialID) {
+        const index = winState._pickerFiltered.findIndex(row => row.id === choices.initialID);
+        if (index >= 0) {
+          winState._pickerSelected = index;
+          this._renderPickerResults(winState);
+        }
+      }
+    }
+  },
+
+  /** Build the title/field/details/buttons form used by library actions. */
+  _buildPickerForm(win, state, modal, inputWrap, input, results, form, h) {
+    const zh = this._isZhLocale();
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', form.title);
+    modal.style.width = 'min(520px, 90vw)';
+
+    const title = h('div');
+    title.style.cssText = 'font-size:15px;font-weight:bold;padding:14px 12px 0;';
+    title.textContent = form.title;
+    modal.appendChild(title);
+
+    inputWrap.style.borderBottom = 'none';
+    if (form.field !== undefined) {
+      input.value = form.initial || '';
+      input.setAttribute('aria-label', form.field);
+      inputWrap.appendChild(input);
+    } else {
+      inputWrap.hidden = true;
+    }
+    results.removeChild(results.firstChild);
+    const details = h('div');
+    details.style.cssText = 'color:var(--zv-theme-muted, #bac2de);padding:4px 12px 12px;white-space:pre-wrap;'
+      + 'overflow-wrap:anywhere;';
+    details.textContent = form.details || '';
+    if (details.textContent) results.appendChild(details);
+
+    const controls = h('div');
+    controls.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;padding:8px 12px 12px;';
+    const button = (text, color, background, run) => {
+      const el = h('button');
+      el.type = 'button';
+      el.style.cssText = 'border:0;border-radius:4px;padding:5px 10px;cursor:pointer;'
+        + 'font:inherit;color:' + color + ';background:' + background + ';';
+      el.textContent = text;
+      el.addEventListener('click', run);
+      controls.appendChild(el);
+      return el;
+    };
+    state._pickerCancelButton = button(zh ? '取消' : 'Cancel', 'var(--zv-theme-text, #cdd6f4)', 'var(--zv-theme-control, #313244)',
+      () => this._closeFuzzyPicker(win, state, true));
+    const submit = button(form.confirm, 'var(--zv-theme-surface, #1e1e2e)', form.destructive ? 'var(--zv-theme-danger, #f38ba8)' : 'var(--zv-theme-accent, #89b4fa)',
+      () => this._submitPickerForm(win, state));
+    if (form.field !== undefined) {
+      const validate = () => { submit.disabled = !input.value.trim(); };
+      validate();
+      input.addEventListener('input', validate);
+    }
+    results.appendChild(controls);
+  },
+
+  async _submitPickerForm(win, state) {
+    const form = state._pickerChoices?.form;
+    if (!form) return;
+    const value = state._pickerInput.value.trim();
+    if (form.field !== undefined && !value) return;
+    this._closeFuzzyPicker(win, state);
+    try { await form.submit(value); } catch (e) { this._libraryActionError(win, e); }
   },
 
   _filterAndRenderPicker(winState, query) {
+    if (winState._pickerItemSearch) {
+      this._filterItemPicker(winState, query);
+      return;
+    }
+
     const raw = query.toLowerCase().trim();
 
     if (!raw) {
@@ -4547,8 +4892,10 @@ Object.assign(ZoteroVim, {
       return;
     }
 
-    // Tab picker keeps the simple sequential match (tab titles only).
-    if (winState._pickerScope === 'tabs') {
+    // Tab, collection and library-choice pickers keep the simple sequential
+    // match over the row's search text (title / kind / path).
+    if (winState._pickerChoices || winState._pickerScope === 'tabs'
+        || winState._pickerScope === 'collections') {
       winState._pickerFiltered = winState._pickerItems.filter(it => {
         let idx = 0;
         for (const c of raw) {
@@ -4571,7 +4918,8 @@ Object.assign(ZoteroVim, {
     }
 
     // Rank every item by how well it matches all terms (restored from the
-    // original plugin's improved fuzzy finder).
+    // original plugin's improved fuzzy finder; item pickers now use the
+    // record-based ranker below instead).
     const scored = [];
     for (const item of winState._pickerItems) {
       const score = this._scoreItem(item, terms);
@@ -4580,6 +4928,215 @@ Object.assign(ZoteroVim, {
     scored.sort((a, b) => b.score - a.score);
     winState._pickerFiltered = scored.slice(0, 100).map(s => s.item);
     this._renderPickerResults(winState);
+  },
+
+  /** Add independent mode and type controls. Both use the same path as their shortcuts. */
+  _buildItemPickerControls(winState, container) {
+    const search = winState._pickerItemSearch;
+    const h = tag => container.ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', tag);
+    const groups = [
+      ['mode', this.ITEM_SEARCH_MODES, search.zh ? '搜索范围' : 'Search in', 'Ctrl+h/l'],
+      ['type', ITEM_PICKER_TYPES, search.zh ? '条目类型' : 'Item type', 'Ctrl+Shift+h/l'],
+    ];
+    search.buttons = {};
+    for (const [setting, choices, label, keys] of groups) {
+      const group = h('div');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      group.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;';
+      const caption = h('span');
+      caption.style.cssText = 'color:var(--zv-theme-muted, #a6adc8);font-size:11px;margin-right:4px;';
+      caption.textContent = label + ' · ' + keys;
+      group.appendChild(caption);
+      search.buttons[setting] = choices.map((choice, index) => {
+        const button = h('button');
+        button.type = 'button';
+        button.textContent = choice[search.zh ? 2 : 1];
+        button.style.cssText = 'cursor:pointer;color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-selected, #45475a);' +
+          'border-radius:4px;padding:2px 6px;font:inherit;font-size:11px;';
+        button.addEventListener('click', () => this._setItemPickerOption(winState, setting, index));
+        group.appendChild(button);
+        return button;
+      });
+      container.appendChild(group);
+      this._updateItemPickerButtons(search, setting);
+    }
+  },
+
+  _updateItemPickerButtons(search, setting) {
+    search.buttons[setting].forEach((button, index) => {
+      const active = search[setting] === index;
+      button.setAttribute('aria-pressed', String(active));
+      button.style.backgroundColor = active ? 'var(--zv-theme-selected, #45475a)' : 'transparent';
+      button.style.borderColor = active ? 'var(--zv-theme-accent, #89b4fa)' : 'var(--zv-theme-selected, #45475a)';
+    });
+  },
+
+  _setItemPickerOption(winState, setting, index) {
+    const search = winState._pickerItemSearch;
+    const input = winState._pickerInput;
+    search[setting] = index;
+    this._updateItemPickerButtons(search, setting);
+    winState._pickerSelected = 0;
+    input.focus();
+    this._filterItemPicker(winState, input.value);
+  },
+
+  /** Capture the picker scope and resolve each item's top-level parent for grouped hits. */
+  async _loadItemPickerItems(win, scope) {
+    const pane = win.ZoteroPane;
+    const collection = scope === 'collection' ? this._pickerFirstSelectedCollection(win) : null;
+    const selectedLibraryID = pane.getSelectedLibraryIDs
+      ? pane.getSelectedLibraryIDs()[0] : pane.getSelectedLibraryID?.();
+    const libraryID = collection?.libraryID ?? selectedLibraryID ?? Zotero.Libraries.userLibraryID;
+    const items = scope === 'collection'
+      ? await this._collectionPickerItems(win, libraryID)
+      : Array.from((await Zotero.Items.getAll(libraryID, false, false)) || []);
+    if (scope === 'collection') {
+      // Collections contain only their top-level items; include attachments,
+      // notes and annotations so the type controls can reach them.
+      const seen = new Set(items.map(item => item.id));
+      const add = (item) => {
+        if (!item || seen.has(item.id)) return;
+        seen.add(item.id);
+        items.push(item);
+      };
+      for (const item of items) {
+        if (item.isRegularItem()) {
+          const childIDs = (item.getAttachments?.() || []).concat(item.getNotes?.() || []);
+          if (childIDs.length) Zotero.Items.get(childIDs).forEach(add);
+        } else if (item.isAttachment?.() && item.isFileAttachment?.()) {
+          (item.getAnnotations?.() || []).forEach(add);
+        }
+      }
+    }
+
+    const itemsByID = new Map(items.filter(item => item && !item.deleted).map(item => [item.id, item]));
+    const records = new Map();
+    for (const item of itemsByID.values()) {
+      let root = item;
+      while (root?.parentID) root = itemsByID.get(root.parentID);
+      if (!root) continue; // An ancestor is outside the scope or in the trash.
+      records.set(item.id, { item, rootID: root.id,
+        type: item.isRegularItem() ? 'regular' : item.itemType,
+        dateAdded: item.dateAdded || '' });
+    }
+    const recent = [...records.values()].sort((a, b) =>
+      String(b.dateAdded).localeCompare(String(a.dateAdded)) || b.item.id - a.item.id);
+    return { libraryID, records, recent };
+  },
+
+  /** First selected collection, tolerant of Zotero 10's multi-row selections. */
+  _pickerFirstSelectedCollection(win) {
+    const cv = win?.ZoteroPane?.collectionsView;
+    try {
+      if (typeof cv?.getSelectedCollections === 'function') {
+        return (cv.getSelectedCollections() || [])[0] || null;
+      }
+      if (typeof cv?.getSelectedCollection === 'function') {
+        return cv.getSelectedCollection() || null;
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _pickerFirstSelectedCollection: ' + e);
+    }
+    return null;
+  },
+
+  _stripPickerHtml(html) {
+    return String(html || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim();
+  },
+
+  /** Build and cache the fields only when a record is needed for matching or display. */
+  _itemPickerRow(record, search) {
+    if (record.row) return record.row;
+    const { item, type, rootID } = record;
+    const rawTitle = item.getDisplayTitle?.() || item.getField?.('title')
+      || (type === 'annotation' && (item.annotationText || item.annotationComment)) || '';
+    const creators = type === 'regular' ? item.getCreators?.() || [] : [];
+    const author = creators.map(creator => creator.lastName || creator.name || '')
+      .filter(Boolean).join(' ');
+    const year = type === 'regular' ? item.getField?.('year') || '' : '';
+    const citekey = type === 'regular' ? (
+      Zotero.BetterBibTeX?.KeyManager?.get(item.id)?.citationKey
+      || (Zotero.ItemFields?.getID('citationKey') && item.getField?.('citationKey')) || ''
+    ) : '';
+    let extraText = '';
+    if (type === 'annotation') {
+      extraText = item.annotationText || item.annotationComment
+        || item.getField?.('annotationText') || item.getField?.('annotationComment') || '';
+    } else if (type === 'note') {
+      try { extraText = this._stripPickerHtml(item.getNote?.()); } catch (_) {}
+    }
+    const fields = [rawTitle, extraText, year, citekey, ...creators.flatMap(creator => [
+      creator.name, creator.lastName, [creator.firstName, creator.lastName].filter(Boolean).join(' '),
+    ])].map(value => this._pickerSearchField(value)).filter(field => field.text);
+    const typeChoice = ITEM_PICKER_TYPES.find(choice => choice[0] === type);
+    const kind = type === 'regular' ? '' : typeChoice?.[search.zh ? 2 : 1] || type;
+    const parent = rootID === item.id ? ''
+      : search.data.records.get(rootID)?.item.getDisplayTitle?.();
+    record.row = { id: item.id, source: item, type,
+      title: rawTitle || (search.zh ? '无标题' : 'Untitled'),
+      citekey, author, year, kind, parent, extraText, fields };
+    return record.row;
+  },
+
+  /** Apply the active item type and search mode. Stale native searches cannot replace rows. */
+  _filterItemPicker(winState, input) {
+    const search = winState._pickerItemSearch;
+    const data = search.data;
+    if (!data) return;
+    clearTimeout(search.timer);
+    const request = ++search.request;
+    const mode = this.ITEM_SEARCH_MODES[search.mode][0];
+    const type = ITEM_PICKER_TYPES[search.type][0];
+    const query = this._normalizePickerSearchText(input).replace(/(^| )@(?=\S)/g, '$1');
+    const terms = query.split(' ');
+    const candidates = data.recent.filter(({ item, rootID, type: itemType }) =>
+      type === 'any' || (type === 'top' ? item.id === rootID : itemType === type));
+    const show = (rows, message) => {
+      winState._pickerFiltered = rows;
+      this._renderPickerResults(winState, message);
+    };
+    const rank = (records, native = false) => records.map(record => {
+      const row = this._itemPickerRow(record, search);
+      return { row, rank: this._rankPickerMatch(row.fields, query, terms) };
+    }).filter(match => native || match.rank > 0).sort((a, b) => b.rank - a.rank)
+      .slice(0, 100).map(match => match.row);
+
+    if (!query) {
+      show(candidates.slice(0, 100).map(record => this._itemPickerRow(record, search)));
+    } else if (mode === 'titleCreatorYear') {
+      show(rank(candidates));
+    } else {
+      show([], search.zh ? '搜索中…' : 'Searching…');
+      const isCurrent = () => winState._pickerItemSearch === search && search.request === request;
+      search.timer = setTimeout(async () => {
+        try {
+          const native = new Zotero.Search();
+          native.libraryID = data.libraryID;
+          native.addCondition('quicksearch-' + mode, 'contains', input.trim());
+          const results = await native.search();
+          if (!isCurrent()) return;
+          const matches = new Set();
+          for (const id of results) {
+            const record = data.records.get(id);
+            if (record) matches.add(type === 'regular' || type === 'top' ? record.rootID : id);
+          }
+          show(rank(candidates.filter(record => matches.has(record.item.id)), true));
+        } catch (e) {
+          Zotero.debug('[ZoteroVim] _filterItemPicker search error: ' + e);
+          if (isCurrent()) show([], search.zh ? '搜索失败' : 'Search failed');
+        }
+      }, 150);
+    }
   },
 
   /**
@@ -4688,12 +5245,64 @@ Object.assign(ZoteroVim, {
     const keyLower = String(k || '').toLowerCase();
     const code = String(e.code || '');
     const maxIdx = Math.max(0, (winState._pickerFiltered.length || 1) - 1);
+    const itemSearch = winState._pickerItemSearch;
+
+    // IME composition confirmation/cancellation must reach Gecko unchanged.
+    if (e.isComposing || e.keyCode === 229) {
+      e.stopPropagation();
+      return;
+    }
+
+    // Library action forms own Enter/Tab/Escape; printable keys keep reaching
+    // the input so the user can type a name or tag.
+    const form = winState._pickerChoices?.form;
+    if (form) {
+      e.stopPropagation();
+      if (k === 'Escape') {
+        e.preventDefault();
+        this._closeFuzzyPicker(win, winState, true);
+      } else if (k === 'Enter') {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (e.target?.localName === 'button') e.target.click();
+          else this._submitPickerForm(win, winState);
+        }
+      } else if (k === 'Tab') {
+        const buttons = winState._pickerResults.querySelectorAll('button:not(:disabled)');
+        const input = winState._pickerInput;
+        const targets = form.field === undefined ? [...buttons] : [input, ...buttons];
+        const index = targets.indexOf(win.document.activeElement);
+        const next = index < 0 ? (e.shiftKey ? targets.length - 1 : 0)
+          : (index + (e.shiftKey ? -1 : 1) + targets.length) % targets.length;
+        e.preventDefault();
+        targets[next]?.focus();
+      }
+      return;
+    }
+
+    // Enter/Space on a focused mode/type button activates it, as native
+    // buttons do.  Checked before Enter so it does not select a row.
+    if (itemSearch && e.target?.localName === 'button'
+        && (k === 'Enter' || k === ' ')) {
+      e.preventDefault(); e.stopPropagation();
+      e.target.click();
+      return;
+    }
 
     if (k === 'Escape') {
       e.preventDefault(); e.stopPropagation();
       clearTimeout(winState._pickerYTimer);
       winState._pickerLastKey = null;
       this._closeFuzzyPicker(win, winState);
+      return;
+    }
+    // Per-picker extra commands (Delete, Ctrl+r, Alt+↑/↓ …).
+    const choiceCommand = winState._pickerChoices?.commands?.[this._keyString(e)];
+    if (choiceCommand) {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      if (!e.repeat) this._pickerSelectItem(win, winState, false, choiceCommand);
       return;
     }
     if (k === 'Enter') {
@@ -4703,22 +5312,10 @@ Object.assign(ZoteroVim, {
       this._pickerSelectItem(win, winState);
       return;
     }
-    // Ctrl+o = open the PDF of the selected item (items scope only — in the
-    // tab picker 'o' stays a hint letter).  A bare 'o' always types into the
-    // search box so queries containing 'o' are unaffected.  _pickerSelectItem
-    // selects the item and closes the picker; _mainOpenPDF then opens its PDF
-    // attachment.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && keyLower === 'o' && winState._pickerScope !== 'tabs') {
-      e.preventDefault(); e.stopPropagation();
-      clearTimeout(winState._pickerYTimer);
-      winState._pickerLastKey = null;
-      this._pickerSelectItem(win, winState);
-      this._mainOpenPDF(win, winState);
-      return;
-    }
+
     // Resolve the pressed letter from e.key, e.code, or a control character
     // (macOS can deliver Ctrl+letter as \n / \u000B with no usable key/code),
-    // and accept Cmd as well as Ctrl.
+    // and accept Cmd as well as Ctrl for navigation.
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
     let letter = keyLower;
     if (!/^[a-z]$/.test(letter)) {
@@ -4726,7 +5323,31 @@ Object.assign(ZoteroVim, {
       if (m) letter = m[1].toLowerCase();
     }
     if (letter.length === 1 && letter.charCodeAt(0) < 32) {
-      letter = { 10: 'j', 11: 'k', 14: 'n', 16: 'p', 8: 'h', 9: 'i', 13: 'm' }[letter.charCodeAt(0)] || letter;
+      letter = { 10: 'j', 11: 'k', 14: 'n', 16: 'p', 8: 'h', 9: 'i', 13: 'm', 25: 'y' }[letter.charCodeAt(0)] || letter;
+    }
+
+    // Ctrl+h/l cycles the search scope; Ctrl+Shift+h/l cycles the item type.
+    if (itemSearch && e.ctrlKey && !e.altKey && !e.metaKey
+        && (letter === 'h' || letter === 'l')) {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      const setting = e.shiftKey ? 'type' : 'mode';
+      const count = itemSearch.buttons[setting].length;
+      const offset = letter === 'h' ? -1 : 1;
+      this._setItemPickerOption(winState, setting, (itemSearch[setting] + offset + count) % count);
+      return;
+    }
+
+    // Ctrl+o = open the selected item directly.  The result row is passed to
+    // _mainOpenPDF so an asynchronous Zotero selection cannot race the open.
+    if (itemSearch && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey
+        && letter === 'o') {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(winState._pickerYTimer);
+      winState._pickerLastKey = null;
+      this._pickerSelectItem(win, winState, true);
+      return;
     }
     const isCtrlDown = ctrlOrMeta && (letter === 'n' || letter === 'j');
     const isCtrlUp = ctrlOrMeta && (letter === 'p' || letter === 'k');
@@ -4761,16 +5382,21 @@ Object.assign(ZoteroVim, {
         }
       }
     }
-    // Ctrl+y = yank full citation; Ctrl+y Ctrl+y = yank citekey only.
-    // A bare 'y' must type into the search box — intercepting it made any
-    // query containing 'y' (e.g. "provably") yank and close the picker.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && letter === 'y') {
-      if (winState._pickerScope === 'tabs') {
+    // Local chords (kept): Ctrl+y = yank full citation; Ctrl+y Ctrl+y = citekey.
+    // Ctrl+Shift+y is an additional immediate citekey alias.  A bare 'y' must
+    // type into the search box — intercepting it made any query containing
+    // 'y' (e.g. "provably") yank and close the picker.
+    if (e.ctrlKey && !e.metaKey && !e.altKey && letter === 'y') {
+      if (winState._pickerScope === 'tabs' || winState._pickerScope === 'collections') {
         e.stopPropagation();
         return;
       }
       e.preventDefault(); e.stopPropagation();
-      if (winState._pickerLastKey === 'y') {
+      if (e.shiftKey) {
+        clearTimeout(winState._pickerYTimer);
+        winState._pickerLastKey = null;
+        this._pickerYankCitekey(win, winState);
+      } else if (winState._pickerLastKey === 'y') {
         clearTimeout(winState._pickerYTimer);
         winState._pickerLastKey = null;
         this._pickerYankCitekey(win, winState);
@@ -4794,6 +5420,11 @@ Object.assign(ZoteroVim, {
   _pickerYankCitation(win, winState) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
+    if (item.type && item.type !== 'regular') {
+      this._mainShowStatus(win, winState._pickerItemSearch?.zh
+        ? '请选择文献以复制引文' : 'Select a reference to copy its citation');
+      return;
+    }
     const parts = [];
     if (item.citekey) parts.push('@' + item.citekey);
     if (item.title)   parts.push(item.title);
@@ -4811,7 +5442,7 @@ Object.assign(ZoteroVim, {
     this._closeFuzzyPicker(win, winState);
   },
 
-  _renderPickerResults(winState) {
+  _renderPickerResults(winState, message) {
     const container = winState._pickerResults;
     if (!container) return;
     const items    = winState._pickerFiltered || [];
@@ -4824,8 +5455,9 @@ Object.assign(ZoteroVim, {
 
     if (items.length === 0) {
       const noEl = h('div');
-      noEl.style.cssText = 'padding:12px;color:#6c7086';
-      noEl.textContent = 'No results';
+      noEl.style.cssText = 'padding:12px;color:var(--zv-theme-muted, #6c7086)';
+      const zh = winState._pickerItemSearch?.zh ?? this._isZhLocale();
+      noEl.textContent = message || (zh ? '无结果' : 'No results');
       container.appendChild(noEl);
       return;
     }
@@ -4833,25 +5465,36 @@ Object.assign(ZoteroVim, {
     const frag = doc.createDocumentFragment();
     const win  = winState._pickerWin;
     const isTabPicker = winState._pickerScope === 'tabs';
+    const isCollectionPicker = winState._pickerScope === 'collections';
+    const isItemPicker = !!winState._pickerItemSearch;
 
     items.forEach((item, i) => {
       const row = h('div');
       const isSel = i === selected;
       row.style.cssText =
         'padding:6px 12px;cursor:pointer;border-left:3px solid ' +
-        (isSel ? '#89b4fa;background:#313244;' : 'transparent;');
+        (isSel ? 'var(--zv-theme-accent, #89b4fa);background:var(--zv-theme-control, #313244);' : 'transparent;');
 
       const line1 = h('div');
       if (isTabPicker) {
         const hint = this._pickerHintForIndex(i);
         const label = h('span');
-        label.style.cssText = 'color:#89b4fa;font-weight:bold;margin-right:8px;';
+        label.style.cssText = 'color:var(--zv-theme-accent, #89b4fa);font-weight:bold;margin-right:8px;';
         label.textContent = hint ? '[' + hint + ']' : '[' + String(i + 1) + ']';
         const tabTitle = h('span');
-        tabTitle.style.cssText = 'color:#cdd6f4;';
+        tabTitle.style.cssText = 'color:var(--zv-theme-text, #cdd6f4);';
         tabTitle.textContent = item.title;
         line1.appendChild(label);
         line1.appendChild(tabTitle);
+      } else if (isCollectionPicker) {
+        const kind = h('span');
+        kind.style.cssText = 'color:var(--zv-theme-accent, #89b4fa);font-size:11px;margin-right:8px;';
+        kind.textContent = item.kind || '';
+        const titleSpan = h('span');
+        titleSpan.style.cssText = 'color:var(--zv-theme-text, #cdd6f4);';
+        titleSpan.textContent = item.title;
+        line1.appendChild(kind);
+        line1.appendChild(titleSpan);
       } else {
         // Title first (bold); note text as fallback; citekey shown only when
         // present — restored from the original plugin (no "(no citekey)" noise).
@@ -4860,32 +5503,38 @@ Object.assign(ZoteroVim, {
             ? item.extraText.slice(0, 120) + (item.extraText.length > 120 ? '…' : '')
             : '');
         const titleSpan = h('span');
-        titleSpan.style.cssText = 'color:#cdd6f4;font-weight:bold;';
+        titleSpan.style.cssText = 'color:var(--zv-theme-text, #cdd6f4);font-weight:bold;';
         titleSpan.textContent = mainText || '(empty)';
         line1.appendChild(titleSpan);
-        if (item.extraText && !item.title) {
+        if ((item.kind && !winState._pickerChoices)
+            || (item.extraText && !item.title)) {
           const badge = h('span');
           badge.style.cssText =
             'color:#a6e3a1;font-size:10px;margin-left:6px;text-transform:uppercase;';
-          badge.textContent = 'note';
+          badge.textContent = item.kind || 'note';
           line1.appendChild(badge);
         }
         if (item.citekey) {
           const cite = h('span');
-          cite.style.cssText = 'color:#89b4fa;font-size:11px;margin-left:8px;';
+          cite.style.cssText = 'color:var(--zv-theme-accent, #89b4fa);font-size:11px;margin-left:8px;';
           cite.textContent = '@' + item.citekey;
           line1.appendChild(cite);
         }
       }
 
       const meta = h('div');
-      meta.style.cssText = 'color:#6c7086;font-size:11px;margin-top:1px;padding-left:2px;';
-      meta.textContent   = isTabPicker
+      meta.style.cssText = 'color:var(--zv-theme-muted, #6c7086);font-size:11px;margin-top:1px;padding-left:2px;';
+      meta.textContent = isCollectionPicker ? item.path : isTabPicker
         ? [item.kind, item.selected ? 'selected' : ''].filter(Boolean).join(' · ')
-        : [item.author, item.year].filter(Boolean).join(', ');
+        : isItemPicker
+          ? [[item.author, item.year].filter(Boolean).join(', '), item.kind, item.parent]
+            .filter(Boolean).join(' · ')
+          : winState._pickerChoices
+            ? [item.kind, item.parent].filter(Boolean).join(' · ')
+            : [item.author, item.year].filter(Boolean).join(', ');
 
       row.appendChild(line1);
-      row.appendChild(meta);
+      if (meta.textContent) row.appendChild(meta);
       frag.appendChild(row);
 
       row.addEventListener('click', () => {
@@ -4902,21 +5551,51 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _pickerSelectItem(win, winState) {
+  async _pickerSelectItem(win, winState, open = false, command) {
     const item = (winState._pickerFiltered || [])[winState._pickerSelected];
     if (!item) return;
+    const input = winState._pickerInput;
+    const choices = winState._pickerChoices;
     try {
+      if (choices) {
+        this._closeFuzzyPicker(win, winState);
+        await (command || choices.select)(item);
+        return;
+      }
       if (winState._pickerScope === 'tabs') {
         this._mainSelectTab(win, item.id);
         Zotero.debug('[ZoteroVim] pickerSelectTab: id=' + item.id);
+      } else if (winState._pickerScope === 'collections') {
+        const tab = win.Zotero_Tabs?.selectedID;
+        const view = win.ZoteroPane.collectionsView;
+        this._closeFuzzyPicker(win, winState);
+        const active = win.document.activeElement;
+        await view.selectByID(item.id);
+        if (!win.closed && win.Zotero_Tabs?.selectedID === tab
+            && win.document.activeElement === active
+            && this._mainWindowState.get(win) === winState) {
+          this._mainFocusPanel(win, winState, 'collections');
+        }
+        return;
       } else {
-        win.ZoteroPane.selectItem(item.id);
-        Zotero.debug('[ZoteroVim] pickerSelectItem: id=' + item.id);
+        // Close first and pass the captured item: selecting in Zotero can be
+        // asynchronous and would otherwise lose the highlighted result.
+        this._closeFuzzyPicker(win, winState);
+        if (item.type === 'annotation' && item.source) {
+          await win.ZoteroPane.viewAttachment(item.source.parentID, null, false, {
+            location: { annotationID: item.source.key },
+          });
+        } else {
+          await win.ZoteroPane.selectItem(item.id);
+          if (open && !win.closed) await this._mainOpenPDF(win, winState, item.source || null);
+        }
+        return;
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _pickerSelectItem error: ' + e);
+      if (choices) this._libraryActionError?.(win, e);
     }
-    this._closeFuzzyPicker(win, winState);
+    if (winState._pickerInput === input) this._closeFuzzyPicker(win, winState);
   },
 
   _buildTabPickerItems(win) {
@@ -5005,8 +5684,9 @@ Object.assign(ZoteroVim, {
     this._closeFuzzyPicker(win, winState);
   },
 
-  _closeFuzzyPicker(win, winState) {
+  _closeFuzzyPicker(win, winState, cancel = false) {
     if (!winState || !winState.pickerOpen) return;
+    const onCancel = cancel && winState._pickerChoices?.form?.cancel;
     winState.pickerOpen = false;
     try { winState._pickerCleanup?.(); } catch (_) {}
     try {
@@ -5016,10 +5696,17 @@ Object.assign(ZoteroVim, {
     winState._pickerOverlay  = null;
     winState._pickerInput    = null;
     winState._pickerResults  = null;
+    winState._pickerItems    = [];
     winState._pickerFiltered = [];
     winState._pickerCleanup  = null;
     winState._pickerLastKey  = null;
     winState._pickerScope    = null;
+    winState._pickerChoices  = null;
+    winState._pickerCancelButton = null;
+    clearTimeout(winState._pickerYTimer);
+    winState._pickerYTimer = null;
+    clearTimeout(winState._pickerItemSearch?.timer);
+    winState._pickerItemSearch = null;
 
     // Restore focus to wherever it was before the picker opened.  The overlay
     // removal leaves focus on <body>: if the selected tab is a reader, the
@@ -5033,6 +5720,7 @@ Object.assign(ZoteroVim, {
       if (prevEl && prevEl.isConnected) prevEl.focus();
       else if (prevWin) prevWin.focus();
     } catch (_) {}
+    if (onCancel) Promise.resolve().then(onCancel).catch(e => this._libraryActionError(win, e));
   },
 
   _toggleMainNotesLayout(win, winState) {
@@ -5046,15 +5734,31 @@ Object.assign(ZoteroVim, {
   _onMainNotesKeyDown(e, win, winState) {
     if (!winState.notesLayoutOpen) return;
     const keyStr = this._keyString(e);
-    const key = String(e.key || '');
     const focusPane = winState._notesFocusPane || 'list';
+    if (keyStr === 'tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      const stops = winState._notesOverlay.querySelectorAll('[data-notes-focus], button:enabled');
+      const index = Array.from(stops).indexOf(e.target);
+      const next = index < 0 ? (e.shiftKey ? stops.length - 1 : 0)
+        : (index + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next].focus({ preventScroll: true });
+      return;
+    }
+    if (e.target?.localName === 'button' && (keyStr === 'enter' || keyStr === ' ')) return;
+    if (keyStr === 'ctrl+j' || keyStr === 'ctrl+k') {
+      e.preventDefault();
+      e.stopPropagation();
+      this._mainNotesSwitchSection(win, winState, keyStr === 'ctrl+j' ? 'all' : 'current');
+      return;
+    }
 
     if (focusPane === 'preview') {
       switch (keyStr) {
         case 'escape':
           e.preventDefault();
           e.stopPropagation();
-          this._closeMainNotesLayout(win, winState);
+          this._closeMainNotesLayout(win, winState, true);
           return;
         case 'n':
           e.preventDefault();
@@ -5076,7 +5780,6 @@ Object.assign(ZoteroVim, {
           e.preventDefault();
           e.stopPropagation();
           this._mainNotesSetFocusPane(winState, 'list');
-          this._setMainNotesLayoutStatus(winState, 'Focus list');
           return;
         case 'j':
         case 'arrowdown':
@@ -5134,7 +5837,7 @@ Object.assign(ZoteroVim, {
     if (hintKey) {
       e.preventDefault();
       e.stopPropagation();
-      this._mainNotesSelectByHint(winState, hintKey);
+      this._mainNotesSelectByHint(win, winState, hintKey);
       return;
     }
 
@@ -5142,7 +5845,7 @@ Object.assign(ZoteroVim, {
       case 'escape':
         e.preventDefault();
         e.stopPropagation();
-        this._closeMainNotesLayout(win, winState);
+        this._closeMainNotesLayout(win, winState, true);
         return;
       case 'j':
       case 'arrowdown':
@@ -5161,23 +5864,11 @@ Object.assign(ZoteroVim, {
         e.preventDefault();
         e.stopPropagation();
         this._mainNotesSetFocusPane(winState, 'list');
-        this._setMainNotesLayoutStatus(winState, 'Focus list');
         return;
       case 'ctrl+l':
         e.preventDefault();
         e.stopPropagation();
         this._mainNotesSetFocusPane(winState, 'preview');
-        this._setMainNotesLayoutStatus(winState, 'Focus preview');
-        return;
-      case 'ctrl+j':
-        e.preventDefault();
-        e.stopPropagation();
-        this._mainNotesSwitchSection(win, winState, 'all');
-        return;
-      case 'ctrl+k':
-        e.preventDefault();
-        e.stopPropagation();
-        this._mainNotesSwitchSection(win, winState, 'current');
         return;
       case 'ctrl+d':
         e.preventDefault();
@@ -5215,26 +5906,31 @@ Object.assign(ZoteroVim, {
   },
 
   async _mainNotesCreateAndOpen(win, winState, opts = null) {
+    const overlay = winState._notesOverlay;
+    if (winState._notesCreating === overlay) return;
+    winState._notesCreating = overlay;
     try {
       const usePreviousItem = !!opts?.usePreviousItem;
       const openTarget = (opts?.openTarget === 'tab') ? 'tab' : 'context';
       const createdNoteID = usePreviousItem
         ? await this._createMainPreviousChildNote(win, winState)
-        : await this._createMainCurrentChildNote(win);
+        : await this._createMainCurrentChildNote(win, winState._notesBaseItem);
       if (!createdNoteID) return;
 
       if (openTarget === 'context' && await this._openNoteInReaderContextPane(win, createdNoteID)) {
-        this._closeMainNotesLayout(win, winState);
+        if (winState._notesOverlay === overlay) this._closeMainNotesLayout(win, winState);
         this._mainShowStatus(win, '✓ new child note', 1200);
         return;
       }
 
       await this._openNoteByTarget(win, createdNoteID, { openInWindow: false });
-      this._closeMainNotesLayout(win, winState);
+      if (winState._notesOverlay === overlay) this._closeMainNotesLayout(win, winState);
       this._mainShowStatus(win, '✓ new child note', 1200);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _mainNotesCreateAndOpen error: ' + e);
       this._mainShowStatus(win, '✗ create note failed');
+    } finally {
+      if (winState._notesCreating === overlay) winState._notesCreating = null;
     }
   },
 
@@ -5255,149 +5951,212 @@ Object.assign(ZoteroVim, {
 
     const modal = h('div');
     modal.style.cssText =
-      'width:min(1100px, 92vw);height:min(760px, 88vh);background:#10141b;color:#e8edf5;' +
-      'border:1px solid #2b3442;border-radius:10px;overflow:hidden;' +
+      'width:min(1100px, 92vw);height:min(760px, 88vh);background:var(--zv-theme-surface, #23262d);color:var(--zv-theme-text, #edf0f5);' +
+      'border:1px solid var(--zv-theme-border, #49515e);border-radius:10px;overflow:hidden;' +
       'display:flex;flex-direction:column;box-shadow:0 22px 72px rgba(0,0,0,0.62);' +
-      'font:13px/1.45 monospace;';
+      'font:13px/1.45 system-ui,sans-serif;color-scheme:var(--zv-theme-scheme, dark);';
 
     const header = h('div');
     header.style.cssText =
-      'padding:10px 14px;background:#16202d;border-bottom:1px solid #2b3442;' +
+      'padding:10px 14px;background:var(--zv-theme-control, #2d323b);border-bottom:1px solid var(--zv-theme-border, #49515e);' +
       'display:flex;justify-content:space-between;align-items:center;gap:10px;';
     const title = h('div');
-    title.textContent = 'Notes Layout';
-    title.style.cssText = 'font-weight:700;letter-spacing:0.2px;';
-    const hint = h('div');
-    hint.textContent = 'j/k move  ·  Ctrl+d/u fast  ·  Ctrl+j/k section  ·  Ctrl+h/l list/preview  ·  n/N new  ·  Enter/Shift+Enter open';
-    hint.style.cssText = 'font-size:11px;color:#9db0c9;';
+    title.id = 'zv-notes-layout-title';
+    title.textContent = 'Notes';
+    title.style.cssText = 'font-size:15px;font-weight:700;';
     header.appendChild(title);
-    header.appendChild(hint);
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', title.id);
 
     const body = h('div');
-    body.style.cssText = 'display:grid;grid-template-columns:minmax(320px, 38%) 1fr;min-height:0;';
+    body.style.cssText = 'display:grid;grid-template-columns:minmax(0, 36%) minmax(0, 1fr);' +
+      'flex:1;min-height:0;';
 
-    const listPane = h('div');
-    listPane.style.cssText =
-      'display:grid;grid-template-rows:auto minmax(0,1fr) auto minmax(0,1fr);' +
-      'min-height:0;border-right:1px solid #2b3442;background:#0f141d;';
+    const listPane = h('section');
+    const previewPane = h('section');
+    const listStatus = h('div');
+    const previewStatus = h('div');
+    for (const [pane, status] of [[listPane, listStatus], [previewPane, previewStatus]]) {
+      pane.tabIndex = -1;
+      pane.setAttribute('data-notes-focus', '');
+      pane.style.cssText = 'display:flex;flex-direction:column;min-height:0;outline:none;';
+      status.style.cssText = 'padding:6px 12px;font-weight:600;';
+      pane.appendChild(status);
+    }
+    listPane.style.borderRight = '1px solid var(--zv-theme-border, #49515e)';
+    listPane.setAttribute('aria-label', 'Note list');
+    previewPane.setAttribute('aria-label', 'Note preview');
 
-    const currentWrap = h('section');
-    currentWrap.style.cssText = 'display:contents;';
-    const currentHead = h('div');
-    currentHead.textContent = 'Current item notes';
-    currentHead.style.cssText =
-      'padding:8px 12px;background:#121a25;color:#7db1ff;font-weight:700;' +
-      'border-bottom:1px solid #2b3442;';
-    const currentList = h('div');
-    currentList.style.cssText = 'overflow:auto;padding:8px 8px 10px 8px;';
+    const controls = h('div');
+    controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;padding:4px 8px;';
+    const makeButton = (label, action) => {
+      const button = h('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.style.cssText = 'font:inherit;color:inherit;background:var(--zv-theme-control, #2d323b);' +
+        'border:1px solid var(--zv-theme-border, #49515e);border-radius:4px;padding:3px 7px;' +
+        'cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      button.addEventListener('click', action);
+      return button;
+    };
+    const scopeButtons = {
+      current: makeButton('Current item', () => this._mainNotesSwitchSection(win, winState, 'current')),
+      all: makeButton('All notes', () => this._mainNotesSwitchSection(win, winState, 'all')),
+    };
+    scopeButtons.current.title = 'Current item · Ctrl+k';
+    scopeButtons.all.title = 'All notes · Ctrl+j';
+    controls.append(scopeButtons.current, scopeButtons.all);
 
-    const allWrap = h('section');
-    allWrap.style.cssText = 'display:contents;';
-    const allHead = h('div');
-    allHead.textContent = 'All notes in library';
-    allHead.style.cssText =
-      'padding:8px 12px;background:#121a25;color:#8fd4aa;font-weight:700;' +
-      'border-top:1px solid #2b3442;border-bottom:1px solid #2b3442;';
-    const allList = h('div');
-    allList.style.cssText = 'overflow:auto;padding:8px 8px 10px 8px;';
+    const list = h('div');
+    list.style.cssText = 'flex:1;min-height:0;overflow:auto;padding:4px 8px;';
+    listPane.append(controls, list);
 
-    const previewPane = h('div');
-    previewPane.style.cssText = 'overflow:auto;padding:14px 16px 16px 16px;background:#111825;';
+    const preview = h('div');
+    preview.style.cssText = 'flex:1;min-height:0;overflow:auto;padding:16px 20px;';
+    previewPane.appendChild(preview);
+    body.append(listPane, previewPane);
 
-    currentWrap.appendChild(currentHead);
-    currentWrap.appendChild(currentList);
-    allWrap.appendChild(allHead);
-    allWrap.appendChild(allList);
-    listPane.appendChild(currentWrap);
-    listPane.appendChild(allWrap);
+    const makeKey = (label) => {
+      const key = h('kbd');
+      key.style.cssText = 'font:11px/1.4 monospace;white-space:nowrap;' +
+        'padding:1px 4px;border-radius:3px;background:var(--zv-theme-recessed, #1b1e24);';
+      key.textContent = label;
+      return key;
+    };
 
-    body.appendChild(listPane);
-    body.appendChild(previewPane);
+    const createControls = h('div');
+    createControls.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;' +
+      'flex-wrap:wrap;gap:5px;';
+    createControls.setAttribute('role', 'group');
+    createControls.setAttribute('aria-label', 'New note');
+    const createLabel = h('span');
+    createLabel.textContent = 'New note';
+    createLabel.style.cssText = 'font-size:12px;color:var(--zv-theme-muted, #b3bccb);';
+    createControls.appendChild(createLabel);
 
-    modal.appendChild(header);
-    modal.appendChild(body);
+    const makeCreateControl = (label, shortcut, options) => {
+      const wrapper = h('span');
+      const button = makeButton(label, () => {
+        void this._mainNotesCreateAndOpen(win, winState, options);
+      });
+      button.style.cssText += 'display:inline-flex;align-items:center;gap:5px;font-size:12px;';
+      button.appendChild(makeKey(shortcut));
+      wrapper.appendChild(button);
+      createControls.appendChild(wrapper);
+      return { wrapper, button };
+    };
+    const createForSelected = makeCreateControl('Note’s parent', 'n', {
+      usePreviousItem: true, openTarget: 'context',
+    });
+    const createForCurrent = makeCreateControl('Current item', 'N', {
+      usePreviousItem: false, openTarget: 'tab',
+    });
+    header.appendChild(createControls);
+
+    const footer = h('div');
+    footer.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;' +
+      'padding:7px 12px;border-top:1px solid var(--zv-theme-border, #49515e);' +
+      'font-size:11px;color:var(--zv-theme-muted, #b3bccb);';
+    const addShortcut = (shortcut, label, tooltip = '') => {
+      const group = h('span');
+      group.style.cssText = 'display:inline-flex;align-items:center;gap:4px;white-space:nowrap;';
+      group.title = tooltip;
+      const key = makeKey(shortcut);
+      const description = h('span');
+      description.textContent = label;
+      group.append(key, description);
+      footer.appendChild(group);
+      return { key, description };
+    };
+    const move = addShortcut('j/k', 'Select');
+    const pane = addShortcut('Ctrl+l', 'Preview');
+    addShortcut('Ctrl+j/k', 'Switch scope', 'Ctrl+j: All notes · Ctrl+k: Current item');
+    addShortcut('Enter', 'Open', 'Open in sidebar when available, otherwise in a tab');
+    addShortcut('Shift+Enter', 'Open in tab');
+    addShortcut('Esc', 'Close');
+    const status = h('span');
+    status.setAttribute('role', 'status');
+    status.style.color = 'var(--zv-theme-accent, #a7c3ed)';
+    status.hidden = true;
+    footer.appendChild(status);
+    modal.append(header, body, footer);
     overlay.appendChild(modal);
-    root.appendChild(overlay);
 
     overlay.addEventListener('mousedown', (ev) => {
-      if (ev.target === overlay) this._closeMainNotesLayout(win, winState);
+      if (ev.target === overlay) {
+        ev.preventDefault();
+        this._closeMainNotesLayout(win, winState, true);
+      }
     });
+    listPane.addEventListener('focusin', () => this._mainNotesSetFocusPane(winState, 'list', false));
+    previewPane.addEventListener('focusin', () => this._mainNotesSetFocusPane(winState, 'preview', false));
+    previewPane.addEventListener('mousedown', () => this._mainNotesSetFocusPane(winState, 'preview'));
 
+    const focusedDoc = Services.focus?.focusedWindow?.document;
+    winState._notesReturnFocus = focusedDoc?.activeElement || doc.activeElement;
+    root.appendChild(overlay);
     winState.notesLayoutOpen = true;
     winState._notesOverlay = overlay;
-    winState._notesStatusEl = hint;
+    winState._notesStatusEl = status;
+    winState._notesShortcutLabels = { move, pane };
     winState._notesListPane = listPane;
     winState._notesPreviewPane = previewPane;
-    winState._notesFocusPane = 'list';
-    winState._notesCurrentList = currentList;
-    winState._notesAllList = allList;
-    winState._notesCurrentRows = [];
-    winState._notesAllRows = [];
+    winState._notesPaneLabels = { list: listStatus, preview: previewStatus };
+    winState._notesList = list;
+    winState._notesPreview = preview;
+    winState._notesScopeButtons = scopeButtons;
+    winState._notesCreateButtons = { selected: createForSelected, current: createForCurrent };
+    winState._notesScope = 'current';
+    winState._notesScopes = {
+      current: { rows: [], selected: 0, scrollTop: 0 },
+      all: { rows: [], selected: 0, scrollTop: 0 },
+    };
     winState._notesNavRows = [];
     winState._notesSelected = 0;
     this._clearMainNotesHintBuffer(winState, false);
     this._clearMainNotesCmdBuffer(winState, false);
+    winState._notesBaseItem = this._getMainCurrentBaseItem(win);
+    winState._notesLoading = true;
+    this._refreshMainNotesLayout(win, winState);
     this._mainNotesSetFocusPane(winState, 'list');
 
-    this._renderMainNotesSection(currentList, [{
-      title: 'Loading current item notes...',
-      text: '',
-      meta: '',
-    }], { loading: true });
-    this._renderMainNotesSection(allList, [{
-      title: 'Loading all notes...',
-      text: '',
-      meta: '',
-    }], { loading: true });
-    this._renderMainNotesPreview(winState._notesPreviewPane, null, {
-      loading: true,
-      message: 'Loading note preview...',
-    });
-
-    try { overlay.focus?.(); } catch (_) {}
-
     try {
-      const payload = await this._collectMainNotesRows(win);
-      if (!winState.notesLayoutOpen) return;
-      winState._notesCurrentRows = Array.from(payload.current || []);
-      winState._notesAllRows = Array.from(payload.all || []);
+      const payload = await this._collectMainNotesRows(win, winState._notesBaseItem);
+      if (winState._notesOverlay !== overlay) return;
+      winState._notesLoading = false;
+      winState._notesScopes.current.rows = payload.current;
+      winState._notesScopes.all.rows = payload.all;
       this._refreshMainNotesLayout(win, winState);
       if (payload.filteredMachineCount > 0) {
         this._mainShowStatus(win, '→ hidden ' + payload.filteredMachineCount + ' machine notes', 1800);
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _openMainNotesLayout error: ' + e);
-      if (!winState.notesLayoutOpen) return;
-      winState._notesCurrentRows = [];
-      winState._notesAllRows = [];
-      this._renderMainNotesSection(currentList, [], {
-        emptyMessage: 'Failed to load current item notes.',
-      });
-      this._renderMainNotesSection(allList, [], {
-        emptyMessage: 'Failed to load library notes.',
-      });
-      this._renderMainNotesPreview(winState._notesPreviewPane, null, {
-        message: 'Failed to load note preview.',
-      });
-      this._mainShowStatus(win, '✗ failed to load notes');
+      if (winState._notesOverlay !== overlay) return;
+      winState._notesLoading = false;
+      winState._notesLoadError = true;
+      this._refreshMainNotesLayout(win, winState);
     }
   },
 
   _notesLayoutHintAlphabet() {
-    return this._readerOutlineExplorerHintAlphabet();
+    // Lowercase n always creates a note in this dialog.
+    return this._readerOutlineExplorerHintAlphabet().replace('n', '');
   },
 
   _buildMainNotesHints(count) {
     const alphabet = this._notesLayoutHintAlphabet();
     const base = alphabet.length;
-    if (count <= base) return alphabet.slice(0, count).split('');
-    const hints = [];
-    for (let i = 0; i < count; i++) {
-      const first = Math.floor(i / base);
-      const second = i % base;
-      hints.push(alphabet[first] + alphabet[second]);
-    }
-    return hints;
+    const width = Math.max(1, Math.ceil(Math.log(Math.max(1, count)) / Math.log(base)));
+    return Array.from({ length: count }, (_, index) => {
+      let hint = '';
+      for (let i = 0; i < width; i++) {
+        hint = alphabet[index % base] + hint;
+        index = Math.floor(index / base);
+      }
+      return hint;
+    });
   },
 
   _mainNotesHintKey(event) {
@@ -5408,31 +6167,43 @@ Object.assign(ZoteroVim, {
 
   _setMainNotesLayoutStatus(winState, text = null) {
     if (!winState?._notesStatusEl) return;
-    winState._notesStatusEl.textContent = text ||
-      'j/k move  ·  Ctrl+d/u fast  ·  Ctrl+j/k section  ·  Ctrl+h/l list/preview  ·  n/N new  ·  Enter/Shift+Enter open';
+    const preview = winState._notesFocusPane === 'preview';
+    const { move, pane } = winState._notesShortcutLabels;
+    move.description.textContent = preview ? 'Scroll' : 'Select';
+    pane.key.textContent = preview ? 'Ctrl+h' : 'Ctrl+l';
+    pane.description.textContent = preview ? 'List' : 'Preview';
+    winState._notesStatusEl.textContent = text || '';
+    winState._notesStatusEl.hidden = !text;
   },
 
-  _mainNotesSetFocusPane(winState, pane) {
-    const focusPane = pane === 'preview' ? 'preview' : 'list';
-    winState._notesFocusPane = focusPane;
-    const listPane = winState._notesListPane;
-    const previewPane = winState._notesPreviewPane;
-    if (listPane) {
-      listPane.style.boxShadow = focusPane === 'list' ? 'inset 0 0 0 1px rgba(98,156,236,0.75)' : 'none';
+  _mainNotesSetFocusPane(winState, pane, moveFocus = true) {
+    const changed = winState._notesFocusPane !== pane;
+    winState._notesFocusPane = pane;
+    for (const [name, label] of Object.entries(winState._notesPaneLabels)) {
+      const active = name === pane;
+      label.textContent = (name === 'list' ? 'List' : 'Preview') + (active ? ' · Keyboard focus' : '');
+      label.style.color = active ? 'var(--zv-theme-accent, #a7c3ed)' : 'var(--zv-theme-muted, #b3bccb)';
+      label.style.background = active ? 'var(--zv-theme-selected, #363f50)' : '';
     }
-    if (previewPane) {
-      previewPane.style.boxShadow = focusPane === 'preview' ? 'inset 0 0 0 1px rgba(98,156,236,0.75)' : 'none';
+    if (changed) {
+      this._clearMainNotesHintBuffer(winState, false);
+      this._clearMainNotesCmdBuffer(winState, false);
+    }
+    this._setMainNotesLayoutStatus(winState);
+    if (moveFocus) {
+      const target = pane === 'list' ? winState._notesListPane : winState._notesPreviewPane;
+      target.focus({ preventScroll: true });
     }
   },
 
   _mainNotesPreviewStep(winState) {
-    const el = winState?._notesPreviewPane;
+    const el = winState?._notesPreview;
     if (!el) return 240;
     return Math.max(120, Math.floor((el.clientHeight || 480) * 0.55));
   },
 
   _mainNotesScrollPreview(winState, delta) {
-    const el = winState?._notesPreviewPane;
+    const el = winState?._notesPreview;
     if (!el || !delta) return;
     try { el.scrollBy({ top: delta, behavior: 'auto' }); } catch (_) { el.scrollTop += delta; }
   },
@@ -5452,75 +6223,81 @@ Object.assign(ZoteroVim, {
   },
 
   _refreshMainNotesLayout(win, winState) {
-    const currentRows = Array.from(winState._notesCurrentRows || []);
-    const allRows = Array.from(winState._notesAllRows || []);
-    const navRows = [];
-    for (const row of currentRows) navRows.push({ section: 'current', row });
-    for (const row of allRows) navRows.push({ section: 'all', row });
-    winState._notesNavRows = navRows;
-    if (!navRows.length) {
-      winState._notesSelected = 0;
-      this._renderMainNotesSection(winState._notesCurrentList, currentRows, {
-        emptyMessage: 'No notes under current item.',
+    const section = winState._notesScope;
+    const scope = winState._notesScopes[section];
+    const list = winState._notesList;
+    const rowsChanged = winState._notesRenderedRows !== scope.rows;
+    if (rowsChanged) {
+      winState._notesRenderedRows = scope.rows;
+      winState._notesNavRows = scope.rows;
+      const hints = this._buildMainNotesHints(scope.rows.length);
+      this._renderMainNotesSection(list, scope.rows, {
+        hints,
+        showParent: section === 'all',
+        emptyMessage: winState._notesLoading ? 'Loading notes…' :
+          (section === 'current' ? 'No notes under current item.' : 'No notes found in library.'),
+        onPick: (index) => {
+          winState._notesSelected = index;
+          this._mainNotesSetFocusPane(winState, 'list');
+          this._refreshMainNotesLayout(win, winState);
+        },
+        onOpen: () => this._mainNotesOpenSelected(win, winState),
       });
-      this._renderMainNotesSection(winState._notesAllList, allRows, {
-        emptyMessage: 'No notes found in library.',
-      });
-      this._renderMainNotesPreview(winState._notesPreviewPane, null, {
-        message: 'No note selected.',
-      });
-      return;
+      for (const [name, button] of Object.entries(winState._notesScopeButtons)) {
+        const active = name === section;
+        button.setAttribute('aria-pressed', String(active));
+        button.style.color = active ? 'var(--zv-theme-accent, #a7c3ed)' : '';
+        button.style.fontWeight = active ? '700' : '';
+        button.style.borderColor = active ? 'var(--zv-theme-accent, #a7c3ed)' : '';
+      }
+    }
+    if (winState._notesLoadError) {
+      this._renderMainNotesSection(list, [], { emptyMessage: 'Failed to load notes.' });
     }
 
-    winState._notesSelected = Math.max(0, Math.min(winState._notesSelected || 0, navRows.length - 1));
-    const hints = this._buildMainNotesHints(navRows.length);
-    const hintByID = new Map();
-    const selectedID = navRows[winState._notesSelected]?.row?.id;
-    const selectedEntry = navRows[winState._notesSelected] || null;
-
-    for (let i = 0; i < navRows.length; i++) {
-      const id = navRows[i]?.row?.id;
-      if (!id) continue;
-      hintByID.set(id, hints[i] || '');
+    const selected = scope.rows[winState._notesSelected];
+    const selectedEl = selected ? list.children[winState._notesSelected] : null;
+    const previousEl = list.querySelector('[aria-current="true"]');
+    if (previousEl && previousEl !== selectedEl) {
+      previousEl.removeAttribute('aria-current');
+      previousEl.style.background = '';
+      previousEl.style.borderLeftColor = 'transparent';
     }
+    if (selectedEl) {
+      selectedEl.setAttribute('aria-current', 'true');
+      selectedEl.style.background = 'var(--zv-theme-selected, #363f50)';
+      selectedEl.style.borderLeftColor = 'var(--zv-theme-accent, #a7c3ed)';
+      if (!rowsChanged) selectedEl.scrollIntoView({ block: 'nearest' });
+    }
+    if (rowsChanged) list.scrollTop = scope.scrollTop;
 
-    this._renderMainNotesSection(winState._notesCurrentList, currentRows, {
-      emptyMessage: 'No notes under current item.',
-      selectedID,
-      hintByID,
-      onPick: (rowID) => {
-        const idx = navRows.findIndex(entry => entry.row?.id === rowID);
-        if (idx >= 0) {
-          winState._notesSelected = idx;
-          this._refreshMainNotesLayout(win, winState);
-        }
-      },
-      onOpen: async (rowID) => {
-        const idx = navRows.findIndex(entry => entry.row?.id === rowID);
-        if (idx >= 0) winState._notesSelected = idx;
-        await this._mainNotesOpenSelected(win, winState);
-      },
-    });
-
-    this._renderMainNotesSection(winState._notesAllList, allRows, {
-      emptyMessage: 'No notes found in library.',
-      selectedID,
-      hintByID,
-      onPick: (rowID) => {
-        const idx = navRows.findIndex(entry => entry.row?.id === rowID);
-        if (idx >= 0) {
-          winState._notesSelected = idx;
-          this._refreshMainNotesLayout(win, winState);
-        }
-      },
-      onOpen: async (rowID) => {
-        const idx = navRows.findIndex(entry => entry.row?.id === rowID);
-        if (idx >= 0) winState._notesSelected = idx;
-        await this._mainNotesOpenSelected(win, winState);
-      },
-    });
-
-    this._renderMainNotesPreview(winState._notesPreviewPane, selectedEntry, null);
+    const preview = winState._notesPreview;
+    if (rowsChanged || winState._notesPreviewRow !== selected || winState._notesLoadError) {
+      winState._notesPreviewRow = selected;
+      this._renderMainNotesPreview(preview, selected, {
+        message: winState._notesLoadError ? 'Failed to load note preview.' :
+          (winState._notesLoading ? 'Loading note preview…' : 'No note selected.'),
+      });
+      preview.scrollTop = 0;
+    }
+    const currentItem = winState._notesBaseItem;
+    const currentTitle = currentItem && !currentItem.isNote?.() && !currentItem.isAttachment?.()
+      ? currentItem.getDisplayTitle?.() || currentItem.getField?.('title') || 'Current item'
+      : '';
+    const buttons = winState._notesCreateButtons;
+    for (const [{ button, wrapper }, title, location, unavailable] of [
+      [buttons.selected, selected?.parentTitle, 'sidebar when available',
+        'Select a note with a parent item to create a sibling note'],
+      [buttons.current, currentTitle, 'tab',
+        'Open a reader or select a parent item to create a child note'],
+    ]) {
+      button.disabled = !title;
+      button.style.opacity = title ? '' : '0.55';
+      button.style.cursor = title ? 'pointer' : 'default';
+      wrapper.title = title ? 'New note under ' + title + ' · Open in ' + location : unavailable;
+      button.setAttribute('aria-label', wrapper.title);
+    }
+    this._setMainNotesLayoutStatus(winState);
   },
 
   _mainNotesMoveSelection(win, winState, direction, step) {
@@ -5534,26 +6311,15 @@ Object.assign(ZoteroVim, {
   },
 
   _mainNotesSwitchSection(win, winState, section) {
-    const rows = winState._notesNavRows || [];
-    if (!rows.length) return;
-    this._clearMainNotesHintBuffer(winState, false);
-    this._clearMainNotesCmdBuffer(winState, false);
-
-    const current = rows[winState._notesSelected];
-    if (current?.section === section) return;
-
-    const targetRows = rows.filter(r => r.section === section);
-    if (!targetRows.length) return;
-
-    const sameSectionRows = rows.filter(r => r.section === (current?.section || 'current'));
-    const localIndex = Math.max(0, sameSectionRows.findIndex(r => r.row?.id === current?.row?.id));
-    const target = targetRows[Math.min(localIndex, targetRows.length - 1)];
-    const nextIndex = rows.findIndex(r => r.row?.id === target.row?.id);
-    if (nextIndex >= 0) {
-      winState._notesSelected = nextIndex;
-      this._mainNotesSetFocusPane(winState, 'list');
+    const scope = winState._notesScopes[winState._notesScope];
+    if (winState._notesScope !== section) {
+      scope.selected = winState._notesSelected;
+      scope.scrollTop = winState._notesList.scrollTop;
+      winState._notesScope = section;
+      winState._notesSelected = winState._notesScopes[section].selected;
       this._refreshMainNotesLayout(win, winState);
     }
+    this._mainNotesSetFocusPane(winState, 'list');
   },
 
   _mainNotesFastStep(winState) {
@@ -5561,7 +6327,7 @@ Object.assign(ZoteroVim, {
     return Math.max(5, Math.floor(total / 10) || 10);
   },
 
-  _mainNotesSelectByHint(winState, key) {
+  _mainNotesSelectByHint(win, winState, key) {
     const rows = winState._notesNavRows || [];
     if (!rows.length) return;
 
@@ -5574,6 +6340,7 @@ Object.assign(ZoteroVim, {
     if (!matches.length) {
       this._clearMainNotesHintBuffer(winState, false);
       this._setMainNotesLayoutStatus(winState, 'Hint not found');
+      winState._notesHintTimer = setTimeout(() => this._clearMainNotesHintBuffer(winState), 1200);
       return;
     }
 
@@ -5585,7 +6352,7 @@ Object.assign(ZoteroVim, {
     if (exact) {
       winState._notesSelected = exact.idx;
       this._clearMainNotesHintBuffer(winState, false);
-      this._setMainNotesLayoutStatus(winState, 'Selected ' + exact.hint + '  ·  Enter open');
+      this._refreshMainNotesLayout(win, winState);
     } else {
       this._setMainNotesLayoutStatus(winState, 'Hint: ' + buffer);
     }
@@ -5594,7 +6361,7 @@ Object.assign(ZoteroVim, {
   async _mainNotesOpenSelected(win, winState, opts = null) {
     const rows = winState._notesNavRows || [];
     if (!rows.length) return;
-    const selected = rows[winState._notesSelected]?.row;
+    const selected = rows[winState._notesSelected];
     const noteID = selected?.id;
     if (!noteID) return;
     const openTarget = (opts?.openTarget === 'tab') ? 'tab' : 'context';
@@ -5630,16 +6397,17 @@ Object.assign(ZoteroVim, {
   },
 
   _getMainCurrentBaseItem(win) {
-    const selected = Array.from(win?.ZoteroPane?.getSelectedItems?.() || []);
-    let currentBaseItem = selected[0] || null;
+    const tabID = win?.Zotero_Tabs?.selectedID;
+    const reader = tabID ? Zotero.Reader?.getByTabID?.(tabID) : null;
+    const selected = win?.ZoteroPane?.getSelectedItems?.() || [];
+    let currentBaseItem = (reader?.itemID && Zotero.Items.get(reader.itemID)) || selected[0];
     if (currentBaseItem?.isAttachment?.() && currentBaseItem.parentItemID) {
       currentBaseItem = Zotero.Items.get(currentBaseItem.parentItemID) || currentBaseItem;
     }
     return currentBaseItem || null;
   },
 
-  async _createMainCurrentChildNote(win) {
-    const currentBaseItem = this._getMainCurrentBaseItem(win);
+  async _createMainCurrentChildNote(win, currentBaseItem) {
     if (!currentBaseItem) {
       this._mainShowStatus(win, '✗ no current item selected');
       return null;
@@ -5672,19 +6440,24 @@ Object.assign(ZoteroVim, {
   _getMainNotesSelectedBaseItem(winState) {
     try {
       const rows = winState?._notesNavRows || [];
-      const selected = rows[winState?._notesSelected]?.row;
+      const selected = rows[winState?._notesSelected];
       const noteID = selected?.id;
       if (!noteID) return null;
       const note = Zotero.Items.get(noteID);
       if (!note?.isNote?.()) return null;
-      let baseItem = note.parentID ? Zotero.Items.get(note.parentID) : null;
-      if (baseItem?.isAttachment?.() && baseItem.parentItemID) {
-        baseItem = Zotero.Items.get(baseItem.parentItemID) || baseItem;
-      }
-      return baseItem || null;
+      return this._getMainNotesParentItem(note);
     } catch (_) {
       return null;
     }
+  },
+
+  /** Resolve the parent used for the note's source label and sibling creation. */
+  _getMainNotesParentItem(note) {
+    let item = note.parentID ? Zotero.Items.get(note.parentID) : null;
+    if (item?.isAttachment?.() && item.parentItemID) {
+      item = Zotero.Items.get(item.parentItemID) || item;
+    }
+    return item && !item.isNote?.() && !item.isAttachment?.() ? item : null;
   },
 
   async _createMainPreviousChildNote(win, winState) {
@@ -5713,8 +6486,8 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  async _collectMainNotesRows(win) {
-    const rowsFromNotes = (notes, label = '', opts = null) => {
+  async _collectMainNotesRows(win, currentBaseItem) {
+    const rowsFromNotes = (notes, opts = null) => {
       const out = [];
       let filteredMachineCount = 0;
       for (const note of notes) {
@@ -5727,18 +6500,19 @@ Object.assign(ZoteroVim, {
           filteredMachineCount++;
           continue;
         }
+        const parent = this._getMainNotesParentItem(note);
+        const parentTitle = parent && (parent.getDisplayTitle?.() || parent.getField?.('title') || 'Untitled item');
         out.push({
           id: note.id,
+          parentTitle,
           title,
           text: noteText || '(empty)',
-          meta: label || (tags.length ? ('tags: ' + tags.slice(0, 4).join(', ')) : ''),
+          meta: parentTitle || (tags.length ? ('tags: ' + tags.slice(0, 4).join(', ')) : ''),
           dateModified: String(note.dateModified || ''),
         });
       }
       return { rows: out, filteredMachineCount };
     };
-
-    const currentBaseItem = this._getMainCurrentBaseItem(win);
 
     let currentNotes = [];
     if (currentBaseItem?.isNote?.()) {
@@ -5749,10 +6523,7 @@ Object.assign(ZoteroVim, {
         .filter(Boolean);
     }
 
-    const currentLabel = currentBaseItem
-      ? ((currentBaseItem.getDisplayTitle?.() || currentBaseItem.getField?.('title') || '').trim() || 'Current item')
-      : '';
-    const currentRows = rowsFromNotes(currentNotes, currentLabel ? ('from: ' + currentLabel) : '').rows;
+    const currentRows = rowsFromNotes(currentNotes).rows;
 
     const libID = Zotero.Libraries.userLibraryID;
     await Zotero.Schema.schemaUpdatePromise;
@@ -5761,7 +6532,7 @@ Object.assign(ZoteroVim, {
     s.addCondition('itemType', 'is', 'note');
     const noteIDs = await s.search();
     const allNotes = Zotero.Items.get(noteIDs).filter(item => item?.isNote?.() && !item.deleted);
-    const allNoteRows = rowsFromNotes(allNotes, '', { hideMachineRecords: true });
+    const allNoteRows = rowsFromNotes(allNotes, { hideMachineRecords: true });
     const allRows = allNoteRows.rows
       .sort((a, b) => (Date.parse(b.dateModified) || 0) - (Date.parse(a.dateModified) || 0))
       .slice(0, 400);
@@ -5908,67 +6679,53 @@ Object.assign(ZoteroVim, {
     const H = 'http://www.w3.org/1999/xhtml';
     const h = (tag) => doc.createElementNS(H, tag);
 
-    if (opts?.loading) {
-      const loading = h('div');
-      loading.style.cssText = 'padding:10px;color:#93a6bd;';
-      loading.textContent = rows?.[0]?.title || 'Loading...';
-      container.appendChild(loading);
-      return;
-    }
-
     if (!rows?.length) {
       const empty = h('div');
-      empty.style.cssText = 'padding:10px;color:#93a6bd;';
+      empty.style.cssText = 'padding:10px;color:var(--zv-theme-muted, #b3bccb);';
       empty.textContent = opts?.emptyMessage || 'No notes.';
       container.appendChild(empty);
       return;
     }
 
     const frag = doc.createDocumentFragment();
-    for (const row of rows) {
-      const card = h('article');
-      const isSelected = opts?.selectedID && row.id === opts.selectedID;
-      const hint = opts?.hintByID?.get?.(row.id) || '';
-      card.style.cssText =
-        'border:1px solid ' + (isSelected ? '#5f93da' : '#293240') + ';' +
-        'background:' + (isSelected ? '#152236' : '#0f151f') + ';border-radius:6px;' +
-        'padding:6px 8px;margin:0 0 6px 0;';
-      card.tabIndex = -1;
-      card.dataset.noteId = String(row.id || '');
+    rows.forEach((row, index) => {
+      const item = h('div');
+      item.style.cssText = 'display:flex;align-items:baseline;gap:8px;cursor:pointer;' +
+        'padding:5px 7px;border-left:2px solid transparent;border-radius:3px;';
 
-      const t = h('div');
-      t.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:700;color:#d7e5f8;';
+      const hint = opts?.hints?.[index];
       if (hint) {
-        const badge = h('span');
-        badge.style.cssText =
-          'display:inline-block;min-width:20px;padding:0 5px;border-radius:4px;' +
-          'border:1px solid #43617f;color:#9ec5ff;font-size:11px;line-height:1.6;text-align:center;';
-        badge.textContent = hint;
-        t.appendChild(badge);
+        const code = h('kbd');
+        code.style.cssText = 'min-width:2ch;color:var(--zv-theme-muted, #b3bccb);font-size:11px;';
+        code.textContent = hint;
+        item.appendChild(code);
       }
-      const titleText = h('span');
-      titleText.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-      titleText.textContent = row.title || 'Untitled note';
-      t.appendChild(titleText);
 
-      card.appendChild(t);
-      card.addEventListener('click', () => {
-        if (typeof opts?.onPick === 'function') opts.onPick(row.id);
-      });
-      card.addEventListener('dblclick', () => {
-        if (typeof opts?.onOpen === 'function') void opts.onOpen(row.id);
-      });
-      frag.appendChild(card);
-    }
+      const text = h('div');
+      text.style.minWidth = '0';
+      const title = h('div');
+      title.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      title.textContent = row.title || 'Untitled note';
+      item.title = title.textContent;
+      text.appendChild(title);
+      if (opts?.showParent) {
+        const parent = h('div');
+        parent.style.cssText = title.style.cssText +
+          'font-size:11px;color:var(--zv-theme-muted, #b3bccb);';
+        parent.textContent = row.parentTitle || 'Standalone note';
+        item.title += '\n' + parent.textContent;
+        text.appendChild(parent);
+      }
+
+      item.appendChild(text);
+      item.addEventListener('click', () => opts?.onPick?.(index));
+      item.addEventListener('dblclick', () => void opts?.onOpen?.());
+      frag.appendChild(item);
+    });
     container.appendChild(frag);
-
-    if (opts?.selectedID) {
-      const selectedEl = container.querySelector('article[data-note-id="' + opts.selectedID + '"]');
-      selectedEl?.scrollIntoView?.({ block: 'nearest' });
-    }
   },
 
-  _renderMainNotesPreview(container, selectedEntry, opts = null) {
+  _renderMainNotesPreview(container, row, opts = null) {
     if (!container) return;
     while (container.firstChild) container.removeChild(container.firstChild);
 
@@ -5976,50 +6733,36 @@ Object.assign(ZoteroVim, {
     const H = 'http://www.w3.org/1999/xhtml';
     const h = (tag) => doc.createElementNS(H, tag);
 
-    if (opts?.loading) {
-      const loading = h('div');
-      loading.style.cssText = 'padding:12px;color:#93a6bd;';
-      loading.textContent = opts.message || 'Loading preview...';
-      container.appendChild(loading);
-      return;
-    }
-
-    const row = selectedEntry?.row || null;
     if (!row) {
       const empty = h('div');
-      empty.style.cssText = 'padding:12px;color:#93a6bd;';
+      empty.style.cssText = 'padding:12px;color:var(--zv-theme-muted, #b3bccb);';
       empty.textContent = opts?.message || 'No note selected.';
       container.appendChild(empty);
       return;
     }
 
-    const section = h('div');
-    section.style.cssText =
-      'display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;' +
-      'border:1px solid #314860;color:#9ec5ff;background:#121f2f;margin-bottom:10px;';
-    section.textContent = selectedEntry.section === 'current' ? 'Current item note' : 'All notes';
-
     const title = h('h3');
-    title.style.cssText = 'margin:0 0 8px 0;font-size:18px;line-height:1.35;color:#e8edf5;';
+    title.style.cssText = 'margin:0 0 8px 0;font-size:18px;line-height:1.35;color:var(--zv-theme-text, #edf0f5);';
     title.textContent = row.title || 'Untitled note';
 
     const meta = h('div');
-    meta.style.cssText = 'font-size:12px;color:#8ea4bf;margin-bottom:12px;';
+    meta.style.cssText = 'font-size:12px;color:var(--zv-theme-muted, #b3bccb);margin-bottom:12px;';
     meta.textContent = row.meta || '';
 
     const body = h('div');
-    body.style.cssText =
-      'white-space:pre-wrap;color:#c8d6e8;line-height:1.6;background:#0f151f;' +
-      'border:1px solid #293240;border-radius:8px;padding:12px 14px;min-height:120px;';
-    body.textContent = row.text || '(empty)';
+    body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;';
+    const noteText = row.text || '(empty)';
+    const firstLine = noteText.split('\n', 1)[0].trim();
+    body.textContent = firstLine === row.title && noteText.includes('\n')
+      ? noteText.slice(noteText.indexOf('\n') + 1).trimStart()
+      : noteText;
 
-    container.appendChild(section);
     container.appendChild(title);
     if (meta.textContent) container.appendChild(meta);
     container.appendChild(body);
   },
 
-  _closeMainNotesLayout(win, winState) {
+  _closeMainNotesLayout(win, winState, restoreFocus = false) {
     if (!winState?.notesLayoutOpen) return;
     winState.notesLayoutOpen = false;
     this._clearMainNotesHintBuffer(winState, false);
@@ -6030,14 +6773,27 @@ Object.assign(ZoteroVim, {
     } catch (_) {}
     winState._notesOverlay = null;
     winState._notesStatusEl = null;
+    winState._notesShortcutLabels = null;
     winState._notesListPane = null;
     winState._notesPreviewPane = null;
     winState._notesFocusPane = 'list';
-    winState._notesCurrentList = null;
-    winState._notesAllList = null;
-    winState._notesCurrentRows = [];
-    winState._notesAllRows = [];
+    winState._notesList = null;
+    winState._notesPreview = null;
+    winState._notesScopes = null;
+    winState._notesPaneLabels = null;
+    winState._notesScopeButtons = null;
+    winState._notesCreateButtons = null;
+    winState._notesRenderedRows = null;
+    winState._notesPreviewRow = null;
+    winState._notesBaseItem = null;
+    winState._notesLoading = false;
+    winState._notesLoadError = false;
     winState._notesNavRows = [];
     winState._notesSelected = 0;
+    const returnFocus = winState._notesReturnFocus;
+    winState._notesReturnFocus = null;
+    if (restoreFocus && returnFocus?.isConnected) {
+      try { returnFocus.focus({ preventScroll: true }); } catch (_) {}
+    }
   },
 });

@@ -66,10 +66,10 @@ function check(label, fn) { fn(); passed++; console.log('  ok  ' + label); }
 
 check('Space+s fits native odd spreads and restores zoom/scroll at the current page', () => {
   const f = fixture();
-  assert.equal(z.getBindings()['normal: p'], undefined);
+  assert.equal(z.getBindings()['normal: p'], 'openSettings');
   assert.equal(z.getBindings()['normal: P'], undefined);
   f.state.keyBuffer = ' ';
-  assert.equal(z._readerConsumesKey(f.state, 'p'), false);
+  assert.equal(z._readerConsumesKey(f.state, 'p'), true);
   assert.equal(z._readerConsumesKey(f.state, 'P'), false);
   f.state.keyBuffer = '';
   chord(f, 's');

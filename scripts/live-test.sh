@@ -24,6 +24,7 @@ user_pref("extensions.zotero.useDataDir", true);
 user_pref("extensions.zotero.automaticScraperUpdates", false);
 user_pref("extensions.update.enabled", false);
 user_pref("extensions.zoteroOpenOfficeIntegration.skipInstallation", true);
+user_pref("extensions.zotero-vim@zotero-vim.reader.jumplist", true);
 EOF
 # skipInstallation: a fresh profile otherwise runs unopkg, which reinstalls Zotero's
 # add-in into the user's real LibreOffice profile (jaehho/zotero#21).

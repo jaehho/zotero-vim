@@ -1,5 +1,6 @@
 /* global Zotero, Components, Services, document, window, MutationObserver, dump,
-  ZV_I18N_CURRENT_LANG, ZV_I18N_APPLY, ZV_I18N_STR, ZV_I18N_ACTION */
+  ZV_THEME, ZV_SETTINGS_PANE, ZV_SETTINGS_SELECT,
+  ZV_I18N_CURRENT_LANG, ZV_I18N_RESOLVE, ZV_I18N_APPLY, ZV_I18N_STR, ZV_I18N_ACTION */
 "use strict";
 
 // ── Pref helpers ─────────────────────────────────────────────────────────────
@@ -60,6 +61,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:ctrl+o":  "navigateBack",
   "normal:ctrl+i":  "navigateForward",
   "normal:/":       "openSearch",
+  "normal::":       "openCommandPalette",
   "normal:*":       "searchWordForward",
   "normal:#":       "searchWordBackward",
   "normal:n":       "findNext",
@@ -68,6 +70,16 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:.":       "repeatLastChange",
   "normal:[":       "prevAnnotation",
   "normal:]":       "nextAnnotation",
+  "normal:[a":      "prevAnnotation",
+  "normal:]a":      "nextAnnotation",
+  "normal:[f":      "prevFigure",
+  "normal:]f":      "nextFigure",
+  "normal:[t":      "prevTable",
+  "normal:]t":      "nextTable",
+  "normal:[s":      "prevHeading",
+  "normal:]s":      "nextHeading",
+  "normal:[m":      "prevBookmark",
+  "normal:]m":      "nextBookmark",
   "normal:enter":   "editAnnotation",
   "normal:return":  "editAnnotation",
   "normal:dd":      "deleteAnnotation",
@@ -92,7 +104,8 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:Za":      "filterClear",
   "normal:v":       "enterVisual",
   "normal:c":       "enterCursor",
-  "normal:V":       "enterCursor",
+  "normal:V":       "flashVisual",
+  "normal:C":       "flashCursor",
   "normal:i":       "enterInsert",
   "normal:J":       "mainPrevTab",
   "normal:K":       "mainNextTab",
@@ -102,19 +115,43 @@ const ZV_DEFAULT_BINDINGS = {
   "normal:ctrl+l":  "focusReaderSplitRight",
   "normal:escape":  "clearSearch",
   // Normal mode — space-chord bindings (delegate to main window)
+  "normal: p":   "openSettings",
   "normal: e":   "toggleReaderSidebarOutline",
   "normal: -":   "toggleReaderSplitHorizontal",
   "normal: |":   "toggleReaderSplitVertical",
   "normal: s":   "toggleReaderSpread",
   "normal: S":   "toggleReaderSpreadParity",
+  "normal: rt":  "openReaderThemePicker",
+  "normal: rn":  "toggleReaderNotesSidebar",
   "normal: bj":  "mainTabPick",
   "normal: ff":  "mainFuzzyAll",
   "normal: fb":  "mainFuzzyCollection",
+  "normal: fg":  "readerCaptionPick",
+  "normal: fh":  "readerOutlinePick",
   "normal: n":   "mainNotesLayout",
   "normal: yy":  "mainYankCitekey",
   "normal: o":   "mainOpenPDF",
   "normal: q":   "mainClosePDF",
   "normal: m":   "toggleMarksExplorer",
+  "normal: ay":  "highlightYellow",
+  "normal: aY":  "underlineYellow",
+  "normal: ar":  "highlightRed",
+  "normal: aR":  "underlineRed",
+  "normal: ag":  "highlightGreen",
+  "normal: aG":  "underlineGreen",
+  "normal: ab":  "highlightBlue",
+  "normal: aB":  "underlineBlue",
+  "normal: ap":  "highlightPurple",
+  "normal: aP":  "underlinePurple",
+  "normal: am":  "highlightMagenta",
+  "normal: aM":  "underlineMagenta",
+  "normal: ao":  "highlightOrange",
+  "normal: aO":  "underlineOrange",
+  "normal: as":  "highlightGray",
+  "normal: aS":  "underlineGray",
+  "normal: ah":  "restyleHighlight",
+  "normal: au":  "restyleUnderline",
+  "normal: at":  "recolorBlack",
   "visual:j":       "extendDown",
   "visual:k":       "extendUp",
   "visual:h":       "extendLeft",
@@ -137,13 +174,31 @@ const ZV_DEFAULT_BINDINGS = {
   "visual:zg":      "highlightGreen",
   "visual:zl":      "highlightBlue",
   "visual:zp":      "highlightPurple",
+  "visual:ay":      "highlightYellow",
+  "visual:aY":      "underlineYellow",
+  "visual:ar":      "highlightRed",
+  "visual:aR":      "underlineRed",
+  "visual:ag":      "highlightGreen",
+  "visual:aG":      "underlineGreen",
+  "visual:ab":      "highlightBlue",
+  "visual:aB":      "underlineBlue",
+  "visual:ap":      "highlightPurple",
+  "visual:aP":      "underlinePurple",
+  "visual:am":      "highlightMagenta",
+  "visual:aM":      "underlineMagenta",
+  "visual:ao":      "highlightOrange",
+  "visual:aO":      "underlineOrange",
+  "visual:as":      "highlightGray",
+  "visual:aS":      "underlineGray",
   "visual:za":      "addNote",
   "visual:i":       "addNote",
   "visual:y":       "copySelection",
   "visual:yy":      "yankParagraph",
+  "visual:t":       "translateSelection",
   "visual:#":       "searchSelection",
   "visual:o":       "swapVisualEnds",
   "visual:.":       "repeatLastChange",
+  "visual:V":       "flashVisual",
   "visual:v":       "exitMode",
   "visual:escape":  "exitMode",
   "cursor:j":       "cursorDown",
@@ -162,24 +217,41 @@ const ZV_DEFAULT_BINDINGS = {
   "cursor:T":       "cursorTillBackward",
   "cursor:*":       "searchWordForward",
   "cursor:#":       "searchWordBackward",
+  "cursor:C":       "flashCursor",
   "cursor:v":       "cursorToVisual",
   "cursor:escape":  "exitMode",
   "insert:escape":  "exitMode",
   // Reader — <leader><space> fuzzy Table of Contents picker (original plugin)
   "normal:  ":      "fuzzyTOC",
+  "normal: /":      "showShortcutHelp",
+  "normal: ?":      "showShortcutHelp",
   // Main window — <space> chords
   // The space key generates ' ' so the key part starts with a space character.
   // Displayed as <space>xx in the UI to avoid confusion.
   "main:  ":    "mainFuzzyAll",
   "main: ff":   "mainFuzzyAll",
   "main: fb":   "mainFuzzyCollection",
+  "main:s":     "mainToggleWorkset",
+  "main: ss":   "mainShowWorkset",
+  "main: sc":   "mainClearWorkset",
+  "main: bc":   "mainCreateReadingGroup",
+  "main: ba":   "mainAppendReadingGroup",
+  "main: bl":   "mainShowReadingGroups",
+  "main: ta":   "mainAddWorksetTag",
+  "main: tr":   "mainRemoveWorksetTag",
+  "main: ca":   "mainAddWorksetToCollection",
   "main: bj":   "mainTabPick",
   "main: n":    "mainNotesLayout",
+  "main: rn":   "toggleReaderNotesSidebar",
   "main: e":    "mainFocusTree",
   "main: yy":   "mainYankCitekey",
   "main: o":    "mainOpenPDF",
   "main: q":    "mainClosePDF",
+  "main: p":    "openSettings",
   "main: /":    "mainFocusSearch",
+  "main: ?":    "showShortcutHelp",
+  "main::":     "openCommandPalette",
+  "main:/":     "mainSearch",
   "main: wh":   "mainFocusLeft",
   "main: wl":   "mainFocusRight",
   "main: ww":   "mainFocusItems",
@@ -237,17 +309,28 @@ const ZV_ACTION_LABELS = {
   zoomReset:               "Zoom reset to 100% (z0)",
   openSearch:              "Open find bar",
   fuzzyTOC:                "Reader: fuzzy Table-of-Contents picker (<leader><space>)",
+  readerCaptionPick:       "Reader: search figure and table captions (<leader>fg)",
   findNext:                "Jump to next search match (n)",
   findPrevious:            "Jump to previous search match (N)",
   followLink:              "Follow a PDF hyperlink — show hints (f)",
   searchWordForward:       "Search word under cursor forward (*)",
   searchWordBackward:      "Search word under cursor backward (#)",
   repeatLastChange:        "Repeat last annotation change (.)",
-  prevAnnotation:          "Jump to previous annotation",
-  nextAnnotation:          "Jump to next annotation",
+  prevAnnotation:          "Jump to previous annotation ([, [a)",
+  nextAnnotation:          "Jump to next annotation (], ]a)",
+  prevFigure:              "Jump to previous figure caption ([f)",
+  nextFigure:              "Jump to next figure caption (]f)",
+  prevTable:               "Jump to previous table caption ([t)",
+  nextTable:               "Jump to next table caption (]t)",
+  prevHeading:             "Jump to previous PDF heading ([s)",
+  nextHeading:             "Jump to next PDF heading (]s)",
+  prevBookmark:            "Jump to previous saved mark ([m)",
+  nextBookmark:            "Jump to next saved mark (]m)",
   clearSearch:             "Clear / close search",
   enterVisual:             "Enter Visual mode",
   enterCursor:             "Enter Cursor mode (c)",
+  flashCursor:             "Flash: locate visible text in Cursor mode (C)",
+  flashVisual:             "Flash: select visible text in Visual mode (V)",
   enterInsert:             "Enter Insert mode (focuses annotation comment if selected)",
   exitMode:                "Exit to Normal mode",
   extendDown:              "Extend selection — down (line)",
@@ -288,8 +371,23 @@ const ZV_ACTION_LABELS = {
   highlightGreen:          "Highlight — Green",
   highlightBlue:           "Highlight — Blue",
   highlightPurple:         "Highlight — Purple",
+  highlightMagenta:        "Highlight — Magenta",
+  highlightOrange:         "Highlight — Orange",
+  highlightGray:           "Highlight — Gray",
+  underlineYellow:         "Underline — Yellow",
+  underlineRed:            "Underline — Red",
+  underlineGreen:          "Underline — Green",
+  underlineBlue:           "Underline — Blue",
+  underlinePurple:         "Underline — Purple",
+  underlineMagenta:        "Underline — Magenta",
+  underlineOrange:         "Underline — Orange",
+  underlineGray:           "Underline — Gray",
+  restyleHighlight:        "Convert selected annotation to a highlight (<leader>ah)",
+  restyleUnderline:        "Convert selected annotation to an underline (<leader>au)",
+  recolorBlack:            "Recolour a text annotation black (<leader>at)",
   addNote:                 "Add note / comment",
   copySelection:           "Copy selection to clipboard",
+  translateSelection:      "Translate selection with Translate for Zotero (t)",
   searchSelection:         "Open find bar and search for selection (#)",
   swapVisualEnds:          "Swap selection anchor/focus — jump to other end (o)",
   editAnnotation:          "Open annotation comment for editing (after [ / ])",
@@ -312,6 +410,7 @@ const ZV_ACTION_LABELS = {
   mainFuzzyAll:        "Main window: fuzzy picker — all items (<space>ff)",
   mainFuzzyCollection: "Main window: fuzzy picker — current collection (<space>fb)",
   mainNotesLayout:     "Main window: open notes layout (<space>n)",
+  toggleReaderNotesSidebar: "Reader: toggle notes sidebar (<space>rn)",
   mainFocusTree:       "Main window: focus collection tree (<space>e)",
   mainFocusLeft:       "Main window: focus collection tree (<space>wh)",
   mainFocusRight:      "Main window: focus detail pane (<space>wl)",
@@ -320,6 +419,7 @@ const ZV_ACTION_LABELS = {
   mainOpenPDF:         "Main window: open PDF of selected item (<space>o)",
   mainClosePDF:        "Main window: close active PDF tab (<space>q)",
   mainFocusSearch:     "Main window: focus search bar (<space>/)",
+  mainSearch:          "Library: filter collections / search items in the focused pane (/)",
   mainNavDown:         "Main window: navigate down (j)",
   mainNavUp:           "Main window: navigate up (k)",
   mainNavFirst:        "Main window: go to first item (gg)",
@@ -328,6 +428,15 @@ const ZV_ACTION_LABELS = {
   mainYankCitation:    "Main window: copy full bibliographic reference (y)",
   regenerateBibtexKey: "Better BibTeX: regenerate citation key for the selection",
   mainTabPick:         "Main window: tab picker (<space>bj)",
+  mainToggleWorkset:   "Main window: add/remove items in the selection set (s)",
+  mainShowWorkset:     "Main window: review the selection set (<space>ss)",
+  mainClearWorkset:    "Main window: clear the selection set (<space>sc)",
+  mainCreateReadingGroup: "Library: create a reading group from the selection (<space>bc)",
+  mainAppendReadingGroup: "Library: add PDFs to a reading group (<space>ba)",
+  mainShowReadingGroups:  "Library: browse saved reading groups (<space>bl)",
+  mainAddWorksetTag:      "Library: add a tag to the selected items (<space>ta)",
+  mainRemoveWorksetTag:   "Library: remove a tag from the selected items (<space>tr)",
+  mainAddWorksetToCollection: "Library: add the selected items to a collection (<space>ca)",
   mainPrevTab:         "Main window: switch to previous tab (J)",
   mainNextTab:         "Main window: switch to next tab (K)",
   mainColoredTag1:     "Main window: toggle Zotero colored tag 1 (t1)",
@@ -349,10 +458,10 @@ const ZV_ACTION_LABELS = {
   mainTreeExpandAll:   "Main window: expand all collections (R)",
   mainTreeCollapseAll: "Main window: collapse all collections (M)",
   // Reader split view / outline
-  focusReaderSplitLeft:   "Reader: focus left split pane (or toggle in horizontal split)",
+  focusReaderSplitLeft:   "Reader: focus open outline or left split pane",
   focusReaderSplitDown:   "Reader: focus lower split pane (or toggle in vertical split)",
   focusReaderSplitUp:     "Reader: focus upper split pane (or toggle in vertical split)",
-  focusReaderSplitRight:  "Reader: focus right split pane (or toggle in horizontal split)",
+  focusReaderSplitRight:  "Reader: return from outline to PDF, or focus right split pane",
   toggleReaderSplitHorizontal: "Reader: toggle horizontal split (<space>-)",
   toggleReaderSplitVertical:   "Reader: toggle vertical split (<space>|)",
   toggleReaderSpread:       "Reader: toggle single/two-page view (<space>s)",
@@ -361,8 +470,13 @@ const ZV_ACTION_LABELS = {
   setReaderOddSpread:       "Reader: pair pages starting with odd pages (1–2, 3–4)",
   setReaderEvenSpread:      "Reader: pair pages starting with even pages (1, 2–3, 4–5)",
   toggleReaderSidebarOutline:  "Reader: toggle outline explorer overlay (<space>e)",
+  readerOutlinePick:           "Reader: search PDF headings (<space>fh)",
   focusReaderSidebar:          "Reader: focus or reopen outline explorer overlay",
   toggleMarksExplorer:         "Reader: toggle marks explorer overlay (<space>m)",
+  openSettings:                 "Open Vim Mode settings (<space>p)",
+  openReaderThemePicker:        "Reader: open PDF themes (f shows hints) (<space>rt)",
+  showShortcutHelp:            "Show all plugin shortcuts (<space>?)",
+  openCommandPalette:          "Open the searchable command palette (:)",
 };
 
 const ZV_ALL_ACTIONS = Object.keys(ZV_ACTION_LABELS).sort();
@@ -651,7 +765,7 @@ function _zvClampInt(value, fallback, min, max) {
 function _zvFlashStatus(el, text, color) {
   if (!el) return;
   el.textContent = text;
-  if (color) el.style.color = color;
+  if (color) el.style.color = "var(--zv-theme-success, " + color + ")";
   window.setTimeout(() => { el.textContent = ""; }, 1800);
 }
 
@@ -669,6 +783,15 @@ function _zvBindCheckbox(cb, onChange) {
   cb.addEventListener("command", handler);
   cb.addEventListener("CheckboxStateChange", handler);
   cb.addEventListener("click", handler);
+}
+
+// XUL menulists emit "command"; native/rendered HTML selects emit "change".
+function _zvSelectEvent(select) {
+  return select?.localName === "select" ? "change" : "command";
+}
+
+function _zvOnSelect(select, handler) {
+  select.addEventListener(_zvSelectEvent(select), handler);
 }
 
 // Bind a checkbox to a pref key and flash "Saved!" feedback on toggle.
@@ -691,6 +814,7 @@ var _zvInitTries = 0;
 var _zvInitStarted = 0;
 var _zvInitObserver = null;
 var _zvLogTS = 0;
+var _zvBindingBaseline = "";
 
 // Append a diagnostic line to <profile>/zv-startup.log (same file bootstrap.js
 // uses) and mirror it to Zotero.debug.
@@ -752,10 +876,12 @@ function _zvInit() {
     const langSelect = document.getElementById("zv-language");
     if (langSelect) {
       langSelect.value = lang;
-      langSelect.addEventListener("command", () => {
-        const next = langSelect.value === "zh-CN" ? "zh-CN" : "en";
+      _zvOnSelect(langSelect, () => {
+        const next = ZV_I18N_RESOLVE(langSelect.value) || "en";
         _zvSet("language", next);
         ZV_I18N_APPLY(document, next);
+        document.getElementById("zv-theme")?._zvSyncThemeCards?.();
+        _zvLabelBindingSearch(next);
         // Relabel in place: duplicate/invalid rows are still unsaved edits.
         const tbody = document.getElementById("zv-bindings-body");
         for (const option of tbody?.querySelectorAll("option") || []) {
@@ -772,6 +898,32 @@ function _zvInit() {
     ZV_I18N_APPLY(document, lang);
   });
 
+  if (typeof ZV_SETTINGS_PANE === "undefined") _zvSection("tabs", _zvInitNativeTabs);
+
+  // ── Appearance (plugin theme) ──────────────────────────────────────────────
+  _zvSection("appearance", () => {
+    if (typeof ZV_THEME !== "undefined" && typeof ZV_SETTINGS_PANE === "undefined") {
+      ZV_THEME.attach(document);
+    }
+    const select = document.getElementById("zv-theme");
+    if (!select) return;
+    const saved = _zvGet("theme", "classic");
+    const options = Array.from(select.querySelectorAll("option, menuitem"));
+    select.value = options.some((option) => option.getAttribute("value") === saved)
+      ? saved : "classic";
+    const editor = document.getElementById("zv-theme-editor");
+    const syncEditor = () => { if (editor) editor.hidden = select.value !== "custom"; };
+    syncEditor();
+    _zvOnSelect(select, () => {
+      if (!_zvSet("theme", select.value)) select.value = _zvGet("theme", "classic");
+      syncEditor();
+    });
+    if (editor && typeof ZV_THEME !== "undefined") {
+      _zvInitCustomTheme(editor);
+      select._zvSyncThemeCards = _zvRenderThemeCards(select, editor);
+    }
+  });
+
   // ── Modes ──────────────────────────────────────────────────────────────────
   _zvSection("modes", () => {
     const visualCb = document.getElementById("zv-visual-enabled");
@@ -780,8 +932,10 @@ function _zvInit() {
     const noteEditorCb = document.getElementById("zv-note-editor-enabled");
     const noteNumbersCb = document.getElementById("zv-note-line-numbers");
     const mainCountCb = document.getElementById("zv-main-count-prefix");
+    const jumplistCb = document.getElementById("zv-reader-jumplist");
     const readerProgressSelect = document.getElementById("zv-reader-progress");
     const modesStatus = document.getElementById("zv-modes-status");
+    const notesStatus = document.getElementById("zv-notes-status") || modesStatus;
 
     if (visualCb) {
       visualCb.checked = _zvGet("mode.visual.enabled", true);
@@ -797,21 +951,25 @@ function _zvInit() {
     }
     if (noteEditorCb) {
       noteEditorCb.checked = _zvGet("noteEditor.enabled", true);
-      _zvSaveCheckbox(noteEditorCb, "noteEditor.enabled", modesStatus);
+      _zvSaveCheckbox(noteEditorCb, "noteEditor.enabled", notesStatus);
     }
     if (noteNumbersCb) {
       noteNumbersCb.checked = _zvGet("noteEditor.lineNumbers", true);
-      _zvSaveCheckbox(noteNumbersCb, "noteEditor.lineNumbers", modesStatus);
+      _zvSaveCheckbox(noteNumbersCb, "noteEditor.lineNumbers", notesStatus);
     }
     if (mainCountCb) {
       mainCountCb.checked = _zvGet("mainCountPrefix", true);
       _zvSaveCheckbox(mainCountCb, "mainCountPrefix", modesStatus);
     }
+    if (jumplistCb) {
+      jumplistCb.checked = _zvGet("reader.jumplist", false);
+      _zvSaveCheckbox(jumplistCb, "reader.jumplist", modesStatus);
+    }
     if (readerProgressSelect) {
       const progress = _zvGet("reader.progress", "transient");
       readerProgressSelect.value = ["off", "transient", "always"].includes(progress)
         ? progress : "transient";
-      readerProgressSelect.addEventListener("command", () => {
+      _zvOnSelect(readerProgressSelect, () => {
         _zvSet("reader.progress", readerProgressSelect.value);
         _zvFlashStatus(
           modesStatus,
@@ -829,7 +987,7 @@ function _zvInit() {
     if (hintCaseSelect) {
       const hintCase = _zvGet("hintCase", "lower");
       hintCaseSelect.value = hintCase === "upper" ? "upper" : "lower";
-      hintCaseSelect.addEventListener("command", () => {
+      _zvOnSelect(hintCaseSelect, () => {
         _zvSet("hintCase", hintCaseSelect.value);
         _zvFlashStatus(
           modesStatus,
@@ -934,7 +1092,7 @@ function _zvInit() {
 
     updateModeUI();
     if (modeSelect) {
-      modeSelect.addEventListener("command", () => {
+      _zvOnSelect(modeSelect, () => {
         _zvSet("scroll.mode", modeSelect.value);
         updateModeUI();
         _zvFlashStatus(scrollStatus, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
@@ -955,7 +1113,7 @@ function _zvInit() {
     const colorStatus = document.getElementById("zv-default-color-status");
     if (colorSelect) {
       colorSelect.value = _zvGet("defaultHighlightColor", "yellow");
-      colorSelect.addEventListener("command", () => {
+      _zvOnSelect(colorSelect, () => {
         _zvSet("defaultHighlightColor", colorSelect.value);
         _zvFlashStatus(colorStatus, ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
       });
@@ -1045,6 +1203,8 @@ function _zvInit() {
 
   _zvSection("bindings", () => {
     _zvRenderTable(_zvLoadBindings());
+    _zvBindingBaseline = _zvBindingDraftSignature();
+    _zvLabelBindingSearch(lang);
 
     const bindSearch = document.getElementById("zv-bindings-search");
     if (bindSearch) bindSearch.addEventListener("input", _zvApplyBindingFilter);
@@ -1058,7 +1218,7 @@ function _zvInit() {
       const currentLeader = _zvGet("leaderKey", " ");
       leaderSelect.value = [" ", ",", ";", "\\"].includes(currentLeader)
         ? currentLeader : " ";
-      leaderSelect.addEventListener("command", () => {
+      _zvOnSelect(leaderSelect, () => {
         _zvSet("leaderKey", leaderSelect.value);
         _zvFlashStatus(bindingsStatus,
           ZV_I18N_STR("zv.status.saved", ZV_I18N_CURRENT_LANG()), "#5FB236");
@@ -1071,7 +1231,8 @@ function _zvInit() {
     if (addBtn)   addBtn.addEventListener("click", _zvAddRow);
     if (resetBtn) resetBtn.addEventListener("click", () => {
       _zvRenderTable(ZV_DEFAULT_BINDINGS);
-      _zvSaveBindings();
+      _zvBindingBaseline = _zvBindingDraftSignature();
+      if (typeof ZV_SETTINGS_PANE === "undefined") _zvSaveBindings();
     });
 
     // ── Remove Save button — settings are live ──────────────────────────────
@@ -1093,6 +1254,251 @@ function _zvInit() {
          + (_zvInitTries + 1) + ' attempts)');
 }
 
+// ── Theme controls ───────────────────────────────────────────────────────────
+
+function _zvLabelBindingSearch(lang) {
+  const search = document.getElementById("zv-bindings-search");
+  if (!search) return;
+  search.placeholder = ZV_I18N_STR("zv.bindings.search", lang);
+  search.setAttribute("aria-label", search.placeholder);
+}
+
+/** Show each preset with its own colours, regardless of the active theme. */
+function _zvRenderThemeCards(select, editor) {
+  // Preference init can retry; never stack duplicate grids.
+  document.getElementById("zv-theme-cards")?.remove();
+  const h = (tag) => _zvH(tag);
+  const grid = h("div");
+  grid.id = "zv-theme-cards";
+  grid.setAttribute("role", "radiogroup");
+  const palettes = ZV_THEME.palettes;
+  const cards = Array.from(select.options, (option) => {
+    const button = h("button");
+    button.type = "button";
+    button.className = "zv-theme-card";
+    button.setAttribute("role", "radio");
+    const name = h("span");
+    name.className = "zv-theme-card-name";
+    const preview = h("span");
+    preview.className = "zv-theme-card-preview";
+    preview.setAttribute("aria-hidden", "true");
+    const samples = option.value === "system" ? [palettes.latte, palettes.mocha]
+      : [option.value === "custom" ? ZV_THEME.readCustom()
+        : palettes[option.value] || palettes.classic];
+    for (const palette of samples) {
+      const sample = h("span");
+      sample.className = "zv-theme-sample";
+      for (const key of ["border", "surface", "text", "accent", "control"]) {
+        sample.style.setProperty("--zv-preview-" + key, palette[key]);
+      }
+      const type = h("span");
+      type.className = "zv-theme-sample-type";
+      type.textContent = "Aa";
+      const swatches = h("span");
+      swatches.className = "zv-theme-swatches";
+      for (const key of ["control", "text", "accent", "success", "danger", "hint"]) {
+        const swatch = h("span");
+        swatch.style.backgroundColor = palette[key];
+        swatches.appendChild(swatch);
+      }
+      sample.append(type, swatches);
+      preview.appendChild(sample);
+    }
+    button.append(name, preview);
+    button.addEventListener("click", () => {
+      if (select.value === option.value) return;
+      select.value = option.value;
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    grid.appendChild(button);
+    return { button, name, option };
+  });
+  const custom = cards.find((card) => card.option.value === "custom");
+  const sample = custom?.button.querySelector(".zv-theme-sample");
+  const swatches = sample?.querySelector(".zv-theme-swatches")?.children;
+  const refreshPreview = () => {
+    if (!sample || !swatches) return;
+    const colors = {};
+    for (const input of editor.querySelectorAll("[data-theme-color]")) {
+      colors[input.dataset.themeColor] = input.value.trim();
+    }
+    const palette = ZV_THEME.customPalette(colors);
+    for (const key of ["border", "surface", "text", "accent", "control"]) {
+      sample.style.setProperty("--zv-preview-" + key, palette[key]);
+    }
+    ["control", "text", "accent", "success", "danger", "hint"].forEach((key, index) => {
+      swatches[index].style.backgroundColor = palette[key];
+    });
+  };
+  editor.addEventListener("input", refreshPreview);
+  editor.addEventListener("change", refreshPreview);
+  const sync = () => {
+    grid.setAttribute("aria-label", ZV_I18N_STR("zv.theme.label", ZV_I18N_CURRENT_LANG()));
+    for (const { button, name, option } of cards) {
+      name.textContent = option.label;
+      button.setAttribute("aria-label", option.label);
+      button.setAttribute("aria-checked", String(option.selected));
+      button.tabIndex = option.selected ? 0 : -1;
+    }
+  };
+  select.hidden = true;
+  // The select sits in a horizontal <hbox> next to the "Plugin theme" label.
+  // Inserting the card grid after the select would put it *inside* that box,
+  // squeezing it next to the label (and collapsing its rows). Put the grid
+  // after the whole row instead, so it spans the groupbox width.
+  const row = select.parentNode;
+  if (row && (row.localName === "hbox" || row.classList?.contains("zv-theme-row"))) {
+    row.parentNode.insertBefore(grid, row.nextSibling);
+  } else {
+    select.after(grid);
+  }
+  select.addEventListener("change", sync);
+  grid.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (_zvMoveThemeCard(event.target, event.key)) event.preventDefault();
+  });
+  sync();
+  return sync;
+}
+
+function _zvMoveThemeCard(target, key) {
+  if (!target?.classList?.contains("zv-theme-card")) return false;
+  const step = ["ArrowRight", "ArrowDown", "l", "j"].includes(key) ? 1
+    : ["ArrowLeft", "ArrowUp", "h", "k"].includes(key) ? -1 : 0;
+  if (!step) return false;
+  const grid = target.parentElement;
+  const next = step > 0 ? target.nextElementSibling || grid.firstElementChild
+    : target.previousElementSibling || grid.lastElementChild;
+  next.click();
+  next.focus();
+  return true;
+}
+
+function _zvInitCustomTheme(editor) {
+  const fields = document.getElementById("zv-theme-fields");
+  const status = document.getElementById("zv-theme-status");
+  const lang = ZV_I18N_CURRENT_LANG();
+  for (const role of ZV_THEME.customKeys) {
+    const label = _zvH("label");
+    label.style.display = "grid";
+    const name = _zvH("span");
+    name.setAttribute("data-i18n", "zv.theme." + role);
+    name.textContent = ZV_I18N_STR("zv.theme." + role, lang);
+    const input = _zvH("input");
+    input.type = "text";
+    input.dataset.themeColor = role;
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.style.width = "9em";
+    label.append(name, input);
+    fields.appendChild(label);
+    input.addEventListener("input", () => {
+      input.removeAttribute("aria-invalid");
+      status.textContent = "";
+    });
+  }
+
+  const scheme = document.getElementById("zv-theme-scheme");
+  const fill = (palette) => {
+    scheme.value = palette.scheme;
+    for (const input of fields.querySelectorAll("input")) {
+      input.value = palette[input.dataset.themeColor];
+      input.removeAttribute("aria-invalid");
+    }
+    status.textContent = "";
+    // The floating pane uses this event to refresh its scheme button and preview.
+    scheme.dispatchEvent(new window.Event("change", { bubbles: true }));
+  };
+  fill(ZV_THEME.readCustom());
+  editor.querySelector("#zv-theme-reset").addEventListener("click", () => {
+    fill(ZV_THEME.customPalette());
+  });
+  editor.querySelector("#zv-theme-save").addEventListener("click", () => {
+    const palette = { scheme: scheme.value };
+    let invalid;
+    for (const input of fields.querySelectorAll("input")) {
+      const color = input.value.trim();
+      const valid = /^#[0-9a-f]{6}$/i.test(color);
+      input.setAttribute("aria-invalid", String(!valid));
+      if (valid) palette[input.dataset.themeColor] = color.toLowerCase();
+      else if (!invalid) invalid = input;
+    }
+    const currentLang = ZV_I18N_CURRENT_LANG();
+    if (invalid) {
+      status.textContent = ZV_I18N_STR("zv.theme.invalid", currentLang);
+      invalid.focus();
+    } else if (_zvSet("theme.custom", JSON.stringify(palette))) {
+      fill(palette);
+      _zvFlashStatus(status, ZV_I18N_STR("zv.status.saved", currentLang), "#5FB236");
+    } else {
+      status.textContent = ZV_I18N_STR("zv.theme.failed", currentLang);
+    }
+  });
+}
+
+// ── Native preference tabs ───────────────────────────────────────────────────
+
+function _zvInitNativeTabs() {
+  const pane = document.getElementById("zotero-vim-prefs");
+  if (!pane) return;
+  const h = (tag) => document.createElementNS(ZV_XHTML_NS, tag);
+  const groups = Array.from(pane.children).filter((node) => node.hasAttribute("data-zv-settings-page"));
+  if (!groups.length) return;
+  const bar = h("div");
+  bar.id = "zv-native-prefs-tabs";
+  bar.setAttribute("role", "tablist");
+  pane.insertBefore(bar, groups[0]);
+  const tabs = ["general", "appearance", "reader", "notes", "keys"].map((id) => {
+    const panel = h("section");
+    panel.id = "zv-native-prefs-" + id;
+    panel.setAttribute("data-zv-native-panel", "");
+    panel.setAttribute("role", "tabpanel");
+    const button = h("button");
+    button.type = "button";
+    button.id = panel.id + "-tab";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-controls", panel.id);
+    panel.setAttribute("aria-labelledby", button.id);
+    const label = "zv.settings." + id;
+    button.setAttribute("data-i18n", label);
+    button.textContent = ZV_I18N_STR(label, ZV_I18N_CURRENT_LANG());
+    for (const group of groups) {
+      if (group.getAttribute("data-zv-settings-page") === id) panel.appendChild(group);
+    }
+    bar.appendChild(button);
+    pane.appendChild(panel);
+    return { button, panel };
+  });
+  const select = (index) => {
+    tabs.forEach(({ button, panel }, i) => {
+      button.setAttribute("aria-selected", String(i === index));
+      button.tabIndex = i === index ? 0 : -1;
+      panel.hidden = i !== index;
+    });
+  };
+  tabs.forEach(({ button, panel }, index) => {
+    button.addEventListener("click", () => select(index));
+    if (panel.id === "zv-native-prefs-keys") {
+      panel.addEventListener("keydown", (event) => {
+        if (event.isComposing || event.keyCode === 229 || event.altKey
+            || !(event.ctrlKey || event.metaKey) || event.key !== "Enter") return;
+        event.preventDefault();
+        if (!event.repeat) document.getElementById("zv-save").click();
+      });
+    }
+    button.addEventListener("keydown", (event) => {
+      const { key } = event;
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
+      event.preventDefault();
+      const next = key === "Home" ? 0 : key === "End" ? tabs.length - 1
+        : (index + tabs.length + (key === "ArrowRight" ? 1 : -1)) % tabs.length;
+      select(next);
+      tabs[next].button.focus();
+    });
+  });
+  select(0);
+}
+
 // ── Table helpers ─────────────────────────────────────────────────────────────
 
 // Match ZoteroVim.getBindings: null suppresses a default; strings are overrides.
@@ -1101,6 +1507,15 @@ function _zvLoadBindings() {
   try {
     const saved = JSON.parse(_zvGet("bindings", "") || "{}");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      if (typeof saved["normal: r"] === "string" && saved["normal: r"]) {
+        delete bindings["normal: rn"];
+      }
+      if (typeof saved["main: r"] === "string" && saved["main: r"]) {
+        delete bindings["main: rn"];
+      }
+      if (typeof saved["normal: r"] === "string" && saved["normal: r"]) {
+        delete bindings["normal: rt"];
+      }
       for (const [key, action] of Object.entries(saved)) {
         if (action === null) delete bindings[key];
         else if (typeof action === "string" && action) bindings[key] = action;
@@ -1136,16 +1551,18 @@ function _zvKeyFromDisplay(display) {
   return display.replace(/<leader>/g, " ").replace(/<space>/g, " ");
 }
 
-// The preferences pane is a XUL document, so dynamically created form
-// controls must be namespaced: HTML elements via createElementNS(XHTML, …)
-// and dropdowns as XUL <menulist> (a plain document.createElement('select')
-// produces a non-functional element with no popup).
+// The native preferences pane is a XUL document, so dynamically created form
+// controls must be namespaced.  The settings overlay instead renders plain
+// HTML and sets ZV_SETTINGS_PANE before loading this file.
 const ZV_XHTML_NS = "http://www.w3.org/1999/xhtml";
 const ZV_XUL_NS_URI = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
+const ZV_HTML_PANE = typeof ZV_SETTINGS_PANE !== "undefined";
 
-/** Create an HTML element inside the (XUL) preferences document. */
+/** Create an HTML element inside the current preferences document. */
 function _zvH(tag) {
-  return document.createElementNS(ZV_XHTML_NS, tag);
+  return ZV_HTML_PANE
+    ? document.createElement(tag)
+    : document.createElementNS(ZV_XHTML_NS, tag);
 }
 
 /** Create a XUL element (menulist / menupopup / menuitem). */
@@ -1155,8 +1572,19 @@ function _zvX(tag) {
     : document.createElementNS(ZV_XUL_NS_URI, tag);
 }
 
-/** Build a XUL <menulist> from value/label pairs. */
+/** Build a dropdown from value/label pairs (XUL menulist or HTML select). */
 function _zvMakeMenulist(options, selectedValue) {
+  if (ZV_HTML_PANE) {
+    const sel = document.createElement("select");
+    for (const [value, label] of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      sel.appendChild(option);
+    }
+    sel.value = selectedValue;
+    return sel;
+  }
   const ml = _zvX("menulist");
   const popup = _zvX("menupopup");
   for (const [value, label] of options) {
@@ -1169,6 +1597,23 @@ function _zvMakeMenulist(options, selectedValue) {
   ml.appendChild(popup);
   ml.value = selectedValue;
   return ml;
+}
+
+/** Dropdowns created at runtime: XUL menulist natively, HTML select in the overlay. */
+function _zvRowSelects(row) {
+  const selects = Array.from(row.querySelectorAll("menulist"));
+  return selects.length ? selects : Array.from(row.querySelectorAll("select"));
+}
+
+/** The selected option's label, for filtering/search in either pane kind. */
+function _zvSelectedLabel(select) {
+  if (!select) return "";
+  try {
+    return select.selectedItem?.label
+      || select.selectedOptions?.[0]?.label
+      || select.selectedOptions?.[0]?.textContent
+      || "";
+  } catch (_) { return ""; }
 }
 
 function _zvMakeRow(mode, key, action, isNew) {
@@ -1187,7 +1632,8 @@ function _zvMakeRow(mode, key, action, isNew) {
       mode
     );
     modeSel.style.cssText = "padding:2px 4px;font-family:monospace;";
-    modeSel.addEventListener("command", () => {
+    modeSel.setAttribute("aria-label", ZV_I18N_STR("zv.bindings.mode", lang));
+    _zvOnSelect(modeSel, () => {
       tr.dataset.mode = modeSel.value;   // CSS re-colours via [data-mode]
       _zvReadTable();
     });
@@ -1205,6 +1651,7 @@ function _zvMakeRow(mode, key, action, isNew) {
   keyInput.type  = "text";
   keyInput.value = _zvKeyToDisplay(key);   // ' ff' → '<space>ff'
   keyInput.style.cssText = "font-family:monospace;width:120px;padding:2px 4px;";
+  keyInput.setAttribute("aria-label", ZV_I18N_STR("zv.bindings.key", lang));
   keyInput.addEventListener("input", _zvReadTable);
   tdKey.appendChild(keyInput);
   const error = _zvH("small");
@@ -1221,7 +1668,8 @@ function _zvMakeRow(mode, key, action, isNew) {
     action
   );
   actSel.style.cssText = "width:100%;";
-  actSel.addEventListener("command", _zvReadTable);
+  actSel.setAttribute("aria-label", ZV_I18N_STR("zv.bindings.action", lang));
+  _zvOnSelect(actSel, _zvReadTable);
   tdAct.appendChild(actSel);
   tr.appendChild(tdAct);
 
@@ -1237,6 +1685,9 @@ function _zvMakeRow(mode, key, action, isNew) {
   tdDel.appendChild(delBtn);
   tr.appendChild(tdDel);
 
+  if (typeof ZV_SETTINGS_SELECT !== "undefined") {
+    for (const select of _zvRowSelects(tr)) ZV_SETTINGS_SELECT(select);
+  }
   return tr;
 }
 
@@ -1301,8 +1752,9 @@ function _zvReadTable() {
   const seen = new Map();
   for (const tr of tbody.querySelectorAll("tr")) {
     const keyInput = tr.querySelector("input");
-    const actSel   = tr.querySelectorAll("menulist")[tr.dataset.newRow ? 1 : 0];
-    const modeSel  = tr.dataset.newRow ? tr.querySelector("menulist") : null;
+    const selects  = _zvRowSelects(tr);
+    const actSel   = selects[tr.dataset.newRow ? 1 : 0];
+    const modeSel  = tr.dataset.newRow ? selects[0] : null;
     const modeTd   = tr.querySelector("td:first-child");
 
     const mode   = modeSel ? modeSel.value : (modeTd?.textContent.trim().toLowerCase() || "");
@@ -1348,17 +1800,31 @@ function _zvApplyBindingFilter() {
     let hay = String(tr.dataset.mode || "");
     const keyInput = tr.querySelector("input");
     if (keyInput) hay += " " + keyInput.value;
-    const sel = tr.querySelector("menulist");
+    const selects = _zvRowSelects(tr);
+    const sel = selects[selects.length - 1];
     if (sel) {
       hay += " " + String(sel.value || "");
-      try {
-        const item = sel.selectedItem
-          || (sel.children || []).find((c) => c.value === sel.value);
-        if (item) hay += " " + (item.label || item.getAttribute?.("label") || "");
-      } catch (_) {}
+      hay += " " + _zvSelectedLabel(sel);
     }
     tr.style.display = (!q || hay.toLowerCase().includes(q)) ? "" : "none";
   }
+}
+
+function _zvBindingDraftSignature() {
+  const tbody = document.getElementById("zv-bindings-body");
+  if (!tbody) return "";
+  const rows = Array.from(tbody.querySelectorAll("tr"), row => {
+    const selects = _zvRowSelects(row);
+    return JSON.stringify([
+      row.dataset.mode, row.querySelector("input")?.value,
+      selects[selects.length - 1]?.value,
+    ]);
+  });
+  return JSON.stringify(rows.sort());
+}
+
+function _zvHasBindingDraft() {
+  return _zvBindingDraftSignature() !== _zvBindingBaseline;
 }
 
 function _zvSaveBindings() {
@@ -1372,7 +1838,9 @@ function _zvSaveBindings() {
     if (action !== ZV_DEFAULT_BINDINGS[key]) overrides[key] = action;
   }
   const saved = _zvSet("bindings", Object.keys(overrides).length ? JSON.stringify(overrides) : "");
-  if (!saved) {
+  if (saved) {
+    _zvBindingBaseline = _zvBindingDraftSignature();
+  } else {
     const status = document.getElementById("zv-bindings-status");
     if (status) status.textContent = ZV_I18N_STR("zv.bindings.error.save", ZV_I18N_CURRENT_LANG());
   }

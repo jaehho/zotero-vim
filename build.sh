@@ -3,7 +3,7 @@
 # Usage: ./build.sh
 set -euo pipefail
 
-PLUGIN_ID="zotero-vim@jaeho.dev"
+PLUGIN_ID="zotero-vim@zotero-vim"
 OUTPUT="zotero-vim.xpi"
 
 # Optional sanity checks. Only `zip` is required to build; if `node` is
@@ -13,17 +13,34 @@ if command -v node >/dev/null 2>&1; then
   echo "Checking JS syntax and binding-table sync ..."
   node --check bootstrap.js
   node --check content/i18n.js
+  node --check content/theme.js
+  node --check content/zoteroVimSettings.js
   node --check content/zoteroVim.js
   node --check content/zoteroVimReader.js
+  node --check content/zoteroVimFlash.js
+  node --check content/zoteroVimLinks.js
   node --check content/zoteroVimMain.js
+  node --check content/zoteroVimFocus.js
+  node --check content/zoteroVimSearch.js
   node --check content/zoteroVimJumplist.js
+  node --check content/zoteroVimLibrary.js
+  node --check content/zoteroVimHelp.js
   node --check content/zoteroVimNoteDiagnostics.js
   node --check content/prefs.js
   node tools/check-sync.js
+  node tools/check-i18n.js
   node tools/check-bindings.js
+  node tools/check-library-search.js
+  node tools/check-fuzzy-picker.js
+  node tools/check-reader-outline-picker.js
+  node tools/check-reader-focus.js
   node tools/check-reader-history.js
+  node tools/check-reader-jumplist.js
   node tools/check-reader-layout.js
   node tools/check-reader-text.js
+  node tools/check-reader-translation.js
+  node tools/check-reader-links.js
+  node tools/check-reader-brackets.js
   node tools/check-plugin-manifest.js
   node tools/check-note-editor-routing.js
   node tools/check-note-native-input.js
@@ -31,10 +48,13 @@ if command -v node >/dev/null 2>&1; then
   node tools/check-note-diagnostics.js
   node tools/check-note-editing.js
   node tools/check-note-advanced.js
+  node tools/check-note-layout.js
   node tools/check-note-line-numbers.js
   node tools/check-insert-mode-shifts.js
   node tools/check-count-digit-guard.js
   node tools/check-reader-listeners.js
+  node tools/check-shortcut-help.js
+  node tools/check-theme-settings.js
 else
   echo "Warning: node not found — skipping syntax and sync checks."
 fi

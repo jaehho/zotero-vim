@@ -1,4 +1,4 @@
-/* global Zotero, Components, Services */
+/* global ZV_I18N_RESOLVE, ZV_I18N_STR, Zotero, Components, Services */
 /* eslint-disable no-unused-vars */
 
 /**
@@ -26,12 +26,22 @@ var ZoteroVim = {
   // with the original zotero-vim add-on.
   PREF_PREFIX: 'extensions.zotero-vim@zotero-vim',
 
+  // Zotero's native quick-search scopes, in the order Ctrl+h/Ctrl+l cycles.
+  ITEM_SEARCH_MODES: [
+    ['titleCreatorYear', 'Title, Creator, Year', '标题、创建者、年份'],
+    ['fields', 'All Fields & Tags', '所有字段和标签'],
+    ['everything', 'Everything', '所有内容'],
+  ],
+
   COLORS: {
-    yellow: '#ffd400',
-    red:    '#ff6666',
-    green:  '#5fb236',
-    blue:   '#2ea8e5',
-    purple: '#a28ae5',
+    yellow:  '#ffd400',
+    red:     '#ff6666',
+    green:   '#5fb236',
+    blue:    '#2ea8e5',
+    purple:  '#a28ae5',
+    magenta: '#e56eee',
+    orange:  '#f19837',
+    gray:    '#aaaaaa',
   },
 
   DEFAULT_BINDINGS: {
@@ -59,6 +69,18 @@ var ZoteroVim = {
     'normal:.':       'repeatLastChange',
     'normal:[':       'prevAnnotation',
     'normal:]':       'nextAnnotation',
+    // Bracket chords. Bare [ / ] keep jumping annotations after a short
+    // timeout; the suffix selects a different jump target.
+    'normal:[a':      'prevAnnotation',
+    'normal:]a':      'nextAnnotation',
+    'normal:[f':      'prevFigure',
+    'normal:]f':      'nextFigure',
+    'normal:[t':      'prevTable',
+    'normal:]t':      'nextTable',
+    'normal:[s':      'prevHeading',
+    'normal:]s':      'nextHeading',
+    'normal:[m':      'prevBookmark',
+    'normal:]m':      'nextBookmark',
     'normal:enter':   'editAnnotation',
     'normal:return':  'editAnnotation',
     'normal:dd':      'deleteAnnotation',
@@ -84,7 +106,8 @@ var ZoteroVim = {
     'normal:Za':      'filterClear',
     'normal:v':       'enterVisual',
     'normal:c':       'enterCursor',
-    'normal:V':       'enterCursor',   // original zotero-vim alias (Shift+V)
+    'normal:V':       'flashVisual',   // Flash: select visible text (Shift+V)
+    'normal:C':       'flashCursor',   // Flash: locate visible text (Shift+C)
     'normal:i':       'enterInsert',
     'normal:J':       'mainPrevTab',
     'normal:K':       'mainNextTab',
@@ -93,21 +116,51 @@ var ZoteroVim = {
     'normal:ctrl+k':  'focusReaderSplitUp',
     'normal:ctrl+l':  'focusReaderSplitRight',
     'normal:escape':  'clearSearch',
+    'normal::':       'openCommandPalette',
     // Normal mode — space-chord bindings (delegate to main window)
     'normal:  ':   'fuzzyTOC',            // <leader><space> — fuzzy TOC (reader)
+    'normal: p':   'openSettings',        // <leader>p — settings overlay
+    'normal: /':   'showShortcutHelp',    // <leader>/ — all plugin shortcuts
+    'normal: ?':   'showShortcutHelp',    // <leader>? — same, easier on some layouts
     'normal: e':   'toggleReaderSidebarOutline',
     'normal: -':   'toggleReaderSplitHorizontal',
     'normal: |':   'toggleReaderSplitVertical',
     'normal: s':   'toggleReaderSpread',
     'normal: S':   'toggleReaderSpreadParity',
+    'normal: rt':  'openReaderThemePicker', // <leader>rt — PDF themes
+    'normal: rn':  'toggleReaderNotesSidebar',
     'normal: ff':  'mainFuzzyAll',
     'normal: fb':  'mainFuzzyCollection',
+    'normal: fg':  'readerCaptionPick',
+    'normal: fh':  'readerOutlinePick',
     'normal: bj':  'mainTabPick',
     'normal: n':   'mainNotesLayout',
     'normal: yy':  'mainYankCitekey',
     'normal: o':   'mainOpenPDF',
     'normal: q':   'mainClosePDF',
     'normal: m':   'toggleMarksExplorer',
+    // Annotation palette aliases — a leader group so the existing z bindings
+    // above stay untouched. Existing colours are aliases; the three new
+    // colours have no z binding. Uppercase always means underline.
+    'normal: ay':  'highlightYellow',
+    'normal: aY':  'underlineYellow',
+    'normal: ar':  'highlightRed',
+    'normal: aR':  'underlineRed',
+    'normal: ag':  'highlightGreen',
+    'normal: aG':  'underlineGreen',
+    'normal: ab':  'highlightBlue',
+    'normal: aB':  'underlineBlue',
+    'normal: ap':  'highlightPurple',
+    'normal: aP':  'underlinePurple',
+    'normal: am':  'highlightMagenta',
+    'normal: aM':  'underlineMagenta',
+    'normal: ao':  'highlightOrange',
+    'normal: aO':  'underlineOrange',
+    'normal: as':  'highlightGray',
+    'normal: aS':  'underlineGray',
+    'normal: ah':  'restyleHighlight',
+    'normal: au':  'restyleUnderline',
+    'normal: at':  'recolorBlack',
 
     // Visual mode — selection extension
     'visual:j':       'extendDown',
@@ -133,15 +186,36 @@ var ZoteroVim = {
     'visual:zg':      'highlightGreen',
     'visual:zl':      'highlightBlue',
     'visual:zp':      'highlightPurple',
+    // Palette aliases in Visual mode (a = annotation/apply). Uppercase =
+    // underline. These are additive; the z chords above are unchanged.
+    'visual:ay':      'highlightYellow',
+    'visual:aY':      'underlineYellow',
+    'visual:ar':      'highlightRed',
+    'visual:aR':      'underlineRed',
+    'visual:ag':      'highlightGreen',
+    'visual:aG':      'underlineGreen',
+    'visual:ab':      'highlightBlue',
+    'visual:aB':      'underlineBlue',
+    'visual:ap':      'highlightPurple',
+    'visual:aP':      'underlinePurple',
+    'visual:am':      'highlightMagenta',
+    'visual:aM':      'underlineMagenta',
+    'visual:ao':      'highlightOrange',
+    'visual:aO':      'underlineOrange',
+    'visual:as':      'highlightGray',
+    'visual:aS':      'underlineGray',
     'visual:za':      'addNote',
     'visual:i':       'addNote',
     'visual:y':       'copySelection',
     'visual:yy':      'yankParagraph',
+    'visual:t':       'translateSelection',
     // Visual mode — search selection
     'visual:#':       'searchSelection',
     // Visual mode — swap anchor/focus
     'visual:o':       'swapVisualEnds',
     'visual:.':       'repeatLastChange',
+    // Visual mode — Flash moves the active end, keeping the anchor
+    'visual:V':       'flashVisual',
     // Visual mode — exit
     'visual:v':       'exitMode',
     'visual:escape':  'exitMode',
@@ -163,6 +237,7 @@ var ZoteroVim = {
     'cursor:T':       'cursorTillBackward',
     'cursor:*':       'searchWordForward',
     'cursor:#':       'searchWordBackward',
+    'cursor:C':       'flashCursor',
     'cursor:v':       'cursorToVisual',
     'cursor:escape':  'exitMode',
 
@@ -174,13 +249,27 @@ var ZoteroVim = {
     'main:  ':    'mainFuzzyAll',         // <leader><space> — fuzzy picker (original chord)
     'main: ff':   'mainFuzzyAll',         // <space>ff  — fuzzy picker, all items
     'main: fb':   'mainFuzzyCollection',  // <space>fb  — fuzzy picker, current collection
+    'main:s':     'mainToggleWorkset',    // s          — add/remove items from selection set
+    'main: ss':   'mainShowWorkset',      // <space>ss  — review selection set
+    'main: sc':   'mainClearWorkset',     // <space>sc  — clear selection set
+    'main: bc':   'mainCreateReadingGroup',   // <space>bc — create reading group
+    'main: ba':   'mainAppendReadingGroup',   // <space>ba — add PDFs to reading group
+    'main: bl':   'mainShowReadingGroups',    // <space>bl — browse reading groups
+    'main: ta':   'mainAddWorksetTag',        // <space>ta — add tag to selection
+    'main: tr':   'mainRemoveWorksetTag',     // <space>tr — remove tag from selection
+    'main: ca':   'mainAddWorksetToCollection', // <space>ca — add selection to collection
     'main: bj':   'mainTabPick',          // <space>bj  — pick/open tab by hint
     'main: n':    'mainNotesLayout',      // <space>n   — notes layout (current item + all notes)
+    'main: rn':   'toggleReaderNotesSidebar', // <space>rn — reader notes sidebar (also note Normal mode)
     'main: e':    'mainFocusTree',        // <space>e   — focus collection tree
     'main: yy':   'mainYankCitekey',      // <space>yy  — copy citekey of selected item
     'main: o':    'mainOpenPDF',          // <space>o   — open selected item's PDF
     'main: q':    'mainClosePDF',         // <space>q   — close active PDF tab
+    'main: p':    'openSettings',         // <space>p   — settings overlay
     'main: /':    'mainFocusSearch',      // <space>/   — focus Zotero search bar
+    'main: ?':    'showShortcutHelp',     // <space>?   — all plugin shortcuts
+    'main::':     'openCommandPalette',   // :         — searchable command palette
+    'main:/':     'mainSearch',           // /         — search the focused library pane
     'main: wh':   'mainFocusLeft',        // <space>wh  — focus collection tree
     'main: wl':   'mainFocusRight',       // <space>wl  — focus detail pane
     'main: ww':   'mainFocusItems',       // <space>ww  — focus items list
@@ -246,22 +335,22 @@ var ZoteroVim = {
     this.rootURI = rootURI;
     this._registerPrefsPane();
     this._registerReaderListeners();
-    this._registerJumplistTabObserver();
     Zotero.debug('[ZoteroVim] Initialized v' + version + ' on Zotero ' + (Zotero.version || '?'));
   },
 
   shutdown() {
     this._unregisterOwnReaderListeners();
-    this._unregisterJumplistTabObserver();
     for (const [, state] of this._readerState) {
       try { state.cleanup(); } catch (_) {}
     }
     this._readerState.clear();
     this._readerStateByItemID.clear();
     this._injectedReaders.clear();
+    this._stopJumplist?.();
     this._lastSelectionParams = null;
     for (const win of this._windows) { this._removeFromWindow(win); }
     this._windows.clear();
+    if (typeof ZV_THEME !== 'undefined') ZV_THEME.shutdown();
     Zotero.debug('[ZoteroVim] Shut down');
   },
 
@@ -291,6 +380,11 @@ var ZoteroVim = {
     if (s) { try { s.cleanup(); } catch (_) {} this._mainWindowState.delete(win); }
   },
 
+  /** Install the active plugin palette in a chrome or content document. */
+  _attachTheme(doc) {
+    if (typeof ZV_THEME !== 'undefined') ZV_THEME.attach(doc);
+  },
+
   // ── Preferences ──────────────────────────────────────────────────────────
 
   _registerPrefsPane() {
@@ -305,7 +399,8 @@ var ZoteroVim = {
       id:       'zotero-vim-plus-prefs',
       pluginID: this.id,
       src:      this.rootURI + 'content/preferences.xhtml',
-      scripts:  [this.rootURI + 'content/i18n.js', this.rootURI + 'content/prefs.js'],
+      scripts:  [this.rootURI + 'content/i18n.js', this.rootURI + 'content/theme.js',
+        this.rootURI + 'content/prefs.js'],
       label:    'Vim Mode',
       image:    this.rootURI + 'icons/vim.svg',
     });
@@ -331,11 +426,81 @@ var ZoteroVim = {
     else                                ps.setStringPref(fullKey, String(value));
   },
 
+  /** Use the plugin language when set, even if Zotero uses a different language. */
+  _isZhLocale() {
+    if (typeof ZV_I18N_RESOLVE === 'function') return this._uiLanguage() === 'zh-CN';
+    const language = this.getPref('language', '');
+    if (language === 'en' || language === 'zh-CN') return language === 'zh-CN';
+    return /^zh/i.test(Zotero.locale || '');
+  },
+
+  /** Resolve the active plugin language, falling back to Zotero's UI locale. */
+  _uiLanguage() {
+    if (typeof ZV_I18N_RESOLVE !== 'function') return this._isZhLocale() ? 'zh-CN' : 'en';
+    return ZV_I18N_RESOLVE(this.getPref('language', ''))
+      || ZV_I18N_RESOLVE(Zotero.locale) || 'en';
+  },
+
+  /** Localized plugin UI text; `fallback` preserves the English/local wording. */
+  _uiText(key, fallback) {
+    if (typeof ZV_I18N_STR !== 'function') return fallback;
+    const text = ZV_I18N_STR(key, this._uiLanguage());
+    return text === key ? fallback : text;
+  },
+
+  // ── Picker search ─────────────────────────────────────────────────────────
+
+  _normalizePickerSearchText(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  },
+
+  _pickerSearchField(value) {
+    const text = this._normalizePickerSearchText(value);
+    return { text, words: text.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean) };
+  },
+
+  /** Rank by the weakest term first so a scattered match cannot outrank complete words. */
+  _rankPickerMatch(fields, query, terms) {
+    const weight = terms.length * 4 + 1;
+    if (fields.some(field => field.text === query)) return 5 * weight;
+    let weakest = 4;
+    let total = 0;
+    for (const term of terms) {
+      let best = 0;
+      for (const { text, words } of fields) {
+        if (text === term || words.includes(term)) { best = 4; break; }
+        if (words.some(word => word.startsWith(term))) best = Math.max(best, 3);
+        else if (text.includes(term)) best = Math.max(best, 2);
+        else if (!best) {
+          let offset = 0;
+          for (const char of term) {
+            const index = text.indexOf(char, offset);
+            if (index < 0) { offset = 0; break; }
+            offset = index + char.length;
+          }
+          if (offset) best = 1;
+        }
+      }
+      if (!best) return 0;
+      weakest = Math.min(weakest, best);
+      total += best;
+    }
+    return weakest * weight + total;
+  },
+
   getBindings() {
     const bindings = Object.assign({}, this.DEFAULT_BINDINGS);
     try {
       const saved = JSON.parse(this.getPref('bindings', '') || '{}');
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        // Keep an existing custom Space r action immediately executable.
+        if (typeof saved['normal: r'] === 'string' && saved['normal: r']) {
+          delete bindings['normal: rn'];
+          delete bindings['normal: rt'];
+        }
+        if (typeof saved['main: r'] === 'string' && saved['main: r']) {
+          delete bindings['main: rn'];
+        }
         for (const [key, action] of Object.entries(saved)) {
           // A null override is an explicit unbinding, not a missing default.
           // Legacy flat binding maps continue to work as string overrides.
@@ -463,12 +628,22 @@ var ZoteroVim = {
   SPACEKEYS_LABELS: {
     mainFuzzyAll: 'Fuzzy picker — all items',
     mainFuzzyCollection: 'Fuzzy picker — collection',
+    mainToggleWorkset: 'Selection set: add/remove item',
+    mainShowWorkset: 'Selection set: review',
+    mainClearWorkset: 'Selection set: clear',
+    mainCreateReadingGroup: 'Reading group: create',
+    mainAppendReadingGroup: 'Reading group: add PDFs',
+    mainShowReadingGroups: 'Reading group: browse',
+    mainAddWorksetTag: 'Selection: add tag',
+    mainRemoveWorksetTag: 'Selection: remove tag',
+    mainAddWorksetToCollection: 'Selection: add to collection',
     mainTabPick: 'Tab picker',
     mainNotesLayout: 'Notes layout',
     mainYankCitekey: 'Copy citekey',
     mainOpenPDF: 'Open selected item’s PDF',
     mainClosePDF: 'Close PDF tab',
     mainFocusSearch: 'Focus search bar',
+    mainSearch: 'Search focused pane',
     mainFocusLeft: 'Focus left pane',
     mainFocusRight: 'Focus right pane',
     mainFocusItems: 'Focus item list',
@@ -480,6 +655,7 @@ var ZoteroVim = {
     toggleReaderSplitVertical: 'Split: vertical',
     toggleReaderSpread: 'Two-page view',
     toggleReaderSpreadParity: 'Odd/even spreads',
+    toggleReaderNotesSidebar: 'Notes sidebar',
     toggleMarksExplorer: 'Marks explorer',
     fuzzyTOC: 'Table of contents',
     focusReaderSplitLeft: 'Focus left pane',
@@ -487,6 +663,29 @@ var ZoteroVim = {
     focusReaderSplitUp: 'Focus upper pane',
     focusReaderSplitDown: 'Focus lower pane',
     regenerateBibtexKey: 'Better BibTeX: regenerate key',
+    openSettings: 'Settings',
+    openReaderThemePicker: 'PDF themes',
+    showShortcutHelp: 'Shortcut reference',
+    // Annotation palette (<leader>a…)
+    highlightYellow: 'Highlight — yellow',
+    underlineYellow: 'Underline — yellow',
+    highlightRed: 'Highlight — red',
+    underlineRed: 'Underline — red',
+    highlightGreen: 'Highlight — green',
+    underlineGreen: 'Underline — green',
+    highlightBlue: 'Highlight — blue',
+    underlineBlue: 'Underline — blue',
+    highlightPurple: 'Highlight — purple',
+    underlinePurple: 'Underline — purple',
+    highlightMagenta: 'Highlight — magenta',
+    underlineMagenta: 'Underline — magenta',
+    highlightOrange: 'Highlight — orange',
+    underlineOrange: 'Underline — orange',
+    highlightGray: 'Highlight — gray',
+    underlineGray: 'Underline — gray',
+    restyleHighlight: 'Convert to highlight',
+    restyleUnderline: 'Convert to underline',
+    recolorBlack: 'Recolour text annotation black',
   },
 
   _spacekeysLabel(action) {
@@ -546,7 +745,7 @@ var ZoteroVim = {
       el.id = 'zv-spacekeys';
       el.style.cssText =
         'position:fixed;left:12px;bottom:12px;z-index:99998;' +
-        'background:rgba(30,30,46,0.96);color:#cdd6f4;border:1px solid #45475a;' +
+        'background:var(--zv-theme-surface, rgba(30,30,46,0.96));color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-selected, #45475a);' +
         'border-radius:6px;padding:6px 10px;font:12px/1.5 monospace;max-width:48vw;' +
         'box-shadow:0 8px 24px rgba(0,0,0,0.5);pointer-events:none;';
       (doc.body || doc.documentElement).appendChild(el);
@@ -555,7 +754,7 @@ var ZoteroVim = {
     while (el.firstChild) el.removeChild(el.firstChild);
 
     const header = doc.createElementNS(H, 'div');
-    header.style.cssText = 'color:#89b4fa;font-weight:bold;margin-bottom:4px;';
+    header.style.cssText = 'color:var(--zv-theme-accent, #89b4fa);font-weight:bold;margin-bottom:4px;';
     header.textContent = buffer.replace(/ /g, '␣');
     el.appendChild(header);
 
@@ -564,16 +763,16 @@ var ZoteroVim = {
       'display:grid;grid-template-columns:max-content 1fr;column-gap:12px;row-gap:1px;align-items:baseline;';
     for (const r of rows) {
       const kc = doc.createElementNS(H, 'div');
-      kc.style.cssText = 'color:#f9e2af;font-weight:bold;white-space:nowrap;';
+      kc.style.cssText = 'color:var(--zv-theme-hint-text, #f9e2af);font-weight:bold;white-space:nowrap;';
       kc.textContent = r.rest.charAt(0) === ' ' ? 'space' : r.rest.charAt(0);
       if (r.rest.length > 1) {
         const more = doc.createElementNS(H, 'span');
-        more.style.cssText = 'color:#6c7086;font-weight:normal;';
+        more.style.cssText = 'color:var(--zv-theme-muted, #6c7086);font-weight:normal;';
         more.textContent = r.rest.slice(1);
         kc.appendChild(more);
       }
       const lc = doc.createElementNS(H, 'div');
-      lc.style.cssText = 'color:#cdd6f4;';
+      lc.style.cssText = 'color:var(--zv-theme-text, #cdd6f4);';
       lc.textContent = r.label;
       grid.appendChild(kc);
       grid.appendChild(lc);
@@ -724,10 +923,12 @@ var ZoteroVim = {
         if (this._ensureReaderInjected(reader)) injected++;
       }
       if (readers.length > 0) {
+        // Both logs share the 5 s throttle — the unthrottled zvLogFile call
+        // used to write ~1 line per second and bloated zv-startup.log.
         const msg = 'readers=' + readers.length + ' newlyInjected=' + injected;
         this._logRescan(msg);
-        // This runs every second for as long as Zotero is open, so the file
-        // gets only the scans that injected something.
+        // This runs every second while Zotero is open; only log scans that
+        // actually injected something so the file does not grow forever.
         if (injected > 0) {
           try { zvLogFile('rescan ' + msg); } catch (_) {}
         }
@@ -779,6 +980,10 @@ var ZoteroVim = {
     if (!state && this._readerState.size > 0) {
       state = [...this._readerState.values()][0];
     }
+
+    // A native popup from before the Flash query or an ordered Visual range
+    // must not take over its input or its programmatic range geometry.
+    if (state?._readerFlash || state?._orderedVisual) return;
 
     // Always cache at the plugin level — this covers cases where the
     // per-reader state lookup returns null.
@@ -849,6 +1054,7 @@ var ZoteroVim = {
       _marksExplorerOverlay: null,
       _marksExplorerList: null,
       _marksExplorerStatus: null,
+      _translationPopup: null,
       smoothHold: {
         active: false,
         releasing: false,
@@ -863,6 +1069,7 @@ var ZoteroVim = {
       sidebarOutlineIndex: -1,
       outlineExplorerOpen: false,
       outlineExplorerLoading: false,
+      _outlineExplorerLoad: null,
       outlineExplorerTree: null,
       outlineExplorerVisible: [],
       outlineExplorerSelected: 0,
@@ -871,11 +1078,19 @@ var ZoteroVim = {
       outlineExplorerCmdBuffer: '',
       _outlineExplorerCmdTimer: null,
       _outlineExplorerOverlay: null,
+      _outlineExplorerFocused: false,
+      _outlineExplorerPdfWin: null,
+      _outlineExplorerHeader: null,
+      _outlineExplorerCleanup: null,
       _outlineExplorerList: null,
       _outlineExplorerStatus: null,
+      _outlinePicker: null,
+      _focusCue: null,
+      _readerSplitFocus: null,
       // TOC fuzzy picker (<leader><space>) — restored from the original plugin.
       tocPickerOpen: false,
       tocPickerMode: 'insert',
+      tocPickerKind: 'outline',   // 'outline' | 'captions' (<leader>fg)
       _tocPickerOverlay: null,
       _tocPickerInput: null,
       _tocPickerResults: null,
@@ -885,11 +1100,10 @@ var ZoteroVim = {
       _tocPickerItems: [],
       _tocPickerPdfWin: null,
       _tocPickerCleanup: null,
-      // Link-hint mode (f — follow PDF hyperlink); restored from the original.
-      linkHintMode: false,
-      linkHintBuffer: '',
-      linkHintBadges: [],
-      linkHints: null,
+      // Visible-link hints (f — follow a PDF link/annotation/citation).
+      _readerLinkHints: null,
+      _readerJumpRequest: null,
+      _readerAnnotationJumpWin: null,
       activePdfWin: pdfWin,
       _pdfViewHandlers: new Map(),
       _pdfViewSyncTimer: null,
@@ -912,7 +1126,9 @@ var ZoteroVim = {
     this._loadPersistedMarks(state, reader);
 
     const outerDoc = reader._iframeWindow?.document;
+    this._attachTheme(reader._window?.document || reader._iframe?.ownerDocument);
     if (outerDoc) {
+      this._attachTheme(outerDoc);
       state.indicatorEl = this._createModeIndicator(outerDoc);
     }
 
@@ -921,7 +1137,8 @@ var ZoteroVim = {
     this._syncReaderPdfViewListeners(reader, state);
     state._pdfViewSyncTimer = setInterval(() => {
       // Zotero drops a reader from Zotero.Reader._readers when its tab or
-      // window closes; its windows are dead objects from then on.
+      // window closes; its windows are dead objects from then on. Stop the
+      // timer and clean up instead of logging dead-object errors forever.
       if (!this._readerIsOpen(reader)) {
         this._dropReaderState(instanceID, state);
         return;
@@ -967,53 +1184,48 @@ var ZoteroVim = {
     // handled by Zotero (Read Aloud, hand/pointer tools, find, etc.).
 
     // Vim-style search flow: Zotero's find popup keeps focus in its input, so
-    // pressing n/N after searching would type into the box.  When Enter or
-    // Shift+Enter is pressed inside the find popup, wait for Zotero to process
-    // the key, then blur the input and return focus to the PDF — back in
-    // Normal mode, where `n`/`N` now cycle the matches.
-    const findBarReturnBridge = (e) => {
-      if (e.key !== 'Enter' || e.isComposing) return;
-      const active = outerDoc?.activeElement;
-      if (!active || active.tagName !== 'INPUT') return;
-      if (typeof active.closest !== 'function' || !active.closest('.find-popup')) return;
-      if (this._commitFindInput(reader, active)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      setTimeout(() => {
-        try {
-          active.blur();
-          const targetWin = this._activeReaderPdfWin(reader, pdfWin) || pdfWin;
-          targetWin.focus();
-        } catch (_) {}
-      }, 150);
-    };
+    // pressing n/N after searching would type into the box.  The helpers
+    // attached below return focus to the PDF after Enter, let Ctrl+j/k/l
+    // toggle the find options, and keep the plugin inert while the popup
+    // owns the keyboard — `/`, `n`/`N` and `Escape` behave as before.
+    const detachFindShortcuts = this._attachReaderFindShortcuts(state, pdfWin);
 
     if (outerDoc) {
       outerDoc.addEventListener('focusin', outerFocusinHandover, true);
       outerDoc.addEventListener('keydown', outerKeyHandler, true);
-      outerDoc.addEventListener('keydown', findBarReturnBridge, true);
     }
 
     state.cleanup = () => {
+      if (state._cleanedUp) return;
+      state._cleanedUp = true;
+      // After a tab closes its windows are dead objects and every DOM step
+      // throws; keep going so timers, maps and listeners are still released.
+      const attempt = (step) => { try { step(); } catch (_) {} };
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
-      // After a tab closes, its windows are dead objects and every DOM step
-      // throws; one must not skip the timers and maps below.
-      const attempt = (step) => { try { step(); } catch (_) {} };
       clearInterval(state._pdfViewSyncTimer);
+      state._pdfViewSyncTimer = null;
+      attempt(() => this._clearReaderThemePicker(state));
+      attempt(() => this._closeShortcutHelp?.(state, false));
+      attempt(() => this._closeReaderFlash?.(state, false));
+      attempt(() => this._clearOrderedReaderVisual?.(state));
+      attempt(() => this._clearReaderFocusCue?.(state));
+      state._readerSplitFocus = null;
+      attempt(() => this._clearReaderSplitGutters?.(state));
       attempt(() => this._stopSmoothHoldScroll(state, pdfWin));
       attempt(() => this._closeTOCPicker(state));
+      attempt(() => this._closeReaderOutlinePicker(state, false));
+      attempt(() => this._closeTranslationPopup(state, false));
       attempt(() => this._clearLinkHints(state));
       attempt(() => this._hideSpacekeys(state));
       attempt(() => this._closeReaderOutlineExplorer(state));
       attempt(() => this._restoreReaderKeyForwarding(reader, state));
-      attempt(() => this._restoreJumplistHistory(state));
+      attempt(() => this._restoreJumplistHistory?.(state));
       attempt(() => this._restoreAnnotationDeletionFlag(state, reader));
       attempt(() => this._clearReaderPdfViewListeners(state));
       attempt(() => outerDoc?.removeEventListener('focusin', outerFocusinHandover, true));
       attempt(() => outerDoc?.removeEventListener('keydown', outerKeyHandler, true));
-      attempt(() => outerDoc?.removeEventListener('keydown', findBarReturnBridge, true));
+      attempt(() => detachFindShortcuts?.());
       attempt(() => state.indicatorEl?.remove());
       state.indicatorEl = null;
       attempt(() => {
@@ -1025,22 +1237,42 @@ var ZoteroVim = {
       clearTimeout(state._progressTimer);
       clearTimeout(state._statusTimer);
       // Best-effort save if the reader goes away while the overlay is open.
-      try { this._saveAndCloseAnnotationCommentOverlay(state); } catch (_) {}
-      if (reader.itemID && this._readerStateByItemID.get(reader.itemID) === state) {
-        // If the same attachment is open in several readers, promote another
-        // live state as the itemID fallback instead of deleting the entry.
-        let replacement = null;
-        for (const [, candidate] of this._readerState) {
-          if (candidate !== state && candidate.reader?.itemID === reader.itemID) {
-            replacement = candidate;
-            break;
+      attempt(() => this._saveAndCloseAnnotationCommentOverlay(state));
+      attempt(() => {
+        const itemID = reader.itemID;
+        if (itemID && this._readerStateByItemID.get(itemID) === state) {
+          // If the same attachment is open in several readers, promote another
+          // live state as the itemID fallback instead of deleting the entry.
+          let replacement = null;
+          for (const [, candidate] of this._readerState) {
+            if (candidate !== state && candidate.reader?.itemID === itemID) {
+              replacement = candidate;
+              break;
+            }
           }
+          if (replacement) this._readerStateByItemID.set(itemID, replacement);
+          else this._readerStateByItemID.delete(itemID);
         }
-        if (replacement) this._readerStateByItemID.set(reader.itemID, replacement);
-        else this._readerStateByItemID.delete(reader.itemID);
-      }
-      if (reader._instanceID) this._injectedReaders.delete(reader._instanceID);
+        if (reader._instanceID) this._injectedReaders.delete(reader._instanceID);
+      });
+      if (instanceID) this._readerState.delete(instanceID);
     };
+  },
+
+  /** Whether Zotero still lists this reader (its tab/window is open). */
+  _readerIsOpen(reader) {
+    const all = Zotero.Reader?._readers;
+    if (Array.isArray(all)) return all.includes(reader);
+    if (all && typeof all.values === 'function') return [...all.values()].includes(reader);
+    return true;
+  },
+
+  _dropReaderState(instanceID, state) {
+    try { state.cleanup(); } catch (e) {
+      Zotero.debug('[ZoteroVim] _dropReaderState cleanup: ' + e);
+    }
+    this._readerState.delete(instanceID);
+    this._injectedReaders.delete(instanceID);
   },
 
   _activeReaderPdfWin(reader, fallback = null) {
@@ -1102,7 +1334,18 @@ var ZoteroVim = {
     try {
       if (!el) return false;
       if (el.id === 'zv-annotation-comment-input') return true;
-      return !!(el.closest && el.closest('#zv-annotation-comment'));
+      if (el.closest?.('#zv-annotation-comment')) return true;
+      // Our own reader overlays contain inputs the plugin itself drives; they
+      // must not be mistaken for a Zotero-native editor (which would make the
+      // plugin inert and swallow their keys).
+      return !!el.closest?.([
+        '#zv-outline-picker',
+        '#zv-outline-explorer',
+        '#zv-toc-picker-overlay',
+        '#zv-marks-explorer',
+        '#zv-translation-popup',
+        '#zv-flash-panel',
+      ].join(','));
     } catch (_) {}
     return false;
   },
@@ -1110,12 +1353,18 @@ var ZoteroVim = {
   _nativeEditableFocused(reader, event, pdfWin) {
     try {
       const t = this._realEventTarget(event);
-      if (this._isEditableNode(t) && !this._isOwnOverlayNode(t)) return true;
+      if ((this._isEditableNode(t) || this._inFindPopup(t)) && !this._isOwnOverlayNode(t)) return true;
       const a1 = this._deepActiveElement(reader?._iframeWindow?.document);
-      if (this._isEditableNode(a1) && !this._isOwnOverlayNode(a1)) return true;
+      if ((this._isEditableNode(a1) || this._inFindPopup(a1)) && !this._isOwnOverlayNode(a1)) return true;
       const a2 = this._deepActiveElement(pdfWin?.document);
-      if (this._isEditableNode(a2) && !this._isOwnOverlayNode(a2)) return true;
+      if ((this._isEditableNode(a2) || this._inFindPopup(a2)) && !this._isOwnOverlayNode(a2)) return true;
     } catch (_) {}
+    return false;
+  },
+
+  /** Whether a node is inside Zotero's native find popup. */
+  _inFindPopup(el) {
+    try { return !!el?.closest?.('.find-popup'); } catch (_) {}
     return false;
   },
 
@@ -1147,6 +1396,8 @@ var ZoteroVim = {
         Zotero.debug('[ZoteroVim] _forwardReaderKey: no state for ' + reader._instanceID);
         return;
       }
+      const help = this._shortcutHelpForWindow?.(win);
+      if (help) { this._onShortcutHelpKeyDown(e, help); return; }
       const pdfWin = state.activePdfWin || this._activeReaderPdfWin(reader) || state.pdfWin;
       // A real editable (native or shadow-DOM, e.g. the review board) has
       // focus — leave the keystroke alone; do not steal focus to the PDF iframe.
@@ -1155,27 +1406,30 @@ var ZoteroVim = {
         Zotero.debug('[ZoteroVim] _forwardReaderKey: no pdfWin for ' + reader._instanceID);
         return;
       }
-      try { pdfWin.focus(); } catch (_) {}
+      // A chrome-level forwarded key must not move focus out of our tree or
+      // search input before the reader decides which UI owns the command.
+      const outlineFocused = state.outlineExplorerOpen
+        && this._readerOutlineExplorerFocused(state, pdfWin);
+      if (!state._outlinePicker && !outlineFocused) {
+        try { pdfWin.focus(); } catch (_) {}
+      }
       this._onKeyDown(e, reader, state, pdfWin);
     } catch (err) {
       Zotero.debug('[ZoteroVim] _forwardReaderKey error: ' + err);
     }
   },
 
-  _readerIsOpen(reader) {
-    const all = Zotero.Reader._readers;
-    if (Array.isArray(all)) return all.includes(reader);
-    if (all && typeof all.values === 'function') return [...all.values()].includes(reader);
-    return true;
-  },
-
-  _dropReaderState(instanceID, state) {
-    state.cleanup();
-    this._readerState.delete(instanceID);
-  },
-
   _syncReaderPdfViewListeners(reader, state) {
     if (!state?._pdfViewHandlers) return;
+    this._syncJumplist?.(reader, state);
+    this._syncShortcutHelp?.(state);
+    this._syncReaderThemePicker(state);
+    if (state._readerFlash && !this._readerFlashCurrent(state)) {
+      this._closeReaderFlash(state, false);
+    }
+    if (state._readerLinkHints && !this._readerLinkHintsCurrent(state, state._readerLinkHints)) {
+      this._closeReaderLinkHints?.(state);
+    }
 
     const primaryWin = reader?._internalReader?._primaryView?._iframeWindow;
     const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
@@ -1187,12 +1441,30 @@ var ZoteroVim = {
 
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
       if (wantedWins.includes(viewWin)) continue;
+      if (state._readerFlash?.pdfWin === viewWin) {
+        this._closeReaderFlash(state, false);
+      }
+      if (state._translationPopup?.pdfWin === viewWin) {
+        this._closeTranslationPopup(state, false);
+      }
+      if (state._outlinePicker?.pdfWin === viewWin) {
+        this._closeReaderOutlinePicker(state, false);
+      }
+      if (state._outlineExplorerPdfWin === viewWin) {
+        this._closeReaderOutlineExplorer(state);
+      }
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
+      try { viewWin.removeEventListener('pointerdown', handlers.pointerdown, true); } catch (_) {}
       try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
-      try { viewWin.document.removeEventListener('selectionchange', handlers.selection); } catch (_) {}
+      try {
+        viewWin.document.removeEventListener('selectionchange', handlers.selection);
+        viewWin.document.removeEventListener('copy', handlers.copy, true);
+      } catch (_) {}
       try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
+      try { this._clearOrderedReaderVisual?.(state, viewWin); } catch (_) {}
+      try { this._clearReaderJumpCue?.(state, viewWin); } catch (_) {}
       state._pdfViewHandlers.delete(viewWin);
     }
 
@@ -1203,13 +1475,26 @@ var ZoteroVim = {
       const handlers = {
         keyDown: (e) => this._onKeyDown(e, reader, state, viewWin),
         keyUp: (e) => this._onKeyUp(e, state, viewWin),
-        blur: () => {
+        blur: (event) => {
           this._stopSmoothHoldScroll(state, viewWin);
+          if (event?.target === viewWin) {
+            state._readerJumpRequest = null;
+            this._closeReaderLinkHints?.(state, viewWin);
+          }
           if (state.cursorFindPending) {
             state.cursorFindPending = null;
             this._updateIndicator(state);
           }
         },
+        pointerdown: (event) => {
+          if (event.button === 0) state._readerJumpRequest = null;
+          this._closeReaderLinkHints?.(state);
+          if (event.button === 0 && !state._readerFlash && !state._translationPopup
+              && event.target?.closest?.('.page')) {
+            this._clearOrderedReaderVisual(state, viewWin);
+          }
+        },
+        copy: (event) => this._copyOrderedReaderSelection?.(event, state, viewWin),
         selection: () => {
           try {
             const sel = viewWin.getSelection?.();
@@ -1221,9 +1506,13 @@ var ZoteroVim = {
               };
             }
             if (!sel || sel.isCollapsed) state.selectionParams = null;
+            if (state.mode === 'visual' && !state._statusActive
+                && viewWin === (state.activePdfWin || state.pdfWin)) this._updateIndicator(state);
           } catch (_) {}
         },
         scroll: () => {
+          this._refreshReaderFlash?.(state, viewWin);
+          this._closeReaderLinkHints?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
           }
@@ -1233,6 +1522,8 @@ var ZoteroVim = {
           this._showReaderProgress(state, viewWin);
         },
         resize: () => {
+          this._refreshReaderFlash?.(state, viewWin);
+          this._closeReaderLinkHints?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
           }
@@ -1243,7 +1534,11 @@ var ZoteroVim = {
       try { viewWin.addEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.addEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.addEventListener('blur', handlers.blur, true); } catch (_) {}
-      try { viewWin.document.addEventListener('selectionchange', handlers.selection); } catch (_) {}
+      try { viewWin.addEventListener('pointerdown', handlers.pointerdown, true); } catch (_) {}
+      try {
+        viewWin.document.addEventListener('selectionchange', handlers.selection);
+        viewWin.document.addEventListener('copy', handlers.copy, true);
+      } catch (_) {}
       try { viewWin.addEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try {
         handlers.scrollEl = viewWin.document.getElementById('viewerContainer')
@@ -1255,8 +1550,13 @@ var ZoteroVim = {
     }
 
     this._patchReaderKeyForwarding(reader, state);
-    this._patchJumplistHistory(reader, state);
     this._patchReaderTextAnnotationFocus(reader, state);
+    try { this._syncReaderSplitGutters?.(reader, state); } catch (e) {
+      Zotero.debug('[ZoteroVim] split gutter sync: ' + e);
+    }
+    try { this._syncReaderFocusCue?.(reader, state); } catch (e) {
+      Zotero.debug('[ZoteroVim] focus cue sync: ' + e);
+    }
     const progressMode = this.getReaderProgressMode();
     if (state._progressPreference !== progressMode) {
       state._progressPreference = progressMode;
@@ -1267,6 +1567,9 @@ var ZoteroVim = {
     if (progressMode === 'always'
         && !state._statusActive && state.indicatorEl?.style.display === 'none') {
       this._updateIndicator(state);
+    }
+    try { this._syncReaderSplitFocus?.(reader, state); } catch (e) {
+      Zotero.debug('[ZoteroVim] split focus sync: ' + e);
     }
   },
 
@@ -1310,7 +1613,7 @@ var ZoteroVim = {
             // PDF window), so the keystroke never reaches the KeyboardManager.
             if (zv._nativeEditableFocused(reader, event, view._iframeWindow)) return;
             const keyStr = zv._keyString(event);
-            if (zv._readerConsumesKey(state, keyStr)) return;
+            if (zv._readerConsumesKey(state, keyStr, view._iframeWindow)) return;
           } catch (_) {}
           return orig.call(view, event);
         };
@@ -1361,9 +1664,17 @@ var ZoteroVim = {
         // and caused an endless re-patch loop.
         if (patches.has(view)) continue;
         if (typeof view._textAnnotationFocused !== 'function') continue;
+        const zv = this;
         const orig = view._textAnnotationFocused;
         const wrapperFn = function () {
           try {
+            if (zv._shortcutHelpForWindow?.(reader._window
+                || reader._iframe?.ownerDocument?.defaultView)) return true;
+            if (state._translationPopup?.pdfWin === view._iframeWindow
+                || state._readerFlash?.pdfWin === view._iframeWindow) return true;
+            if (state._outlinePicker?.pdfWin === view._iframeWindow
+                || zv._readerOutlineExplorerFocused(state, view._iframeWindow)) return true;
+            if (state._readerLinkHints?.pdfWin === view._iframeWindow) return true;
             const input = state._commentOverlayInput;
             if (input?.isConnected
                 && view._iframeWindow?.document?.activeElement === input) {
@@ -1417,14 +1728,20 @@ var ZoteroVim = {
   },
 
   _clearReaderPdfViewListeners(state) {
+    if (state) state._readerSplitFocus = null;
     if (!state?._pdfViewHandlers) return;
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
       try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
       try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
       try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
+      try { viewWin.removeEventListener('pointerdown', handlers.pointerdown, true); } catch (_) {}
       try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
-      try { viewWin.document.removeEventListener('selectionchange', handlers.selection); } catch (_) {}
+      try {
+        viewWin.document.removeEventListener('selectionchange', handlers.selection);
+        viewWin.document.removeEventListener('copy', handlers.copy, true);
+      } catch (_) {}
       try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
+      try { this._clearReaderJumpCue?.(state, viewWin); } catch (_) {}
     }
     state._pdfViewHandlers.clear();
   },
@@ -1436,10 +1753,12 @@ var ZoteroVim = {
     el.id = 'zotero-vim-mode-indicator';
     el.setAttribute('style', [
       'position:fixed', 'bottom:10px', 'right:14px', 'z-index:9999',
-      'font:bold 12px/1.4 monospace', 'color:#fff',
-      'background:rgba(0,0,0,0.65)', 'padding:2px 8px',
-      'border-radius:3px', 'pointer-events:none',
-      'display:none', 'user-select:none',
+      'font:600 11px/1.5 monospace', 'color:var(--zv-theme-text, #edf0f5)',
+      'background:var(--zv-theme-surface, #23262d)', 'padding:2px 8px',
+      'border:1px solid var(--zv-theme-border, #49515e)', 'border-inline-start-width:3px',
+      'border-radius:6px', 'box-shadow:0 1px 4px #0003',
+      'max-width:calc(100% - 28px)', 'box-sizing:border-box', 'overflow-wrap:anywhere',
+      'pointer-events:none', 'display:none', 'user-select:none',
     ].join(';'));
     doc.body?.appendChild(el);
     return el;
@@ -1449,6 +1768,7 @@ var ZoteroVim = {
   _injectSelectionCSS(pdfWin) {
     try {
       const doc = pdfWin.document;
+      this._attachTheme(doc);
       if (doc.getElementById('zv-sel-css')) return;
       const s = doc.createElement('style');
       s.id = 'zv-sel-css';
@@ -1456,10 +1776,34 @@ var ZoteroVim = {
         // Force user-select on the text layer so programmatic selection shows.
         '.textLayer { user-select: text !important; -moz-user-select: text !important; }',
         '.textLayer span { user-select: text !important; cursor: text !important; }',
-        // Visible selection colour in both light and dark themes.
-        '.textLayer ::selection { background: rgba(0, 140, 255, 0.6) !important; color: inherit !important; }',
+        // Use the same colors for native selection and the Flash preview.
+        ':root { --zv-selection-rgb: var(--zv-theme-selection-rgb, 0, 140, 255); --zv-selection-opacity: var(--zv-theme-selection-opacity, 0.6); }',
         '@media (prefers-color-scheme: dark) {',
-        '  .textLayer ::selection { background: rgba(255, 180, 0, 0.75) !important; color: inherit !important; }',
+        '  :root { --zv-selection-rgb: var(--zv-theme-selection-rgb, 255, 180, 0); --zv-selection-opacity: var(--zv-theme-selection-opacity, 0.75); }',
+        '}',
+        '.textLayer ::selection {',
+        '  background-color: rgba(var(--zv-selection-rgb), var(--zv-selection-opacity)) !important;',
+        '  color: inherit !important;',
+        '}',
+        '.textLayer ::highlight(zv-flash-selection) {',
+        '  background-color: rgba(var(--zv-selection-rgb), var(--zv-selection-opacity));',
+        '}',
+        '.zv-flash-selection-preview {',
+        '  opacity: calc(var(--zv-selection-opacity) * var(--zv-flash-text-layer-opacity, 1));',
+        '}',
+        '.zv-flash-selection-rect { background-color: rgb(var(--zv-selection-rgb)); }',
+        ':root[data-zv-flash-preview] .textLayer ::selection { background: transparent !important; }',
+        // Brief outline around a followed link/heading target (link hints).
+        '.page[data-zv-jump-cue]::before {',
+        '  content: ""; display: block; position: absolute; inset: var(--zv-jump-cue-inset);',
+        '  pointer-events: none; z-index: 8; border-radius: 7px;',
+        '  background: var(--zv-theme-accent-faint, rgba(68, 196, 185, 0.08)); outline: 2px solid var(--zv-theme-accent, #208d86); outline-offset: 4px;',
+        '  box-shadow: 0 0 0 6px var(--zv-theme-control, rgba(247, 255, 254, 0.78)), 0 0 15px var(--zv-theme-accent-tint, rgba(26, 119, 114, 0.25));',
+        '  animation: zv-jump-cue-fade 1.4s ease-out both;',
+        '}',
+        '@keyframes zv-jump-cue-fade { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }',
+        '@media (prefers-reduced-motion: reduce) {',
+        '  .page[data-zv-jump-cue]::before { animation: none; }',
         '}',
         // Blinking cursor animation for visual mode.
         '@keyframes zv-cursor-blink {',
@@ -1473,19 +1817,30 @@ var ZoteroVim = {
     }
   },
 
+  _setIndicatorTone(el, role) {
+    const fallback = {
+      accent: '#a7c3ed', hint: '#e5c58e', success: '#a6c9b6',
+      danger: '#efaeb4', border: '#49515e',
+    };
+    el.style.borderInlineStartColor = 'var(--zv-theme-' + role + ', ' + fallback[role] + ')';
+  },
+
+  _statusIndicatorTone(message) {
+    if (message.startsWith('✗')) return 'danger';
+    if (message.startsWith('✓') || message.startsWith('-- NOTE INSERT')) return 'success';
+    if (message.startsWith('-- NOTE NORMAL')) return 'border';
+    return 'accent';
+  },
+
   /** Briefly flash a message in the mode indicator (for visible debugging). */
   _showStatus(state, msg, ms = 2000) {
     if (!state.indicatorEl) return;
     const el = state.indicatorEl;
     el.style.display = 'block';
     el.textContent = msg;
-    el.style.fontWeight = 'bold';
+    el.style.fontWeight = '600';
     state._statusActive = true;
-    el.style.background =
-      msg.startsWith('✓') ? 'rgba(50,150,50,0.9)'    :  // green  — success
-      msg.startsWith('→') ? 'rgba(60,100,180,0.9)'   :  // blue   — info/navigation
-      msg.startsWith('▶') ? 'rgba(60,100,180,0.9)'   :  // blue   — action in progress
-                            'rgba(180,40,40,0.9)';       // red    — error (✗ / other)
+    this._setIndicatorTone(el, this._statusIndicatorTone(msg));
     clearTimeout(state._statusTimer);
     state._statusTimer = setTimeout(() => {
       state._statusActive = false;
@@ -1495,6 +1850,16 @@ var ZoteroVim = {
   },
 
   _setMode(state, mode) {
+    if (mode !== state.mode) this._closeReaderFlash?.(state, false);
+    if (mode !== 'visual' && mode !== 'cursor') state._flashSelection = null;
+    if (mode !== 'visual') this._clearOrderedReaderVisual?.(state);
+    if (state._outlinePicker && mode !== state.mode) {
+      this._closeReaderOutlinePicker(state, false);
+    }
+    if (state._translationPopup && mode !== state.mode) {
+      this._closeTranslationPopup(state, false);
+    }
+    if (mode !== state.mode) this._closeReaderLinkHints?.(state);
     if (mode !== 'normal') this._stopSmoothHoldScroll(state, state.pdfWin);
     // Leaving insert mode invalidates any insert session that is still being
     // prepared asynchronously, so an Esc during annotation-item resolution
@@ -1524,6 +1889,41 @@ var ZoteroVim = {
     this._hideSpacekeys(state);
   },
 
+  /** Describe the selection in the active PDF pane and its available actions. */
+  _readerVisualIndicator(state, buffer) {
+    const pdfWin = state.activePdfWin || state.pdfWin;
+    if (!pdfWin) return '';
+    const text = this._readerSelectedText(state, pdfWin);
+    let count = 0;
+    for (const _ of text) count++;
+    const zh = this._isZhLocale();
+    const unit = count === 1 && this._uiLanguage() === 'en' ? 'char'
+      : this._uiText('zv.ui.characters', zh ? '字符' : 'chars');
+    const length = count + ' ' + unit;
+    if (!count || buffer) return length;
+
+    const bindings = this.getBindings();
+    const visualKeys = Object.keys(bindings).filter(key => key.startsWith('visual:'));
+    const annotate = visualKeys.some(key => key.startsWith('visual:z')
+      && /^(highlight|underline|addNote)/.test(bindings[key]));
+    const hints = [];
+    for (const [preferred, action, label, en, cn] of [
+      ['y', 'copySelection', 'copy', 'Copy', '复制'],
+      ['i', 'addNote', 'comment', 'Comment', '批注'],
+      ['z', '', 'annotate', 'Annotate', '标注'],
+      ['t', 'translateSelection', 'translate', 'Translate', '翻译'],
+    ]) {
+      let key = preferred;
+      if (action && bindings['visual:' + preferred] !== action) {
+        key = visualKeys.find(key => bindings[key] === action)?.slice('visual:'.length);
+      }
+      if (key && (action || annotate)) {
+        hints.push((this._shortcutKeyDisplay?.(key) || key) + ' ' + this._uiText('zv.ui.' + label, zh ? cn : en));
+      }
+    }
+    return [length, ...hints].join(' · ');
+  },
+
   /** Refresh the mode indicator text (mode + any pending key buffer). */
   _updateIndicator(state, bufferOverride) {
     if (!state.indicatorEl) return;
@@ -1542,20 +1942,24 @@ var ZoteroVim = {
       }
       state.indicatorEl.style.display = 'block';
       state.indicatorEl.textContent = progress;
-      state.indicatorEl.style.background = 'rgba(0,0,0,0.42)';
+      this._setIndicatorTone(state.indicatorEl, 'border');
       state.indicatorEl.style.fontWeight = 'normal';
       return;
     }
     state.indicatorEl.style.display = 'block';
     const prefix = (state.countBuffer && mode === 'normal') ? state.countBuffer : '';
-    state.indicatorEl.textContent =
-      '-- ' + mode.toUpperCase() + ' --' + (prefix || buffer ? '  ' + prefix + buffer : '')
+    const body = state._readerBodyText && (mode === 'visual' || mode === 'cursor')
+      ? (this._isZhLocale() ? ' · ' : ' ')
+        + this._uiText('zv.ui.body', this._isZhLocale() ? '正文' : 'BODY') : '';
+    const visual = mode === 'visual' ? this._readerVisualIndicator(state, buffer) : '';
+    const label = '-- ' + mode.toUpperCase() + body + ' --'
+      + (prefix || buffer ? '  ' + prefix + buffer : '')
+      + (visual ? '  ·  ' + visual : '')
       + (progress ? '  ·  ' + progress : '');
-    state.indicatorEl.style.fontWeight = 'bold';
-    state.indicatorEl.style.background =
-      mode === 'visual' ? 'rgba(80,120,200,0.85)' :
-      mode === 'cursor' ? 'rgba(180,120,40,0.9)'  :
-      mode === 'insert' ? 'rgba(50,150,80,0.85)'  : 'rgba(0,0,0,0.65)';
+    if (state.indicatorEl.textContent !== label) state.indicatorEl.textContent = label;
+    state.indicatorEl.style.fontWeight = '600';
+    const tone = { visual: 'accent', cursor: 'hint', insert: 'success' };
+    this._setIndicatorTone(state.indicatorEl, tone[mode] || 'border');
   },
 
   _readerProgressText(state) {
@@ -1582,7 +1986,10 @@ var ZoteroVim = {
       if (!state._statusActive) this._updateIndicator(state);
       return;
     }
-    state.activePdfWin = pdfWin || state.activePdfWin;
+    // Loading/zooming a background split also emits scroll. Progress must
+    // never change which pane will receive the next forwarded Vim key.
+    const active = state.activePdfWin || state.pdfWin;
+    if (pdfWin && active && pdfWin !== active) return;
     clearTimeout(state._progressTimer);
     state._progressVisible = mode === 'transient';
     if (!state._statusActive) this._updateIndicator(state);
@@ -1735,6 +2142,24 @@ var ZoteroVim = {
   },
 
   _onKeyDown(event, reader, state, pdfWin) {
+    const help = this._shortcutHelpForWindow?.(reader?._window
+      || reader?._iframe?.ownerDocument?.defaultView);
+    if (help) { this._onShortcutHelpKeyDown(event, help); return; }
+    if (state._readerFlash) {
+      if (state._readerFlash.pdfWin === pdfWin) {
+        if (this._readerFlashCurrent(state)) this._onReaderFlashKeyDown(event, state);
+        else {
+          this._closeReaderFlash(state, false);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+      this._closeReaderFlash(state, false);
+    }
+    if (state._orderedVisual && state._orderedVisual.pdfWin !== pdfWin) {
+      this._clearOrderedReaderVisual(state);
+    }
     state.activePdfWin = pdfWin || state.activePdfWin;
 
     // TOC fuzzy picker: intercept navigation keys even while its input has
@@ -1744,19 +2169,38 @@ var ZoteroVim = {
       return;
     }
 
-    // Link-hint mode (f): letters pick a link, Escape/Backspace navigate.
-    if (state.linkHintMode) {
-      this._onLinkHintKeyDown(event, state, pdfWin);
+    // Heading picker: its input lives in the PDF document too, so it must be
+    // handled before the native-editable guard.
+    if (state._outlinePicker?.pdfWin === pdfWin) {
+      this._onReaderOutlinePickerKeyDown(event, state);
       return;
     }
 
     // While a Zotero-native editor (annotation popup / sidebar comment /
     // find input) has DOM focus, the plugin is completely inert: it must
     // never consume keys or move focus, otherwise typing in Zotero's own
-    // editors loses focus.
-    if (this._nativeEditableFocused(reader, event, pdfWin)) return;
+    // editors loses focus.  Open link hints close rather than linger.
+    if (this._nativeEditableFocused(reader, event, pdfWin)) {
+      this._closeReaderLinkHints?.(state);
+      return;
+    }
 
-    if (state.outlineExplorerOpen) {
+    this._onReaderFocusCueEvent?.(state, { kind: 'pdf', win: pdfWin }, event);
+
+    if (state._translationPopup) {
+      this._onTranslationPopupKeyDown(event, state);
+      return;
+    }
+
+    // Visible-link hints (f): labels pick a link, annotation or citation.
+    // Keys the hint system does not own fall through to normal mode after it
+    // closes, matching upstream.
+    if (state._readerLinkHints) {
+      if (this._onReaderLinkHintKeyDown(event, state, pdfWin)) return;
+    }
+    if (this._onReaderThemePickerKeyDown(event, state)) return;
+
+    if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) {
       if (this._onReaderOutlineExplorerKeyDown(event, reader, state, pdfWin)) {
         return;
       }
@@ -1875,6 +2319,19 @@ var ZoteroVim = {
       state.keyTimeout = null;
       this._updateIndicator(state);
       this._hideSpacekeys(state);
+      return;
+    }
+
+    // A pending bracket chord is cancelled by Escape instead of turning into
+    // an annotation jump (the bare bracket only fires on timeout).
+    if (keyStr === 'escape' && this._isReaderBracketPrefix(state.mode + ':', state.keyBuffer)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      state.keyBuffer = '';
+      state.countBuffer = '';
+      clearTimeout(state.keyTimeout);
+      state.keyTimeout = null;
+      this._updateIndicator(state);
       return;
     }
 
@@ -2000,11 +2457,20 @@ var ZoteroVim = {
     const exact    = bindings[modePrefix + newBuffer];
 
     if (possible.length === 0 && !exact) {
+      // A pending [ / ] chord that does not complete falls back to the bare
+      // bracket's annotation jump, then handles this key as a fresh command.
+      // This keeps [ / ] working exactly as before even when the user types
+      // the next key quickly or presses the other bracket.
+      const bracketAction = this._isReaderBracketPrefix(modePrefix, state.keyBuffer)
+        ? bindings[modePrefix + state.keyBuffer] : '';
+      const pendingCount = state.countBuffer ? parseInt(state.countBuffer, 10) : 0;
       state.keyBuffer = '';
       state.countBuffer = '';
       clearTimeout(state.keyTimeout);
       state.keyTimeout = null;
+      this._updateIndicator(state);
       this._updateSpacekeys(state, modePrefix);   // buffer cleared → hide the popup
+      if (bracketAction) state.executeAction(bracketAction, pendingCount);
       const sp = Object.keys(bindings).filter(k => this._bindingMatchesPrefix(k, modePrefix, keyStr));
       const se = bindings[modePrefix + keyStr];
       if (sp.length === 0 && !se) return;
@@ -2042,6 +2508,11 @@ var ZoteroVim = {
       targetWin?.focus();
     } catch (_) {}
     if (hadOverlay) {
+      // Zotero's reader clears the annotation selection on Escape before our
+      // handler runs. Re-select after saving so the annotation you just
+      // annotated stays visibly selected (scroll position is preserved).
+      const key = state.lastAnnotationKey;
+      if (key) this._selectAnnotationQuietly(reader, key);
       this._showStatus(state, saved ? '✓ saved' : '✗ save failed', saved ? 1200 : 2500);
     }
   },
@@ -2087,6 +2558,14 @@ var ZoteroVim = {
     this._updateIndicator(state);
   },
 
+  /**
+   * Whether `buffer` is a bare reader bracket chord. Those stay usable on
+   * their own, so the longer [a/[f/... chords only get a short pending window.
+   */
+  _isReaderBracketPrefix(modePrefix, buffer) {
+    return modePrefix === 'normal:' && (buffer === '[' || buffer === ']');
+  },
+
   _processBuffer(buffer, exact, possible, modePrefix, bindings, state) {
     clearTimeout(state.keyTimeout);
     state.keyTimeout = null;
@@ -2095,6 +2574,10 @@ var ZoteroVim = {
     // while the user decides what to press.
     const leader = this.getLeaderKey();
     const leaderChord = buffer.length > 0 && buffer.charAt(0) === leader;
+    // A bare [ / ] must still jump annotations: wait only briefly for a
+    // target suffix (a/f/t/s/m), then run the annotation jump.
+    const bracketChord = this._isReaderBracketPrefix(modePrefix, buffer)
+      && longerPossible.length > 0;
     const pendingTimeout = leaderChord ? 10000 : 1200;
 
     if (exact && longerPossible.length === 0) {
@@ -2117,7 +2600,7 @@ var ZoteroVim = {
         this._updateIndicator(state);
         this._updateSpacekeys(state, modePrefix);
         state.executeAction(exact, count);
-      }, leaderChord ? 10000 : 800);
+      }, leaderChord ? 10000 : bracketChord ? 420 : 800);
       return;
     }
     if (!exact && possible.length > 0) {
@@ -2155,8 +2638,15 @@ var ZoteroVim = {
    * whether Zotero's forwarded keydown (KeyboardManager) should be allowed to
    * handle the key too (Read Aloud, hand/pointer tools, find, …).
    */
-  _readerConsumesKey(state, keyStr) {
+  _readerConsumesKey(state, keyStr, pdfWin = null) {
     if (!keyStr) return false;
+    if (this._shortcutHelpForWindow?.(state.reader?._window
+        || state.reader?._iframe?.ownerDocument?.defaultView)) return true;
+    if (state._outlinePicker && (!pdfWin || state._outlinePicker.pdfWin === pdfWin)) return true;
+    if (state._readerFlash && (!pdfWin || state._readerFlash.pdfWin === pdfWin)) return true;
+    if (this._readerThemePickerOwnsKey(state, keyStr)) return true;
+    if (state.outlineExplorerOpen && this._readerOutlineExplorerFocused(state, pdfWin)) return true;
+    if (state._translationPopup) return true;
     if (state.mode === 'insert') {
       if (this.getBindings()['insert:' + keyStr]) return true;
       // While editing an annotation comment the plugin traps printable
@@ -2176,8 +2666,8 @@ var ZoteroVim = {
     if (state.marksExplorerOpen) return true;
     // The TOC fuzzy picker owns the keyboard while open.
     if (state.tocPickerOpen) return true;
-    // Link-hint mode owns the keyboard while open.
-    if (state.linkHintMode) return true;
+    // Visible-link hints own the keyboard while open.
+    if (state._readerLinkHints) return true;
     // f/F/t/T owns exactly one following key, including keys Zotero would
     // otherwise forward to its KeyboardManager (for example r/read-aloud).
     if (state.mode === 'cursor' && state.cursorFindPending) return true;
@@ -2213,9 +2703,39 @@ var ZoteroVim = {
 
   // ── Action dispatcher ─────────────────────────────────────────────────────
 
+  /** Map an action name to its annotation style, if it is a palette action. */
+  _annotationStyleForAction(action) {
+    if (action === 'recolorBlack') return { type: 'recolor', color: '#000000' };
+    const match = /^(highlight|underline|recolor)([A-Z][a-z]+)$/.exec(action);
+    const colorName = match?.[2].toLowerCase();
+    return Object.hasOwn(this.COLORS, colorName)
+      ? { type: match[1], color: this.COLORS[colorName] } : null;
+  },
+
   _executeAction(action, reader, state, pdfWin, count = 0) {
     try {
+      state._readerJumpRequest = null;
       Zotero.debug('[ZoteroVim] Action: ' + action + ' (mode:' + state.mode + ', count:' + count + ')');
+
+      if (action === 'openSettings') {
+        this._openSettings(state,
+          reader._window || reader._iframe?.ownerDocument?.defaultView, pdfWin);
+        return;
+      }
+
+      if (action === 'showShortcutHelp') {
+        this._openShortcutHelp(state,
+          reader._window || reader._iframe?.ownerDocument?.defaultView, pdfWin);
+        return;
+      }
+
+      if (action === 'openCommandPalette') {
+        if (state.mode === 'normal') {
+          this._openShortcutHelp(state,
+            reader._window || reader._iframe?.ownerDocument?.defaultView, pdfWin, true);
+        }
+        return;
+      }
 
       // User-defined plugin commands (Settings → Plugin commands).
       if (this.isPluginCommandAction(action)) {
@@ -2239,16 +2759,68 @@ var ZoteroVim = {
         return;
       }
 
-      if ([
-        'deleteAnnotation', 'recolorYellow', 'recolorRed', 'recolorGreen',
-        'recolorBlue', 'recolorPurple', 'highlightYellow', 'highlightRed',
-        'highlightGreen', 'highlightBlue', 'highlightPurple', 'addNote',
-      ].includes(action) && this._readerChangeTargetAvailable(
-        action,
-        reader,
-        state,
-        pdfWin
-      )) {
+      // Annotation palette: in Visual mode (and any non-Normal mode) the
+      // colour chords create a new highlight/underline on the selection; in
+      // Normal mode they restyle the selected annotation in place.
+      const style = this._annotationStyleForAction(action);
+      if (style) {
+        const { type, color } = style;
+        if (action === 'recolorBlack') {
+          const target = this._annotationStyleTarget(state, reader);
+          if (!target || target.annotationType !== 'text') {
+            this._showStatus(state, this._isZhLocale()
+              ? '✗ 仅文本标注可改为黑色' : '✗ Only text annotations can be black', 1800);
+            return;
+          }
+          state.lastReaderChange = { action, count };
+          return this._styleAnnotation(state, reader, target, color, null);
+        }
+        if (type === 'recolor') {
+          // The five original z bindings keep their jump-key behaviour.
+          if (this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
+            state.lastReaderChange = { action, count };
+          }
+          return this._recolorAnnotation(state, reader, color);
+        }
+        if (state.mode !== 'normal') {
+          if (this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
+            state.lastReaderChange = { action, count };
+          }
+          return this._annotateSelection(state, reader, pdfWin, type, color);
+        }
+        const target = this._annotationStyleTarget(state, reader);
+        if (!target) {
+          this._showStatus(state, this._isZhLocale()
+            ? '✗ 请先选中一个可编辑的标注' : '✗ Select an editable annotation', 2000);
+          return;
+        }
+        // Text annotations only support colour changes, never a type change.
+        const recolor = target.annotationType === 'text';
+        if (!recolor && !this._canConvertAnnotation(target)) {
+          this._showStatus(state, this._isZhLocale()
+            ? '请选择一条高亮或下划线' : 'Select a highlight or underline', 1800);
+          return;
+        }
+        state.lastReaderChange = { action, count };
+        return this._styleAnnotation(state, reader, target, color, recolor ? null : type);
+      }
+
+      // Explicit highlight ↔ underline conversion, keeping the current colour.
+      if (action === 'restyleHighlight' || action === 'restyleUnderline') {
+        const target = this._annotationStyleTarget(state, reader);
+        if (!target || !this._canConvertAnnotation(target)) {
+          this._showStatus(state, this._isZhLocale()
+            ? '请选择一条高亮或下划线' : 'Select a highlight or underline', 1800);
+          return;
+        }
+        const type = action === 'restyleHighlight' ? 'highlight' : 'underline';
+        state.lastReaderChange = { action, count };
+        return this._styleAnnotation(state, reader, target,
+          target.annotationColor || this.getDefaultHighlightColor(), type);
+      }
+
+      if ((action === 'deleteAnnotation' || action === 'addNote')
+          && this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
         state.lastReaderChange = { action, count };
       }
 
@@ -2261,8 +2833,8 @@ var ZoteroVim = {
       // count; `G`/`gg` with a count jump to that page number.
       const n = Math.max(1, count || 1);
 
-      // Scrolling / page navigation clears any active annotation selection so that
-      // zb (recolorBlue) correctly falls through to the scroll-to-bottom path.
+      // Scrolling and page navigation clear the plugin's last annotation jump
+      // so z recolours only act after an explicit annotation jump.
       const clearAnnotation = () => { state.lastAnnotationKey = null; };
 
       // While the PDF document is still loading there is nothing rendered to
@@ -2293,7 +2865,11 @@ var ZoteroVim = {
         case 'zoomReset':    clearAnnotation(); this._zoomReset(pdfWin);                       break;
         case 'navigateBack':
         case 'navigateForward':
-          this._navigateReaderHistory(reader, state, pdfWin, action === 'navigateForward', n);
+          if (this._jumplistEnabled?.()) {
+            this._navigateJumplist(reader, state, pdfWin, action === 'navigateForward', n);
+          } else {
+            this._navigateReaderHistory(reader, state, pdfWin, action === 'navigateForward', n);
+          }
           break;
 
         case 'prevPage':
@@ -2365,21 +2941,37 @@ var ZoteroVim = {
           break;
 
         case 'openSearch':
-          this._jumplistMark(reader, pdfWin);
-          this._openSearch(reader, pdfWin);
+          this._jumplistMark?.(reader, pdfWin);
+          this._openSearch(reader);
           break;
         case 'fuzzyTOC':        this._openTOCPicker(state, reader, pdfWin); break;
+        case 'readerCaptionPick':
+          this._openTOCPicker(state, reader, pdfWin, 'captions'); break;
         case 'followLink':      this._showLinkHints(state, pdfWin);         break;
         case 'searchWordForward':
-          this._jumplistMark(reader, pdfWin);
+          this._jumplistMark?.(reader, pdfWin);
           this._searchWordUnderCursor(state, reader, pdfWin, false);
           break;
         case 'searchWordBackward':
-          this._jumplistMark(reader, pdfWin);
+          this._jumplistMark?.(reader, pdfWin);
           this._searchWordUnderCursor(state, reader, pdfWin, true);
           break;
-        case 'prevAnnotation':  this._navigateAnnotation(state, reader, -1); break;
-        case 'nextAnnotation':  this._navigateAnnotation(state, reader, +1); break;
+        case 'prevAnnotation':  this._navigateAnnotation(state, reader, -1, pdfWin); break;
+        case 'nextAnnotation':  this._navigateAnnotation(state, reader, +1, pdfWin); break;
+        case 'prevBookmark':
+        case 'nextBookmark':
+          this._traverseReaderTargets(state, reader, pdfWin, 'bookmark',
+            action === 'nextBookmark' ? 1 : -1);
+          break;
+        case 'prevHeading':
+        case 'nextHeading':
+        case 'prevFigure':
+        case 'nextFigure':
+        case 'prevTable':
+        case 'nextTable':
+          this._traverseReaderTargets(state, reader, pdfWin,
+            action.slice(4).toLowerCase(), action.startsWith('next') ? 1 : -1);
+          break;
         case 'editAnnotation':
           if (this.isModeEnabled('insert')) {
             this._setMode(state, 'insert');
@@ -2388,11 +2980,6 @@ var ZoteroVim = {
           }
           break;
         case 'deleteAnnotation':  this._deleteAnnotation(state, reader);                        break;
-        case 'recolorYellow':   this._recolorAnnotation(state, reader, this.COLORS.yellow); break;
-        case 'recolorRed':      this._recolorAnnotation(state, reader, this.COLORS.red);    break;
-        case 'recolorGreen':    this._recolorAnnotation(state, reader, this.COLORS.green);  break;
-        case 'recolorBlue':     this._recolorAnnotation(state, reader, this.COLORS.blue);   break;
-        case 'recolorPurple':   this._recolorAnnotation(state, reader, this.COLORS.purple); break;
         case 'filterYellow':    this._filterByColor(state, reader, this.COLORS.yellow); break;
         case 'filterRed':       this._filterByColor(state, reader, this.COLORS.red);    break;
         case 'filterGreen':     this._filterByColor(state, reader, this.COLORS.green);  break;
@@ -2404,7 +2991,7 @@ var ZoteroVim = {
         case 'yankParagraph':         this._yankParagraph(state, pdfWin);           break;
         case 'clearSearch':       this._clearSearch(reader, pdfWin);         break;
         case 'findNext':
-          this._jumplistMark(reader, pdfWin);
+          this._jumplistMark?.(reader, pdfWin);
           if (!this._isSearchActive(reader)) {
             if (!this._resumeSearch(reader, pdfWin, false)) {
               this._showStatus(state, 'No active search — press / to search', 1500);
@@ -2415,7 +3002,7 @@ var ZoteroVim = {
             Zotero.debug('[ZoteroVim] findNext: ' + e); }
           break;
         case 'findPrevious':
-          this._jumplistMark(reader, pdfWin);
+          this._jumplistMark?.(reader, pdfWin);
           if (!this._isSearchActive(reader)) {
             if (!this._resumeSearch(reader, pdfWin, true)) {
               this._showStatus(state, 'No active search — press / to search', 1500);
@@ -2426,12 +3013,24 @@ var ZoteroVim = {
             Zotero.debug('[ZoteroVim] findPrevious: ' + e); }
           break;
 
+        case 'toggleReaderBodyText':
+          this._toggleReaderBodyText(state, pdfWin);
+          break;
+
         case 'enterVisual':
           if (this.isModeEnabled('visual')) this._enterVisualMode(state, pdfWin);
           break;
         case 'enterCursor':
           if (this.isModeEnabled('cursor')) this._enterCursorMode(state, pdfWin);
           break;
+        case 'flashCursor':
+        case 'flashVisual': {
+          const mode = action === 'flashCursor' ? 'cursor' : 'visual';
+          if (state.mode === 'normal' || state.mode === mode) {
+            this._openReaderFlash(state, pdfWin, mode);
+          }
+          break;
+        }
         case 'enterInsert':
           if (this.isModeEnabled('insert')) {
             this._setMode(state, 'insert');
@@ -2460,8 +3059,8 @@ var ZoteroVim = {
         case 'extendUp':                this._extendByLine(state, pdfWin, -1);  break;
         case 'extendRight':             this._extendByChar(state, pdfWin, +1);               break;
         case 'extendLeft':              this._extendByChar(state, pdfWin, -1);               break;
-        case 'extendWordForward':        this._extendByWord(state, pdfWin, 'forward', false);   break;
-        case 'extendWordBackward':       this._extendByWord(state, pdfWin, 'backward', false);  break;
+        case 'extendWordForward':        this._extendByWord(state, pdfWin, 'forward', count || 1);   break;
+        case 'extendWordBackward':       this._extendByWord(state, pdfWin, 'backward', count || 1);  break;
         case 'extendLineStart':          this._extendToLineBoundary(state, pdfWin, false);      break;
         case 'extendLineEnd':            this._extendToLineBoundary(state, pdfWin, true);       break;
         case 'extendSentenceForward':    this._extendBySentence(state, pdfWin, +1);             break;
@@ -2484,13 +3083,12 @@ var ZoteroVim = {
           this._selectVisualTextObject(state, pdfWin, '{');
           break;
 
-        case 'highlightYellow':  this._highlight(state, reader, pdfWin, this.COLORS.yellow);  break;
-        case 'highlightRed':     this._highlight(state, reader, pdfWin, this.COLORS.red);     break;
-        case 'highlightGreen':   this._highlight(state, reader, pdfWin, this.COLORS.green);   break;
-        case 'highlightBlue':    this._highlight(state, reader, pdfWin, this.COLORS.blue);    break;
-        case 'highlightPurple':  this._highlight(state, reader, pdfWin, this.COLORS.purple);  break;
         case 'addNote':          this._addNote(state, reader, pdfWin);                         break;
         case 'copySelection':    this._copySelection(state, pdfWin);                           break;
+        case 'translateSelection':
+          this._translateSelection(state, reader, pdfWin)
+            .catch(e => Zotero.debug('[ZoteroVim] _translateSelection error: ' + e));
+          break;
         case 'searchSelection':  this._searchSelection(state, reader, pdfWin);                 break;
         case 'swapVisualEnds':   this._swapVisualEnds(state, pdfWin);                          break;
 
@@ -2516,6 +3114,7 @@ var ZoteroVim = {
         case 'mainFuzzyCollection':
         case 'mainTabPick':
         case 'mainNotesLayout':
+        case 'toggleReaderNotesSidebar':
         case 'mainYankCitekey':
         case 'mainOpenPDF':
         case 'mainClosePDF':
@@ -2528,6 +3127,8 @@ var ZoteroVim = {
           this._toggleReaderSplit(state, reader, 'horizontal'); break;
         case 'toggleReaderSplitVertical':
           this._toggleReaderSplit(state, reader, 'vertical'); break;
+        case 'openReaderThemePicker':
+          this._openReaderThemePicker(state, reader, pdfWin); break;
         case 'toggleReaderSpread':
           this._setReaderSpreadMode(state, reader, pdfWin, 'toggle'); break;
         case 'toggleReaderSpreadParity':
@@ -2572,7 +3173,34 @@ var ZoteroVim = {
       return true;
     }
 
-    if (!state.outlineExplorerOpen) return false;
+    if (action === 'readerOutlinePick') {
+      this._openReaderOutlinePicker(state, reader, pdfWin);
+      return true;
+    }
+
+    const outline = state._outlineExplorerOverlay;
+    if (state.outlineExplorerOpen && outline?.isConnected
+        && state._outlineExplorerPdfWin === pdfWin) {
+      if (action === 'focusReaderSplitLeft') {
+        const ir = reader?._internalReader;
+        if (this._readerOutlineExplorerFocused(state, pdfWin)
+            && ir?.splitType === 'vertical' && ir._secondaryView?._iframeWindow === pdfWin
+            && ir._primaryView?._iframeWindow) {
+          // The right tree is left of its PDF but still right of the other
+          // pane. Let normal split navigation continue one region left.
+          return false;
+        }
+        this._focusReaderOutlineExplorer(state, reader, pdfWin);
+        return true;
+      }
+      if (action === 'focusReaderSplitRight'
+          && this._readerOutlineExplorerFocused(state, pdfWin)) {
+        this._focusReaderOutlineBody(state, pdfWin);
+        return true;
+      }
+    }
+
+    if (!state.outlineExplorerOpen || !this._readerOutlineExplorerFocused(state, pdfWin)) return false;
 
     switch (action) {
       case 'scrollDown':

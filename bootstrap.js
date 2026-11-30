@@ -14,18 +14,19 @@ function log(msg) {
 /**
  * Append a timestamped line to <profile>/zv-startup.log.  The Error Console
  * can hide Zotero.debug output behind filters, so startup diagnostics are
- * also written to this file for reliable inspection.  The first line of a
- * session truncates the file, so it never holds more than one session.
+ * also written to this file for reliable inspection.
  */
 function zvLogFile(msg) {
   try {
     const firstOfSession = !ZV_LOGFILE_TS;
     if (firstOfSession) ZV_LOGFILE_TS = Date.now();
+    // Use the directory service directly; Zotero.getProfileDirectory() is
+    // deprecated and logs a warning on every call.
     const file = Services.dirsvc.get('ProfD', Components.interfaces.nsIFile);
     file.append('zv-startup.log');
     const stream = Components.classes['@mozilla.org/network/file-output-stream;1']
       .createInstance(Components.interfaces.nsIFileOutputStream);
-    // PR_WRONLY | PR_CREATE_FILE | (PR_TRUNCATE or PR_APPEND)
+    // nsIFileOutputStream: PR_WRONLY | PR_CREATE_FILE | (PR_TRUNCATE or PR_APPEND)
     stream.init(file, 0x02 | 0x08 | (firstOfSession ? 0x20 : 0x10), 0o600, 0);
     const line = (Date.now() - ZV_LOGFILE_TS) + 'ms  ' + msg + '\n';
     stream.write(line, line.length);
@@ -38,10 +39,19 @@ async function startup({ id, version, rootURI }) {
   log('startup called at ' + T0 + ' (app process start +' + (T0 - APP_START_TS) + 'ms)');
   zvLogFile('startup called (app process +' + (T0 - APP_START_TS) + 'ms)');
 
+  Services.scriptloader.loadSubScript(rootURI + 'content/i18n.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/theme.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVim.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimReader.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimLinks.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimFlash.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimMain.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimFocus.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimSearch.js');
   Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimJumplist.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimLibrary.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimHelp.js');
+  Services.scriptloader.loadSubScript(rootURI + 'content/zoteroVimSettings.js');
   // The opt-in diagnostic package observes note input without changing it.
   // Stable builds never load its observers or diagnostic UI.
   if (version === '1.9.1pre3') {

@@ -8,6 +8,8 @@
 
 const ARM = 'zotero-vim-livetest.json';
 const NOTE_VIM_PREF = 'extensions.zotero-vim@zotero-vim.noteEditor.enabled';
+// scripts/live-test.sh turns the jumplist on; the last check turns it off.
+const JUMPLIST_PREF = 'extensions.zotero-vim@zotero-vim.reader.jumplist';
 const KEYCODES = { Shift: 16, Control: 17, Escape: 27, Enter: 13 };
 const SETTLE_MS = 700;
 // Zotero's find popup selects its text 100 ms after it opens (toggleFindPopup).
@@ -334,6 +336,26 @@ async function runSuite(cfg) {
     await focusReader(A);
     await goToPage(A, ['g', 'g'], 1);
   });
+
+  await check("with the jumplist off, Ctrl+o stays in its PDF and Zotero's History#save is back",
+    async () => {
+      const B = Zotero.Reader._readers.find(r => r.itemID === itemB.id);
+      const historyOf = r => r._internalReader._primaryView._history;
+      const native = h => h.save === Object.getPrototypeOf(h).save;
+      if (native(historyOf(A))) throw new Error('jumplist on, but History#save is not wrapped');
+      Services.prefs.setBoolPref(JUMPLIST_PREF, false);
+      try {
+        await waitFor(() => native(historyOf(A)) && native(historyOf(B)), 'History#save restored');
+        win.Zotero_Tabs.select(B.tabID);
+        await focusReader(B);
+        await keys(pdfOf(B), 'C-o', 'C-o', 'C-o');
+        await delay(SETTLE_MS);
+        if (selectedReader() !== B) throw new Error('Ctrl+o left the tab with the jumplist off');
+      } finally {
+        Services.prefs.setBoolPref(JUMPLIST_PREF, true);
+      }
+      await waitFor(() => !native(historyOf(A)), 'History#save wrapped again');
+    });
 
   const failed = checks.filter(c => !c.pass).map(c => c.name);
   return { passed: checks.length - failed.length, failed, checks };

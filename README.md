@@ -7,17 +7,16 @@ annotate, search and edit rich-text notes without touching the mouse.
 
 > This version is built on the modular [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus)
 > codebase by ZorroStardust, plus the zoom, configurable leader-key, library
-> count-prefix toggle, `Shift+V` cursor alias and reader `y`/`yy` fallback from
-> the original Zotero Vim.
+> count-prefix toggle and reader `y`/`yy` fallback from the original Zotero Vim.
+> Flash text selection (`V` / `C`) is ported from Zotero Vim Plus.
 
 > **This is a fork** of [Vim Mode](https://codeberg.org/finktank/zotero-vim) by
 > Alex Fink, with its own plugin ID (`zotero-vim@jaeho.dev`) and releases. It
-> adds a jumplist across reader tabs for `Ctrl+o`/`Ctrl+i`, makes `Escape` clear
-> search highlights (`n`/`N` then resume the search), makes Enter in the find
-> box search the typed text at once, stops `zv-startup.log` from growing while
-> a reader is open, and cleans up after a closed reader tab. Upstream releases are merged in from the `upstream`
-> remote; `make check` runs upstream's checks and a live suite in a headless
-> Zotero.
+> carries the opt-in `Ctrl+o`/`Ctrl+i` jumplist across reader tabs (Settings →
+> Modes) while upstream considers it
+> ([#17](https://codeberg.org/finktank/zotero-vim/issues/17)). Upstream releases
+> are merged in from the `upstream` remote; `make check` runs upstream's checks
+> and a live suite in a headless Zotero.
 
 ![Brief Demo Video (no audio)](BriefDemoVideo.gif)
 
@@ -187,20 +186,22 @@ Cursor ──v──▶ Visual ──v/Escape──▶ Normal
 | `Ctrl+u` | Half-page up |
 | `Ctrl+f` | Full-page down |
 | `Ctrl+b` | Full-page up |
-| `Ctrl+o` | Go to the older position in the jumplist |
-| `Ctrl+i` | Go to the newer position in the jumplist |
+| `Ctrl+o` | Go back through Zotero's reading-position history |
+| `Ctrl+i` | Go forward through Zotero's reading-position history |
 
 Count prefixes multiply the step — `3j` scrolls three steps, `2ctrl+f` two full
 pages, and so on.
 
-The jumplist works like Vim's, with one list across all reader tabs. A jump
-records the position it leaves: `gg`/`G`, outline entries, marks, links,
-annotations, the same jumps made with the mouse, the searches `/`, `n`, `N`,
-`*` and `#`, and switching from a reader tab to another tab. Routine `hjkl`
-motion does not. `Ctrl+o` on an entry in another tab switches to that tab, and
-reopens the PDF when its tab was closed. An older entry on the same page is
-dropped, the list keeps the last 100 jumps, and it is separate from named
-marks. Counts work (`3ctrl+o`).
+Reading-position history is Zotero's native per-view session history. Major
+jumps (`gg`/`G`, outline entries, marks, links and annotations) add entries in
+the active split pane; routine `hjkl` motion deliberately does not. It is
+separate from named marks and supports count prefixes (`3ctrl+o`).
+
+Turn on **Ctrl+o / Ctrl+i walk one Vim-style jumplist** under Settings → Modes
+(off by default) and `Ctrl+o` / `Ctrl+i` walk one list across all reader tabs
+instead, as in Vim's `:help jumplist`. The same jumps count, and so do `/`, `n`,
+`N`, `*`, `#` and leaving a reader tab. An entry in another tab switches to it;
+one whose tab was closed reopens the PDF at that position.
 
 #### Page navigation
 
@@ -232,12 +233,12 @@ with a count jump to that page number (`5G` / `5gg` = page 5).
 | `<space>bj` | Open tab picker (see below) |
 
 The picker opens a search box in the middle of the screen. Start typing to
-filter items. Matching is **ranked** (restored from the original plugin):
-exact and word matches rank above scattered fuzzy matches, and the query
-searches titles, citekeys, authors, years **and note/annotation text**.
-Results show the **title first (bold)**, the item's citekey as a small blue
-tag **only when one exists**, and a `note` badge for notes/annotations shown
-by their text. Then:
+filter items. The default view lists recently added **references**; matching
+is **ranked** — exact and whole-word matches rank above scattered fuzzy
+matches, and the title/creator/year scope searches titles, citekeys, authors
+and years (note and annotation body text is searched when that item type is
+selected). Results show the **title first (bold)**, the item's citekey as a
+small blue tag **only when one exists**, and a type/note badge. Then:
 
 | Key | Action |
 |-----|--------|
@@ -246,7 +247,13 @@ by their text. Then:
 | `Ctrl+o` | Open the selected item's PDF (items picker only) |
 | `Ctrl+y` | Copy the selected item's full citation to the clipboard |
 | `Ctrl+y` `Ctrl+y` | Copy the selected item's citekey to the clipboard |
+| `Ctrl+Shift+y` | Copy the citekey immediately (alias) |
+| `Ctrl+h` / `Ctrl+l` | Previous / next search scope: Title/Creator/Year, All Fields & Tags, Everything (indexed attachment full text) |
+| `Ctrl+Shift+h` / `Ctrl+Shift+l` | Previous / next item type: references, any item, top-level, attachments, notes, annotations |
 | `Escape` | Close the picker |
+
+The scope/type buttons above the results can also be clicked. The tab picker
+has no item scopes or types.
 
 The **tab picker** (`<space>bj`) uses the same interface for the currently
 open tabs, plus **hint letters**: each tab shows a letter label, and typing
@@ -256,8 +263,11 @@ tab picker.
 
 #### Notes layout overlay
 
-Left side shows note entries (title only), grouped into Current item notes and All notes.
-Right side shows preview content of the currently selected note.
+The left pane lists notes and the right pane previews the selected note. The
+scope buttons at the top switch between notes under the **current item** and
+**all notes in the library**; the all-notes list also shows each note's parent
+item. The list and preview panes take real keyboard focus, and `Tab` /
+`Shift+Tab` cycle through the scope and new-note buttons.
 If the current tab is a PDF reader, opening a note from this overlay will
 prefer Zotero's right-side note editor so you can read and edit side by side.
 
@@ -265,16 +275,16 @@ prefer Zotero's right-side note editor so you can read and edit side by side.
 |-----|--------|
 | `j` / `k` | Move note focus down / up |
 | `Ctrl+d` / `Ctrl+u` | Fast move down / up in note list |
-| `Ctrl+j` / `Ctrl+k` | Switch between current-item notes and all-notes sections in the left list |
+| `Ctrl+j` / `Ctrl+k` | Switch scope to all-notes / current-item |
 | `Ctrl+l` | Move focus to right preview pane |
 | `Ctrl+h` | Move focus back to left note list |
 | `n` | Create a new child note under the selected note's parent item and open in right-side note editor |
 | `Shift+N` | Create a new child note under current selected item and open in a new note tab |
 | `gg` / `G` | Jump to first / last note in overlay |
-| Hint letters | Quick focus by hint label (single or double key) |
+| Hint letters | Select a note by hint label (single- or multi-key) |
 | `Enter` | Open selected note in right-side note editor (reader tabs preferred) |
 | `Shift+Enter` | Open selected note in a new note tab |
-| `Escape` | Close notes layout overlay |
+| `Escape` | Close notes layout overlay and restore the previous focus |
 
 #### Outline explorer
 
@@ -321,6 +331,13 @@ If the PDF has no outline the picker shows "No table of contents available".
 This complements the outline explorer overlay (`<space>e`): the fuzzy picker is
 faster for long outlines, the explorer mirrors the tree with hints.
 
+#### Caption picker (`<leader>fg`)
+
+Press Space then `f` then `g` to search figure and table captions. Entries are
+labelled like `Figure 2 · p. 7 <caption text>`; the query matches the label,
+the caption text and the page (for example `fig 2`, `p. 7` or `table IV`).
+`Enter` jumps to the caption and frames the figure or table body in the pane.
+
 #### Reader split view
 
 | Key | Action |
@@ -338,6 +355,8 @@ faster for long outlines, the explorer mirrors the tree with hints.
 |-----|--------|
 | `<space>s` | Toggle single/two-page view in the focused PDF pane |
 | `<space>S` | Switch odd/even page pairing; from single-page view, open even spreads |
+| `<space>rt` | Open Zotero's PDF themes; press `f` for hint labels, `Esc` kills them |
+| `<space>p` | Open the keyboard-driven Vim Mode settings overlay |
 
 Press Space and then `s`, or Space and then `Shift+s` for uppercase `S`.
 Odd spreads pair pages **1–2, 3–4, …**; even spreads leave page **1** alone
@@ -565,6 +584,15 @@ list) when that pane has focus.
 | `M` | Collapse all collections in the current library tree |
 | `y` | Copy the selected item's **full bibliographic reference** (e.g. APA entry) |
 | `yy` | Copy the selected item's **BetterBibTeX citekey** |
+| `/` | Search the focused pane: filter collections in the tree, or open Zotero's native quick search in the item list |
+
+While the native search field has focus, type normally; `Ctrl+h` / `Ctrl+l`
+cycle Zotero's native search scope (Title/Creator/Year, All Fields & Tags,
+Everything), `Enter` keeps the query and returns focus to the pane, and
+`Escape` clears it and returns. Item search uses Zotero's own filtered list
+navigation, so `j`/`k`, counts, `gg` and `G` only visit visible matches. On
+older Zotero versions without the native collection filter, `/` in the tree
+opens the searchable collection picker instead.
 
 #### Main window `<space>` chords
 
@@ -574,7 +602,6 @@ whatever has focus:
 | Key | Action |
 |-----|--------|
 | `<leader><space>` | Fuzzy picker over all items in the current library (original chord) |
-| `<leader><space>` | Fuzzy picker over all items in the current library |
 | `<space>ff` | Fuzzy picker over all items in the current library |
 | `<space>fb` | Fuzzy picker over items in the current collection |
 | `<space>bj` | Open tab picker |
@@ -583,7 +610,10 @@ whatever has focus:
 | `<space>yy` | Copy the selected item's citekey to the clipboard |
 | `<space>o` | Open the selected item's PDF |
 | `<space>q` | Close the active PDF tab |
+| `<space>p` | Open the keyboard-driven Vim Mode settings overlay |
 | `<space>/` | Focus Zotero's search bar |
+| `<space>?` | Searchable shortcut reference (reader: `<space>/`) |
+| `/` | Filter collections / search items in the focused library pane |
 | `<space>wh` | Focus the collection tree (left pane) |
 | `<space>wl` | Focus the detail pane (right pane) |
 | `<space>ww` | Focus the item list (middle pane) |
@@ -657,16 +687,24 @@ current page and, as a fallback, on any clickable element in snapshots/EPUBs.
 #### Annotation navigation and editing
 
 Use `[` and `]` to move between annotations. The selected annotation is
-highlighted in the PDF and scrolled to in the sidebar.
+highlighted in the PDF and scrolled to in the sidebar. The bare brackets wait
+about 400 ms for a target suffix (`a`, `f`, `t`, `s`, `m`); if no suffix
+arrives they perform the annotation jump. Press `Escape` to cancel a pending
+bracket chord without jumping.
 
 | Key | Action |
 |-----|--------|
 | `[` | Jump to previous annotation |
 | `]` | Jump to next annotation |
+| `[a` / `]a` | Longer alias for `[` / `]` |
+| `[f` / `]f` | Jump to the previous / next figure caption (frames the figure) |
+| `[t` / `]t` | Jump to the previous / next table caption (frames the table) |
+| `[s` / `]s` | Jump to the previous / next PDF outline heading |
+| `[m` / `]m` | Jump to the previous / next saved mark |
 | `Enter` | Open the selected annotation's comment field for editing |
 | `i` | Enter Insert mode **and** focus the annotation comment field |
-| `y` | Copy the annotation's **highlighted text** to the clipboard, or — if no annotation is selected — the parent item's **full bibliographic reference** |
-| `yy` | Copy the annotation's **comment text** to the clipboard, or — if no annotation is selected — the parent item's **BetterBibTeX citekey** |
+| `y` | Copy the annotation's **highlighted text** to the clipboard; for a note/text annotation, copy its **body**. With no annotation selected — the parent item's **full bibliographic reference** |
+| `yy` | Copy the annotation's **comment text** to the clipboard; with no annotation selected — the parent item's **BetterBibTeX citekey** |
 | `dd` | Delete the selected annotation |
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
@@ -674,6 +712,27 @@ highlighted in the PDF and scrolled to in the sidebar.
 | `zl` | Change annotation colour → Blue |
 | `zp` | Change annotation colour → Purple |
 | `.` | Repeat the last annotation change (highlight/note, delete or recolour) |
+
+The existing `z` colour bindings are unchanged. The rest of the eight-colour
+palette, the underline variants and the style conversions live on a separate
+`<leader>a` group so no old key moves:
+
+| Key | Action |
+|-----|--------|
+| `<leader>ay` / `aY` | Restyle selected annotation → yellow highlight / underline |
+| `<leader>ar` / `aR` | Red highlight / underline |
+| `<leader>ag` / `aG` | Green highlight / underline |
+| `<leader>ab` / `aB` | Blue highlight / underline |
+| `<leader>ap` / `aP` | Purple highlight / underline |
+| `<leader>am` / `aM` | Magenta highlight / underline |
+| `<leader>ao` / `aO` | Orange highlight / underline |
+| `<leader>as` / `aS` | Gray highlight / underline |
+| `<leader>ah` | Convert the selected highlight/underline to a **highlight** (keeps its colour) |
+| `<leader>au` | Convert the selected highlight/underline to an **underline** (keeps its colour) |
+| `<leader>at` | Recolour a **text annotation** black |
+
+Type conversions are saved on the same Zotero item (links, tags and comments
+survive) and repaint immediately in every open pane of the attachment.
 
 > **Tip:** `y` vs `yy` — the plugin waits up to 800 ms for the second `y`
 > before firing the single-`y` action. Typing `yy` quickly always wins.
@@ -684,7 +743,22 @@ highlighted in the PDF and scrolled to in the sidebar.
 |-----|--------|
 | `v` | Enter Visual mode |
 | `c` | Enter Cursor mode |
+| `V` | **Flash** — type part of a visible word or phrase, pick a hint to select the match |
+| `C` | **Flash** — place a caret at the start of a visible match |
 | `i` | Enter Insert mode |
+
+#### Flash text selection
+
+`V` opens a small query box for the PDF text layer. Type part of any visible
+word or phrase; yellow hint badges appear on every match. Type a badge label
+(or click it) to select the whole match, or press `Enter` to select the match
+nearest the centre of the viewport. `Esc` closes Flash and restores the
+selection you had before.
+
+`C` works the same way but leaves a caret at the start of the match in Cursor
+mode. Inside Visual mode, `V` moves the active end of the selection to the match
+while keeping the original anchor, so `V`, `j`/`w`, `y`, `zy` and `i` keep
+working on the result.
 
 ---
 
@@ -786,6 +860,11 @@ sentence hints (then to Normal mode).
 | `i` | Same as `za` (quick note + enter Insert on comment) |
 | `.` | Repeat the last annotation-changing action on the current target/selection |
 
+The `a` palette adds the other colours and the underline variants without
+moving any `z` key. Lowercase creates a highlight; uppercase creates an
+underline: `ay/aY`, `ar/aR`, `ag/aG`, `ab/aB`, `ap/aP`, `am/aM`, `ao/aO`,
+`as/aS` (magenta, orange and gray have no `z` binding).
+
 #### Copying text
 
 | Key | Action |
@@ -878,7 +957,17 @@ editors keeps its Zotero behavior).
 ## Customising keybindings
 
 Open **Edit → Preferences** (macOS: **Zotero → Settings**) and navigate to the
-**Vim Mode** tab.
+**Vim Mode** tab. The pane is organised into **General**, **Appearance**,
+**Reader**, **Notes** and **Keybindings** tabs; the same controls open in a
+keyboard-driven overlay with `<space>p` in the library or reader
+(`Shift+J`/`Shift+K` switch tabs, `f` shows hint letters, `Tab` moves focus
+and `Esc` closes).
+
+Under **Appearance → Plugin theme** you can preview and choose Classic, a
+named palette (Catppuccin, Nord, Gruvbox, Dracula, One Dark, Tokyo Night,
+Solarized) or Follow system, and edit a Custom palette with `#RRGGBB` colours.
+The chosen palette applies immediately to Vim Mode overlays, pickers, hints
+and the mode/status indicator; native Zotero and PDF colours are left alone.
 
 - Every row in the **Keybindings** table maps a *mode + key sequence* to an
   *action*.
@@ -973,6 +1062,11 @@ failures are reported to `zv-startup.log` in the profile directory with
 | `clearSearch` | Close / clear find bar |
 | `prevAnnotation` | Jump to previous annotation |
 | `nextAnnotation` | Jump to next annotation |
+| `prevFigure` / `nextFigure` | Jump to previous / next figure caption |
+| `prevTable` / `nextTable` | Jump to previous / next table caption |
+| `prevHeading` / `nextHeading` | Jump to previous / next PDF outline heading |
+| `prevBookmark` / `nextBookmark` | Jump to previous / next saved mark |
+| `readerCaptionPick` | Search figure and table captions (`<leader>fg`) |
 | `editAnnotation` | Focus annotation comment field (Enter) |
 | `deleteAnnotation` | Delete selected annotation |
 | `filterYellow` | Filter sidebar to Yellow annotations only |
@@ -1048,6 +1142,7 @@ failures are reported to `zv-startup.log` in the profile directory with
 | `mainFocusLeft` | Focus the collection tree (left pane) |
 | `mainFocusRight` | Focus the detail pane (right pane) |
 | `mainFocusSearch` | Focus Zotero's search bar |
+| `mainSearch` | Filter collections / search items in the focused library pane |
 | `mainNavDown` | Move selection down (collections tree / item list) |
 | `mainNavUp` | Move selection up (collections tree / item list) |
 | `mainNavFirst` | Jump to the first row |
