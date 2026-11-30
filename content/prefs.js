@@ -822,12 +822,9 @@ function _zvLog(msg) {
   try { Zotero.debug('[ZoteroVim] [prefs] ' + msg); } catch (_) {}
   try {
     if (!_zvLogTS) _zvLogTS = Date.now();
-    const dir = (typeof Zotero.getProfileDirectory === 'function')
-      ? Zotero.getProfileDirectory()
-      : Components.classes['@mozilla.org/file/directory_service;1']
-          .getService(Components.interfaces.nsIProperties)
-          .get('ProfD', Components.interfaces.nsIFile);
-    const file = dir.clone();
+    const file = Components.classes['@mozilla.org/file/directory_service;1']
+      .getService(Components.interfaces.nsIProperties)
+      .get('ProfD', Components.interfaces.nsIFile);
     file.append('zv-startup.log');
     const stream = Components.classes['@mozilla.org/network/file-output-stream;1']
       .createInstance(Components.interfaces.nsIFileOutputStream);

@@ -636,8 +636,9 @@ Search works like Vim: press `/` to open Zotero's find bar, type your query
 PDF automatically and `n` / `N` cycle through the matches while the result
 counter stays visible. Press `/` again to reopen the find bar with your
 previous query selected. `Escape` closes the find bar and clears the
-highlights. Pressing `n` / `N` without an active search shows a hint to
-search first.
+highlights; `n` / `N` afterwards run the last query again from the current
+page, as `n` does after `:nohlsearch` in Vim. With no earlier query they show
+a hint to search first.
 
 In Cursor mode, `*` / `#` use the word under the text caret. In Normal mode,
 where no caret is visible, they use the word nearest the centre of the PDF

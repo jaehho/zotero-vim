@@ -926,9 +926,9 @@ var ZoteroVim = {
         // used to write ~1 line per second and bloated zv-startup.log.
         const msg = 'readers=' + readers.length + ' newlyInjected=' + injected;
         this._logRescan(msg);
-        const now = Date.now();
-        if (!this._lastRescanFileTS || now - this._lastRescanFileTS >= 5000) {
-          this._lastRescanFileTS = now;
+        // This runs every second while Zotero is open; only log scans that
+        // actually injected something so the file does not grow forever.
+        if (injected > 0) {
           try { zvLogFile('rescan ' + msg); } catch (_) {}
         }
       }
@@ -1135,6 +1135,13 @@ var ZoteroVim = {
     this._injectSelectionCSS(pdfWin);
     this._syncReaderPdfViewListeners(reader, state);
     state._pdfViewSyncTimer = setInterval(() => {
+      // Zotero drops a reader from Zotero.Reader._readers when its tab or
+      // window closes; its windows are dead objects from then on. Stop the
+      // timer and clean up instead of logging dead-object errors forever.
+      if (!this._readerIsOpen(reader)) {
+        this._dropReaderState(instanceID, state);
+        return;
+      }
       this._syncReaderPdfViewListeners(reader, state);
     }, 250);
 
@@ -1188,53 +1195,82 @@ var ZoteroVim = {
     }
 
     state.cleanup = () => {
-      this._clearReaderThemePicker(state);
-      this._closeShortcutHelp?.(state, false);
-      this._closeReaderFlash?.(state, false);
-      this._clearOrderedReaderVisual?.(state);
+      if (state._cleanedUp) return;
+      state._cleanedUp = true;
+      // After a tab closes its windows are dead objects and every DOM step
+      // throws; keep going so timers, maps and listeners are still released.
+      const attempt = (step) => { try { step(); } catch (_) {} };
       // Cancel any insert session that is still resolving an annotation item.
       state._insertSessionID = (state._insertSessionID || 0) + 1;
-      this._clearReaderFocusCue?.(state);
-      state._readerSplitFocus = null;
-      this._clearReaderSplitGutters?.(state);
-      this._stopSmoothHoldScroll(state, pdfWin);
-      this._closeTOCPicker(state);
-      this._closeReaderOutlinePicker(state, false);
-      this._closeTranslationPopup(state, false);
-      this._clearLinkHints(state);
-      this._hideSpacekeys(state);
-      this._closeReaderOutlineExplorer(state);
       clearInterval(state._pdfViewSyncTimer);
-      this._restoreReaderKeyForwarding(reader, state);
-      this._restoreAnnotationDeletionFlag(state, reader);
-      this._clearReaderPdfViewListeners(state);
-      if (outerDoc) outerDoc.removeEventListener('focusin', outerFocusinHandover, true);
-      if (outerDoc) outerDoc.removeEventListener('keydown', outerKeyHandler, true);
-      detachFindShortcuts?.();
-      state.indicatorEl?.remove();
-      try { for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove(); } catch (_) {}
+      state._pdfViewSyncTimer = null;
+      attempt(() => this._clearReaderThemePicker(state));
+      attempt(() => this._closeShortcutHelp?.(state, false));
+      attempt(() => this._closeReaderFlash?.(state, false));
+      attempt(() => this._clearOrderedReaderVisual?.(state));
+      attempt(() => this._clearReaderFocusCue?.(state));
+      state._readerSplitFocus = null;
+      attempt(() => this._clearReaderSplitGutters?.(state));
+      attempt(() => this._stopSmoothHoldScroll(state, pdfWin));
+      attempt(() => this._closeTOCPicker(state));
+      attempt(() => this._closeReaderOutlinePicker(state, false));
+      attempt(() => this._closeTranslationPopup(state, false));
+      attempt(() => this._clearLinkHints(state));
+      attempt(() => this._hideSpacekeys(state));
+      attempt(() => this._closeReaderOutlineExplorer(state));
+      attempt(() => this._restoreReaderKeyForwarding(reader, state));
+      attempt(() => this._restoreAnnotationDeletionFlag(state, reader));
+      attempt(() => this._clearReaderPdfViewListeners(state));
+      attempt(() => outerDoc?.removeEventListener('focusin', outerFocusinHandover, true));
+      attempt(() => outerDoc?.removeEventListener('keydown', outerKeyHandler, true));
+      attempt(() => detachFindShortcuts?.());
+      attempt(() => state.indicatorEl?.remove());
+      state.indicatorEl = null;
+      attempt(() => {
+        for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove();
+      });
       clearTimeout(state.keyTimeout);
       clearTimeout(state.insertWatchdog);
       clearTimeout(state._commentAutosaveTimer);
       clearTimeout(state._progressTimer);
       clearTimeout(state._statusTimer);
       // Best-effort save if the reader goes away while the overlay is open.
-      try { this._saveAndCloseAnnotationCommentOverlay(state); } catch (_) {}
-      if (reader.itemID && this._readerStateByItemID.get(reader.itemID) === state) {
-        // If the same attachment is open in several readers, promote another
-        // live state as the itemID fallback instead of deleting the entry.
-        let replacement = null;
-        for (const [, candidate] of this._readerState) {
-          if (candidate !== state && candidate.reader?.itemID === reader.itemID) {
-            replacement = candidate;
-            break;
+      attempt(() => this._saveAndCloseAnnotationCommentOverlay(state));
+      attempt(() => {
+        const itemID = reader.itemID;
+        if (itemID && this._readerStateByItemID.get(itemID) === state) {
+          // If the same attachment is open in several readers, promote another
+          // live state as the itemID fallback instead of deleting the entry.
+          let replacement = null;
+          for (const [, candidate] of this._readerState) {
+            if (candidate !== state && candidate.reader?.itemID === itemID) {
+              replacement = candidate;
+              break;
+            }
           }
+          if (replacement) this._readerStateByItemID.set(itemID, replacement);
+          else this._readerStateByItemID.delete(itemID);
         }
-        if (replacement) this._readerStateByItemID.set(reader.itemID, replacement);
-        else this._readerStateByItemID.delete(reader.itemID);
-      }
-      if (reader._instanceID) this._injectedReaders.delete(reader._instanceID);
+        if (reader._instanceID) this._injectedReaders.delete(reader._instanceID);
+      });
+      if (instanceID) this._readerState.delete(instanceID);
     };
+  },
+
+  /** Whether Zotero still lists this reader (its tab/window is open). */
+  _readerIsOpen(reader) {
+    const all = Zotero.Reader?._readers;
+    if (Array.isArray(all)) return all.includes(reader);
+    if (all && typeof all.values === 'function') return [...all.values()].includes(reader);
+    return true;
+  },
+
+  _dropReaderState(instanceID, state) {
+    try { state.cleanup(); } catch (e) {
+      Zotero.debug('[ZoteroVim] _dropReaderState cleanup: ' + e);
+    }
+    this._readerState.delete(instanceID);
+    this._injectedReaders.delete(instanceID);
   },
 
   _activeReaderPdfWin(reader, fallback = null) {
@@ -2944,7 +2980,9 @@ var ZoteroVim = {
         case 'clearSearch':       this._clearSearch(reader, pdfWin);         break;
         case 'findNext':
           if (!this._isSearchActive(reader)) {
-            this._showStatus(state, 'No active search — press / to search', 1500);
+            if (!this._resumeSearch(reader, pdfWin, false)) {
+              this._showStatus(state, 'No active search — press / to search', 1500);
+            }
             break;
           }
           try { reader._internalReader?.findNext?.(); } catch (e) {
@@ -2952,7 +2990,9 @@ var ZoteroVim = {
           break;
         case 'findPrevious':
           if (!this._isSearchActive(reader)) {
-            this._showStatus(state, 'No active search — press / to search', 1500);
+            if (!this._resumeSearch(reader, pdfWin, true)) {
+              this._showStatus(state, 'No active search — press / to search', 1500);
+            }
             break;
           }
           try { reader._internalReader?.findPrevious?.(); } catch (e) {
