@@ -43,7 +43,7 @@ cleanup() {
   if [[ -n "$ZPID" ]] && kill -0 "$ZPID" 2>/dev/null; then
     kill "$ZPID"
     for _ in $(seq 1 50); do kill -0 "$ZPID" 2>/dev/null || break; sleep 0.2; done
-    kill -0 "$ZPID" 2>/dev/null && kill -9 "$ZPID"
+    if kill -0 "$ZPID" 2>/dev/null; then kill -9 "$ZPID"; fi
   fi
 }
 trap cleanup EXIT
