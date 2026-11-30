@@ -14,20 +14,19 @@ function log(msg) {
 /**
  * Append a timestamped line to <profile>/zv-startup.log.  The Error Console
  * can hide Zotero.debug output behind filters, so startup diagnostics are
- * also written to this file for reliable inspection.
+ * also written to this file for reliable inspection.  The first line of a
+ * session truncates the file, so it never holds more than one session.
  */
 function zvLogFile(msg) {
   try {
-    if (!ZV_LOGFILE_TS) ZV_LOGFILE_TS = Date.now();
-    const dir = (typeof Zotero.getProfileDirectory === 'function')
-      ? Zotero.getProfileDirectory()
-      : Services.dirsvc.get('ProfD', Components.interfaces.nsIFile);
-    const file = dir.clone();
+    const firstOfSession = !ZV_LOGFILE_TS;
+    if (firstOfSession) ZV_LOGFILE_TS = Date.now();
+    const file = Services.dirsvc.get('ProfD', Components.interfaces.nsIFile);
     file.append('zv-startup.log');
     const stream = Components.classes['@mozilla.org/network/file-output-stream;1']
       .createInstance(Components.interfaces.nsIFileOutputStream);
-    // nsIFileOutputStream: PR_APPEND | PR_WRONLY | PR_CREATE_FILE
-    stream.init(file, 0x02 | 0x08 | 0x10, 0o600, 0);
+    // PR_WRONLY | PR_CREATE_FILE | (PR_TRUNCATE or PR_APPEND)
+    stream.init(file, 0x02 | 0x08 | (firstOfSession ? 0x20 : 0x10), 0o600, 0);
     const line = (Date.now() - ZV_LOGFILE_TS) + 'ms  ' + msg + '\n';
     stream.write(line, line.length);
     stream.close();

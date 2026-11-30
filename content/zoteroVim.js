@@ -722,13 +722,11 @@ var ZoteroVim = {
         if (this._ensureReaderInjected(reader)) injected++;
       }
       if (readers.length > 0) {
-        // Both logs share the 5 s throttle — the unthrottled zvLogFile call
-        // used to write ~1 line per second and bloated zv-startup.log.
         const msg = 'readers=' + readers.length + ' newlyInjected=' + injected;
         this._logRescan(msg);
-        const now = Date.now();
-        if (!this._lastRescanFileTS || now - this._lastRescanFileTS >= 5000) {
-          this._lastRescanFileTS = now;
+        // This runs every second for as long as Zotero is open, so the file
+        // gets only the scans that injected something.
+        if (injected > 0) {
           try { zvLogFile('rescan ' + msg); } catch (_) {}
         }
       }
