@@ -179,16 +179,20 @@ Cursor ──v──▶ Visual ──v/Escape──▶ Normal
 | `Ctrl+u` | Half-page up |
 | `Ctrl+f` | Full-page down |
 | `Ctrl+b` | Full-page up |
-| `Ctrl+o` | Go back through Zotero's reading-position history |
-| `Ctrl+i` | Go forward through Zotero's reading-position history |
+| `Ctrl+o` | Go to the older position in the jumplist |
+| `Ctrl+i` | Go to the newer position in the jumplist |
 
 Count prefixes multiply the step — `3j` scrolls three steps, `2ctrl+f` two full
 pages, and so on.
 
-Reading-position history is Zotero's native per-view session history. Major
-jumps (`gg`/`G`, outline entries, marks, links and annotations) add entries in
-the active split pane; routine `hjkl` motion deliberately does not. It is
-separate from named marks and supports count prefixes (`3ctrl+o`).
+The jumplist works like Vim's, with one list across all reader tabs. A jump
+records the position it leaves: `gg`/`G`, outline entries, marks, links,
+annotations, the same jumps made with the mouse, the searches `/`, `n`, `N`,
+`*` and `#`, and switching from a reader tab to another tab. Routine `hjkl`
+motion does not. `Ctrl+o` on an entry in another tab switches to that tab, and
+reopens the PDF when its tab was closed. An older entry on the same page is
+dropped, the list keeps the last 100 jumps, and it is separate from named
+marks. Counts work (`3ctrl+o`).
 
 #### Page navigation
 

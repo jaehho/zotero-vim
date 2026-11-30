@@ -16,6 +16,7 @@ if command -v node >/dev/null 2>&1; then
   node --check content/zoteroVim.js
   node --check content/zoteroVimReader.js
   node --check content/zoteroVimMain.js
+  node --check content/zoteroVimJumplist.js
   node --check content/zoteroVimNoteDiagnostics.js
   node --check content/prefs.js
   node tools/check-sync.js

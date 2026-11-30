@@ -23,6 +23,8 @@ const reader = {
 };
 const context = vm.createContext({ Zotero: { Reader: reader, debug() {} } });
 vm.runInContext(source, context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../content/zoteroVimJumplist.js'), 'utf8'),
+  context);
 const plugin = context.ZoteroVim;
 plugin.id = 'vim-test';
 const otherHandler = () => {};
