@@ -640,6 +640,10 @@ highlights; `n` / `N` afterwards run the last query again from the current
 page, as `n` does after `:nohlsearch` in Vim. With no earlier query they show
 a hint to search first.
 
+`Escape` and `Enter` also reach Zotero and other plugins in the PDF when Vim
+Mode has nothing to do with them: `Escape` after clearing the highlights,
+`Enter` when no annotation is selected.
+
 In Cursor mode, `*` / `#` use the word under the text caret. In Normal mode,
 where no caret is visible, they use the word nearest the centre of the PDF
 viewport. The command returns to Normal mode so `n` / `N` can continue the

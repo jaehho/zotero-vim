@@ -2363,6 +2363,10 @@ var ZoteroVim = {
     const bindings = this.getBindings();
     const modePrefix = state.mode + ':';
     const directAction = bindings[modePrefix + keyStr];
+    if (this._readerLeavesKey(state, reader, keyStr)) {
+      if (directAction === 'clearSearch') state.executeAction(directAction, 0);
+      return;
+    }
     if (event.repeat && (directAction === 'mainPrevTab' || directAction === 'mainNextTab')) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -2630,6 +2634,21 @@ var ZoteroVim = {
   },
 
   /**
+   * Whether a Normal-mode key goes on to the page rather than stopping here.
+   * Zotero's reader and other plugins' pickers and editors in the PDF listen
+   * for Escape and Enter.  With no command or count pending, the key bound
+   * to clearSearch still clears the highlights but is not consumed (as in
+   * Vimium), and the key bound to editAnnotation is left alone when there is
+   * no annotation to edit.
+   */
+  _readerLeavesKey(state, reader, keyStr) {
+    if (state.mode !== 'normal' || state.keyBuffer || state.countBuffer) return false;
+    const action = this.getBindings()['normal:' + keyStr];
+    if (action === 'clearSearch') return true;
+    return action === 'editAnnotation' && !this._selectedAnnotationKey(state, reader);
+  },
+
+  /**
    * Whether vim would consume the given key in the reader's current mode —
    * i.e. the key is an exact binding or a prefix of one.  Used to decide
    * whether Zotero's forwarded keydown (KeyboardManager) should be allowed to
@@ -2676,6 +2695,7 @@ var ZoteroVim = {
         && /^[a-z0-9]$/.test(keyStr)) return true;
     // "dM" deletes all marks — the "M" is consumed by the mark chord.
     if (state.mode === 'normal' && state.keyBuffer === 'd' && keyStr === 'M') return true;
+    if (this._readerLeavesKey(state, state.reader, keyStr)) return false;
     const modePrefix = state.mode + ':';
     const bindings = this.getBindings();
     // Chord suffixes must also be blocked before Zotero's direct forwarding
