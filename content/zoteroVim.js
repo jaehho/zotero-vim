@@ -1362,6 +1362,23 @@ var ZoteroVim = {
     return false;
   },
 
+  /**
+   * Whether the Weavero plugin is waiting on a pick in one of this reader's
+   * views: an outline pin following the pointer (.wv-pin-ghost) or the region
+   * editor's Save/Cancel bar (.wv-region-bar).  Weavero reads Escape (cancel)
+   * and Enter (save) on the view's document, below the window-level capture
+   * listener here, so those two keys must pass through untouched meanwhile.
+   */
+  _weaveroPickActive(reader) {
+    const ir = reader?._internalReader;
+    return [ir?._primaryView, ir?._secondaryView].some((view) => {
+      try {
+        return !!view?._iframeWindow?.document?.querySelector('.wv-pin-ghost, .wv-region-bar');
+      } catch (_) {}
+      return false;
+    });
+  },
+
   /** Whether a node is inside Zotero's native find popup. */
   _inFindPopup(el) {
     try { return !!el?.closest?.('.find-popup'); } catch (_) {}
@@ -2182,6 +2199,10 @@ var ZoteroVim = {
     // editors loses focus.  Open link hints close rather than linger.
     if (this._nativeEditableFocused(reader, event, pdfWin)) {
       this._closeReaderLinkHints?.(state);
+      return;
+    }
+
+    if ((event.key === 'Escape' || event.key === 'Enter') && this._weaveroPickActive(reader)) {
       return;
     }
 
