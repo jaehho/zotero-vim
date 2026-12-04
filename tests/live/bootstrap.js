@@ -248,6 +248,29 @@ async function runSuite(cfg) {
     await waitFor(() => !findState(A).active, 'Escape again');
   });
 
+  await check('Escape and Enter reach the page while a Weavero pick is up', async () => {
+    const w = pdfOf(A);
+    const doc = w.document;
+    await focusReader(A);
+    const seen = [];
+    const record = e => seen.push(e.key);
+    doc.addEventListener('keydown', record, true);
+    try {
+      // The element Weavero adds to the page while its outline pin follows the pointer.
+      const ghost = doc.createElement('div');
+      ghost.className = 'wv-reader-pin wv-pin-ghost';
+      doc.body.append(ghost);
+      await keys(w, 'Escape', 'Enter');
+      ghost.remove();
+      if (seen.join() !== 'Escape,Enter') throw new Error('with a pick, the page got ' + JSON.stringify(seen));
+      seen.length = 0;
+      await keys(w, 'Escape');
+      if (seen.length) throw new Error('without a pick, Vim Mode let Escape through: ' + JSON.stringify(seen));
+    } finally {
+      doc.removeEventListener('keydown', record, true);
+    }
+  });
+
   await check('an open reader adds nothing to zv-startup.log and no deprecation warnings', async () => {
     const log = PathUtils.join(PathUtils.profileDir, 'zv-startup.log');
     const before = await IOUtils.readUTF8(log);
