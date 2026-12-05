@@ -3,6 +3,16 @@
     "zotero-vim@zotero-vim": {
       "updates": [
         {
+          "version": "2.1.1",
+          "update_link": "https://codeberg.org/alexfink/zotero-vim/releases/download/v2.1.1/zotero-vim.xpi",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "7.999",
+              "strict_max_version": "10.*"
+            }
+          }
+        },
+        {
           "version": "2.1.0",
           "update_link": "https://codeberg.org/alexfink/zotero-vim/releases/download/v2.1.0/zotero-vim.xpi",
           "applications": {
