@@ -190,6 +190,12 @@ jumps (`gg`/`G`, outline entries, marks, links and annotations) add entries in
 the active split pane; routine `hjkl` motion deliberately does not. It is
 separate from named marks and supports count prefixes (`3ctrl+o`).
 
+Turn on **Ctrl+o / Ctrl+i walk one Vim-style jumplist** under Settings → Modes
+(off by default) and `Ctrl+o` / `Ctrl+i` walk one list across all reader tabs
+instead, as in Vim's `:help jumplist`. The same jumps count, and so do `/`, `n`,
+`N`, `*`, `#` and leaving a reader tab. An entry in another tab switches to it;
+one whose tab was closed reopens the PDF at that position.
+
 #### Page navigation
 
 | Key | Action |
