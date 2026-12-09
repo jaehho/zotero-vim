@@ -130,6 +130,7 @@ async function runSuite(cfg) {
   const win = Zotero.getMainWindow();
   const checks = [];
   async function check(name, fn) {
+    Zotero.debug('[livetest] start ' + name);
     try {
       const detail = await fn();
       checks.push({ name, pass: true, detail: detail || '' });
@@ -256,8 +257,8 @@ async function runSuite(cfg) {
     const record = e => seen.push(e.key);
     doc.addEventListener('keydown', record, true);
     try {
-      // Vim Mode leaves a bare Escape to the page anyway, so each half starts
-      // a count, which Escape would cancel.
+      // Vim Mode leaves a bare Escape and Enter to the page anyway, so each
+      // half starts a count, which Escape would cancel and Enter would use.
       await keys(w, '5');
       seen.length = 0;
       // The element Weavero adds to the page while its outline pin follows the pointer.
