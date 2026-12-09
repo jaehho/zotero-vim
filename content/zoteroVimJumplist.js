@@ -28,6 +28,15 @@ Object.assign(ZoteroVim, {
     return this.getPref('reader.jumplist', false) === true;
   },
 
+  /** Zotero 7/8 expose a Map; Zotero 9/10 an array. */
+  _jumplistReaders() {
+    const all = Zotero.Reader?._readers;
+    if (!all) return [];
+    if (Array.isArray(all)) return all;
+    if (typeof all.values === 'function') return [...all.values()];
+    return [];
+  },
+
   _jumplistState() {
     if (!this._jumplist) {
       this._jumplist = {
@@ -192,7 +201,7 @@ Object.assign(ZoteroVim, {
       };
       let exported;
       try {
-        exported = Components.utils.exportFunction(save, history);
+        exported = Components.utils.exportFunction(save, view);
       } catch (_) {
         exported = save;
       }
@@ -254,7 +263,7 @@ Object.assign(ZoteroVim, {
   async _goToJump(entry, reader, pdfWin) {
     const jl = this._jumplistState();
     let target = reader?.itemID === entry.itemID ? reader
-      : (Zotero.Reader._readers || []).find(r => r.itemID === entry.itemID && !r._isTabClosed);
+      : this._jumplistReaders().find(r => r.itemID === entry.itemID && !r._isTabClosed);
     if (target !== reader) jl.skipLeaveTabID = reader?.tabID || null;
     if (!target) {
       target = await this._openForJump(entry.itemID);
@@ -288,7 +297,7 @@ Object.assign(ZoteroVim, {
     const opened = await Zotero.Reader.open(itemID);
     if (opened) return opened;
     for (let tries = 0; tries < this.JUMP_OPEN_TRIES; tries++) {
-      const reader = (Zotero.Reader._readers || [])
+      const reader = this._jumplistReaders()
         .find(r => r.itemID === itemID && !r._isTabClosed);
       if (reader) return reader;
       await Zotero.Promise.delay(100);

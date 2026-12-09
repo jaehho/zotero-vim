@@ -69,7 +69,8 @@ for _ in $(seq 1 "$TIMEOUT"); do
   sleep 1
 done
 if [[ ! -f "$REPORT" ]]; then
-  echo "no report after ${TIMEOUT}s; ZoteroVim lines in $LOG:"
+  echo "no report after ${TIMEOUT}s, in: $(grep -a '\[livetest\] start' "$LOG" | tail -1 | sed 's/.*\[livetest\] start //')"
+  echo "ZoteroVim lines in $LOG:"
   grep -a "ZoteroVim" "$LOG" | tail -20 || true
   exit 1
 fi

@@ -314,6 +314,16 @@ async function check(label, fn) {
     assert.equal(f.reader.primary.navigations.length, 0);
   });
 
+  await check('reader lists are read as arrays and as Maps', () => {
+    z._stopJumplist();
+    const a = makeReader('A');
+    const b = makeReader('B');
+    zotero.Reader._readers = [a, b];
+    assert.deepEqual(Array.from(z._jumplistReaders(), r => r.itemID), ['A', 'B']);
+    zotero.Reader._readers = new Map([['a', a], ['b', b]]);
+    assert.deepEqual(Array.from(z._jumplistReaders(), r => r.itemID), ['A', 'B']);
+  });
+
   console.log('Reader jumplist checks passed (' + pass + ' cases).');
 })().catch(error => {
   console.error(error);

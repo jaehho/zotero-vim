@@ -12,11 +12,10 @@ annotate, search and edit rich-text notes without touching the mouse.
 
 > **This is a fork** of [Vim Mode](https://codeberg.org/finktank/zotero-vim) by
 > Alex Fink, with its own plugin ID (`zotero-vim@jaeho.dev`) and releases. It
-> carries the opt-in `Ctrl+o`/`Ctrl+i` jumplist across reader tabs (Settings →
-> Modes) while upstream considers it
-> ([#17](https://codeberg.org/finktank/zotero-vim/issues/17)). Upstream releases
-> are merged in from the `upstream` remote; `make check` runs upstream's checks
-> and a live suite in a headless Zotero.
+> leaves `Escape` and `Enter` to the Weavero plugin while Weavero waits on a
+> pick (an outline pin or a region). Upstream releases are merged in from the
+> `upstream` remote; `make check` runs upstream's checks and a live suite in a
+> headless Zotero.
 
 ![Brief Demo Video (no audio)](BriefDemoVideo.gif)
 
@@ -652,6 +651,10 @@ previous query selected. `Escape` closes the find bar and clears the
 highlights; `n` / `N` afterwards run the last query again from the current
 page, as `n` does after `:nohlsearch` in Vim. With no earlier query they show
 a hint to search first.
+
+`Escape` and `Enter` also reach Zotero and other plugins in the PDF when Vim
+Mode has nothing to do with them: `Escape` after clearing the highlights,
+`Enter` when no annotation is selected.
 
 In Cursor mode, `*` / `#` use the word under the text caret. In Normal mode,
 where no caret is visible, they use the word nearest the centre of the PDF
