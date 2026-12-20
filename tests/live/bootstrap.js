@@ -139,6 +139,12 @@ async function runSuite(cfg) {
     }
   }
   const libraryID = Zotero.Libraries.userLibraryID;
+  // Zotero loads the library's items once its window is up. An item saved
+  // while that load runs can make it throw ("Item 1 not found" in
+  // Zotero.Items._loadTags); the items then never count as loaded, and
+  // Zotero.Reader.open waits for them for good (#1).
+  Zotero.debug('[livetest] start waiting for the library\'s items');
+  await Zotero.Libraries.get(libraryID).waitForDataLoad('item');
   const itemA = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
   const itemB = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
   let A = await openReader(itemA.id);
