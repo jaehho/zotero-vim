@@ -2874,8 +2874,8 @@ var ZoteroVim = {
       // count; `G`/`gg` with a count jump to that page number.
       const n = Math.max(1, count || 1);
 
-      // Scrolling and page navigation clear the plugin's last annotation jump
-      // so z recolours only act after an explicit annotation jump.
+      // Scrolling and page navigation clear the plugin's last annotation jump,
+      // so that [ and ] start from the page in view.
       const clearAnnotation = () => { state.lastAnnotationKey = null; };
 
       // While the PDF document is still loading there is nothing rendered to
@@ -3085,6 +3085,9 @@ var ZoteroVim = {
               // yet: create a note from the selection and open the comment
               // overlay, exactly like `i` in Visual mode.
               this._addNote(state, reader, pdfWin);
+            } else {
+              // _readerConsumesKey keeps keys from Zotero while this is set.
+              state.lastAnnotationKey = null;
             }
           }
           break;

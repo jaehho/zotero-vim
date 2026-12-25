@@ -18,12 +18,14 @@ for (const file of ['zoteroVim.js', 'zoteroVimReader.js']) {
 }
 const z = context.ZoteroVim;
 
-function fixture({ remembered, selected, readerDeletes = 1 }) {
+function fixture({ remembered, selected, readerDeletes = 1, locked = false }) {
   const items = ['A', 'B'].map(key => ({ key, deleted: false, annotationColor: 'old',
+    annotationType: 'highlight', annotationSortIndex: '00000|' + key,
     async saveTx() {}, async eraseTx() { throw new Error('erased behind the reader'); } }));
   context.Zotero.Items = { get: () => ({ getAnnotations: () => items }) };
   const deleted = [];
-  const internal = { _state: { selectedAnnotationIDs: selected },
+  const internal = { _state: { selectedAnnotationIDs: selected,
+    annotations: items.map(({ key }) => ({ id: key, readOnly: locked })) },
     deleteAnnotations(ids) { deleted.push(...ids); return readerDeletes; },
     setSelectedAnnotations(ids) { internal._state.selectedAnnotationIDs = ids; } };
   const status = [];
@@ -51,6 +53,37 @@ const checks = {
     const f = fixture({ remembered: 'A', selected: ['A'], readerDeletes: 0 });
     await z._deleteAnnotation(f.state, f.reader);
     assert.match(f.status.at(-1), /^✗/);
+  },
+  "dd leaves another person's annotation in a group library": async () => {
+    const f = fixture({ remembered: null, selected: ['B'], locked: true });
+    await z._deleteAnnotation(f.state, f.reader);
+    assert.deepEqual(f.deleted, []);
+    assert.match(f.status.at(-1), /^✗/);
+  },
+  '] passes over an annotation the reader has deleted but not yet erased': async () => {
+    const f = fixture({ remembered: null, selected: [] });
+    f.reader._internalReader._state.annotations.shift();
+    await z._navigateAnnotation(f.state, f.reader, 1);
+    assert.deepEqual([...f.reader._internalReader._state.selectedAnnotationIDs], ['B']);
+  },
+  'a mark binds to the selected annotation, or to none': async () => {
+    const f = fixture({ remembered: 'A', selected: ['B'] });
+    z._markPosition = () => ({ pageIndex: 0, ratio: 0 });
+    z.getPref = (_name, fallback) => fallback;
+    await z._setMark(f.state, f.reader, {}, 'a');
+    f.reader._internalReader._state.selectedAnnotationIDs = [];
+    await z._setMark(f.state, f.reader, {}, 'b');
+    assert.deepEqual([f.state.marks.a.key, f.state.marks.b.key], ['B', null]);
+  },
+  'i with nothing selected lets keys through to Zotero': async () => {
+    const f = fixture({ remembered: 'A', selected: [] });
+    f.state.reader = f.reader;
+    z.isModeEnabled = () => true;
+    z._hasTextSelection = () => false;
+    z._setMode = (state, mode) => { state.mode = mode; };
+    z.getBindings = () => ({});
+    z._executeAction('enterInsert', f.reader, f.state, {});
+    assert.equal(z._readerConsumesKey(f.state, 'x'), false);
   },
   'a colour goes to the selected annotation, or to none': async () => {
     const f = fixture({ remembered: 'A', selected: ['B'] });

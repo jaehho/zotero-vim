@@ -6157,8 +6157,13 @@ Object.assign(ZoteroVim, {
       // Zotero.Items.get(), which expects IDs not Item objects.
       let annotations;
       try {
+        // Only those the reader still has: it waits up to 10 s before it erases
+        // the items of deleted annotations.
+        const inReader = new Set(
+          Array.from(internalReader._state.annotations, annotation => annotation.id));
         annotations = attachment.getAnnotations()
-          .filter(a => ['highlight', 'underline', 'note', 'text'].includes(a.annotationType));
+          .filter(a => ['highlight', 'underline', 'note', 'text'].includes(a.annotationType)
+            && inReader.has(a.key));
       } catch (e) {
         this._showStatus(state, '✗ getAnnotations: ' + String(e).slice(0, 30), 4000);
         Zotero.debug('[ZoteroVim] getAnnotations error: ' + e);
@@ -6347,8 +6352,7 @@ Object.assign(ZoteroVim, {
 
   /**
    * Set a mark at the current viewport position ("m<x>").
-   * Binds to the currently selected annotation (via lastAnnotationKey) when
-   * available; with persistence enabled the whole mark set is saved through
+   * Binds to the currently selected annotation when there is one; with persistence enabled the whole mark set is saved through
    * the storage cascade (child note → extra field → local pref).
    */
   async _setMark(state, reader, pdfWin, char) {
@@ -6357,7 +6361,7 @@ Object.assign(ZoteroVim, {
       state.marks[char] = {
         pageIndex: pos.pageIndex,
         ratio:     pos.ratio,
-        key:       state.lastAnnotationKey || null,
+        key:       this._selectedAnnotationKey(reader),
         ts:        Date.now(),
       };
       const persist = this.getPref('marks.persist', false);
@@ -7449,16 +7453,20 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Delete the selected annotation through the reader, as its own Delete key
-   * does, so that Ctrl+Z brings it back.
+   * Delete the selected annotation through the reader, so that Ctrl+Z brings
+   * it back.
    */
   _deleteAnnotation(state, reader) {
     const key = this._selectedAnnotationKey(reader);
     if (!key) { this._showNoAnnotationSelected(state); return; }
     try {
-      const deleted = reader._internalReader.deleteAnnotations(
+      const ir = reader._internalReader;
+      // Stored in the PDF, or another person's in a group library. The reader's
+      // Delete key checks this too, but its deleteAnnotations() only in part.
+      const locked = Array.from(ir._state.annotations)
+        .find(annotation => annotation.id === key)?.readOnly;
+      const deleted = locked ? 0 : ir.deleteAnnotations(
         Components.utils.cloneInto([key], reader._iframeWindow));
-      // The reader refuses in a read-only file and for annotations stored in the PDF.
       if (deleted === 0) {
         this._showStatus(state, this._isZhLocale()
           ? '✗ 此标注不可删除' : '✗ this annotation cannot be deleted', 2000);

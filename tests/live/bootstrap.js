@@ -345,6 +345,24 @@ async function runSuite(cfg) {
         await keys(w, 'd', 'd');
         await delay(2000);
         if (item.getAnnotations().length !== 2) throw new Error('dd deleted with nothing selected');
+
+        await click(other);
+        await keys(w, 'm', 'b', 'Escape');
+        await waitFor(() => !selected(), 'Escape to clear the selection');
+        await keys(w, '`', 'b');
+        await waitFor(() => selected() === find(other).key, 'the mark to select the one it was set on');
+
+        // The reader erases the second item only seconds later.
+        const left = () => internal._state.annotations.length;
+        for (const want of [1, 0]) {
+          await keys(w, 'Escape');
+          await waitFor(() => !selected(), 'Escape to clear the selection');
+          await keys(w, ']');
+          await waitFor(() => selected(), '] to select one that is left');
+          await keys(w, 'd', 'd');
+          await waitFor(() => left() === want, `dd to leave ${want}`);
+        }
+        await waitFor(() => !item.getAnnotations().length, 'both to be erased', 15000);
       } finally {
         win.Zotero_Tabs.close(R.tabID);
         win.Zotero_Tabs.select(A.tabID);
