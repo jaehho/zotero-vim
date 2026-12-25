@@ -42,6 +42,7 @@ if command -v node >/dev/null 2>&1; then
   node tools/check-reader-links.js
   node tools/check-reader-key-passthrough.js
   node tools/check-reader-brackets.js
+  node tools/check-reader-annotation-target.js
   node tools/check-plugin-manifest.js
   node tools/check-note-editor-routing.js
   node tools/check-note-native-input.js

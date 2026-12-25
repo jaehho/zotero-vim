@@ -51,6 +51,8 @@ function press(win, spec) {
   if (/^[a-z]$/i.test(key)) { code = 'Key' + key.toUpperCase(); keyCode = key.toUpperCase().charCodeAt(0); }
   else if (/^[0-9]$/.test(key)) { code = 'Digit' + key; keyCode = key.charCodeAt(0); }
   else if (key === '/') { code = 'Slash'; keyCode = 191; }
+  else if (key === ']') { code = 'BracketRight'; keyCode = 221; }
+  else if (key === '`') { code = 'Backquote'; keyCode = 192; }
   else { code = key; keyCode = KEYCODES[key] || 0; }
   // KeyboardEvent from a chrome window: one built from a content window loses
   // its key when TIP reads it across compartments.
@@ -275,6 +277,98 @@ async function runSuite(cfg) {
       doc.removeEventListener('keydown', record, true);
     }
   });
+
+  await check('dd, z colours and marks act on the annotation that is selected, and Ctrl+Z undoes dd',
+    async () => {
+      const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+      const make = async (text, page, y) => {
+        const annotation = new Zotero.Item('annotation');
+        annotation.libraryID = libraryID;
+        annotation.parentID = item.id;
+        annotation.annotationType = 'highlight';
+        annotation.annotationText = text;
+        annotation.annotationComment = 'comment on ' + text;
+        annotation.annotationColor = '#ffd400';
+        annotation.annotationSortIndex = `0000${page}|000100|00${y}`;
+        annotation.annotationPosition = JSON.stringify(
+          { pageIndex: page, rects: [[100, y, 300, y + 12]] });
+        annotation.annotationPageLabel = String(page + 1);
+        await annotation.saveTx();
+      };
+      await make('first', 0, 600);
+      await make('second', 0, 500);
+      const R = await openReader(item.id);
+      try {
+        const w = pdfOf(R);
+        const internal = R._internalReader;
+        await waitFor(() => internal._state.annotations.length === 2, 'both annotations');
+        const selected = () => [...internal._state.selectedAnnotationIDs].join();
+        const find = text => item.getAnnotations().find(a => a.annotationText === text);
+        const click = async text => {
+          // The call the page makes for a click on an annotation.
+          const { key } = find(text);
+          internal.setSelectedAnnotations(
+            Components.utils.cloneInto([key], R._iframeWindow), true);
+          await waitFor(() => selected() === key, 'the click to select');
+          await delay(200);
+        };
+        await focusReader(R);
+        await keys(w, ']');
+        await waitFor(() => selected(), '] to select an annotation');
+        const jumped = item.getAnnotations().find(a => a.key === selected()).annotationText;
+        const other = jumped === 'first' ? 'second' : 'first';
+        await keys(w, 'm', 'a');
+
+        await click(other);
+        await keys(w, 'd', 'd');
+        await waitFor(() => item.getAnnotations().length === 1, 'dd to delete one');
+        if (!find(jumped)) throw new Error('dd deleted the annotation ] had reached, not the clicked one');
+        await keys(w, 'C-z');
+        // Zotero gives an annotation it restores a new key.
+        await waitFor(() => find(other), 'Ctrl+Z to bring the annotation back');
+        if (find(other).annotationComment !== 'comment on ' + other) {
+          throw new Error('it came back without its comment');
+        }
+        await delay(SETTLE_MS);
+
+        await keys(w, '`', 'a');
+        await waitFor(() => selected() === find(jumped).key, 'the mark to select its annotation');
+        await click(other);
+        await keys(w, 'z', 'r');
+        await waitFor(() => find(other).annotationColor !== '#ffd400', 'zr to recolour the clicked one');
+        if (find(jumped).annotationColor !== '#ffd400') throw new Error('zr recoloured the other one');
+
+        await keys(w, '`', 'a');
+        await waitFor(() => selected() === find(jumped).key, 'the mark to select again');
+        await keys(w, 'Escape');
+        await waitFor(() => !selected(), 'Escape to clear the selection');
+        await keys(w, 'd', 'd');
+        await delay(2000);
+        if (item.getAnnotations().length !== 2) throw new Error('dd deleted with nothing selected');
+
+        await click(other);
+        await keys(w, 'm', 'b', 'Escape');
+        await waitFor(() => !selected(), 'Escape to clear the selection');
+        await keys(w, '`', 'b');
+        await waitFor(() => selected() === find(other).key, 'the mark to select the one it was set on');
+
+        // The reader erases the second item only seconds later.
+        const left = () => internal._state.annotations.length;
+        for (const want of [1, 0]) {
+          await keys(w, 'Escape');
+          await waitFor(() => !selected(), 'Escape to clear the selection');
+          await keys(w, ']');
+          await waitFor(() => selected(), '] to select one that is left');
+          await keys(w, 'd', 'd');
+          await waitFor(() => left() === want, `dd to leave ${want}`);
+        }
+        await waitFor(() => !item.getAnnotations().length, 'both to be erased', 15000);
+      } finally {
+        win.Zotero_Tabs.close(R.tabID);
+        win.Zotero_Tabs.select(A.tabID);
+        await focusReader(A);
+      }
+    });
 
   await check('an open reader adds nothing to zv-startup.log and no deprecation warnings', async () => {
     const log = PathUtils.join(PathUtils.profileDir, 'zv-startup.log');
