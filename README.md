@@ -459,6 +459,11 @@ waiting for another key, such as `f`, `d` or `ci`.
 | `<space>...` | Main-window leader bindings are available in note Normal mode (for example `<space>n`, `<space>ff`) |
 | `Shift+J` / `Shift+K` | Switch to previous / next tab in note Normal mode; type `J` / `K` in Insert mode |
 
+Deleting whole lines (`dd`, `dj`, `dG`, `V` then `d`) is refused, with a message
+that names the reason, when a line holds something `p` cannot bring back: a
+citation, an image, a formula, a highlight from a PDF, a link, formatting or a
+heading. Delete such a line in Insert mode. `yy` copies its text only.
+
 `dd`, `yy`, and `x` support count prefixes (for example `3dd`, `5yy`, `4x`).
 Operator+motion combos also support counts (for example `3dw`, `2y$`).
 Counts before and after the operator multiply: `2d3w` deletes six words.

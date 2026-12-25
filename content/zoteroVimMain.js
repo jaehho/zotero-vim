@@ -2220,7 +2220,7 @@ Object.assign(ZoteroVim, {
       case 'P':
         return this._notePasteRegister(editableEl, winState, true, count);
       case 'dd': {
-        const deletedText = this._noteDeleteLines(editableEl, count);
+        const deletedText = this._noteDeleteLines(editableEl, count, win);
         if (deletedText) {
           winState._contextNoteLastYank = deletedText;
           winState._contextNoteRegisterType = 'line';
@@ -2686,7 +2686,7 @@ Object.assign(ZoteroVim, {
       this._noteSelectOffsets(snapshot, from);
     } else if (operator === 'd' || operator === 'c') {
       if (linewise && operator === 'd') {
-        if (!this._noteDeleteLineRange(snapshot, from, to)) return false;
+        if (!this._noteDeleteLineRange(snapshot, from, to, win)) return false;
       } else if (!this._noteReplaceOffsets(snapshot, from, to)) return false;
       if (operator === 'c') {
         winState._contextNoteMode = 'insert';
@@ -3486,18 +3486,104 @@ Object.assign(ZoteroVim, {
     return { node: block.node, from: block.from, to: block.to };
   },
 
-  _noteDeleteLineRange(snapshot, from, to) {
+  /** What p cannot rebuild from this node, as words for the status line, or null. */
+  _noteNodeLoss(node) {
+    const zh = this._isZhLocale();
+    const name = node.type.name;
+    if (node.isText) {
+      if (!node.marks?.length) return null;
+      return node.marks.some(mark => mark.type.name === 'link')
+        ? (zh ? '链接' : 'a link') : (zh ? '格式' : 'formatting');
+    }
+    if (name === 'paragraph') {
+      // Indent, alignment and direction; each is null unless set.
+      const plain = Object.values(node.attrs || {}).every(value => value === null);
+      return plain ? null : (zh ? '格式' : 'formatting');
+    }
+    if (/^(hardBreak|hard_break|listItem|list_item)$/.test(name)) return null;
+    const known = {
+      citation: ['a citation', '引用'],
+      image: ['an image', '图片'],
+      highlight: ['a highlight from a PDF', 'PDF 高亮'],
+      underline_annotation: ['an underline from a PDF', 'PDF 下划线'],
+      math_inline: ['a formula', '公式'],
+      math_display: ['a formula', '公式'],
+      heading: ['a heading', '标题'],
+      table: ['a table', '表格'],
+      bulletList: ['a list', '列表'],
+      orderedList: ['a list', '列表'],
+    }[name] || ['more than text', '非纯文本内容'];
+    return known[zh ? 1 : 0];
+  },
+
+  /** The document positions a delete of these whole lines takes. */
+  _noteLineRangePositions(snapshot, from, to) {
+    const first = snapshot.blocks.find(b => b.start === from);
+    const last = snapshot.blocks.find(b => b.end === to);
+    // Lines inside one block, separated by hard breaks: the block stays.
+    if (!first || !last) {
+      return { from: snapshot.points[from], to: snapshot.points[to], wholeBlocks: false };
+    }
+    return { from: this._noteLineUnit(first).from, to: this._noteLineUnit(last).to,
+      wholeBlocks: true };
+  },
+
+  /**
+   * What would be lost if these lines were deleted and pasted back, or null.
+   * The register keeps only their text, and p builds plain paragraphs or list
+   * items from it.
+   */
+  _noteLineLoss(snapshot, from, to) {
+    if (!snapshot.ctx) return null;
+    const range = this._noteLineRangePositions(snapshot, from, to);
+    const containerAt = offset => {
+      const block = snapshot.blocks.find(b => offset >= b.start && offset <= b.end);
+      const unit = this._noteLineUnit(block);
+      return block?.ancestors.filter(ancestor => ancestor.node !== unit.node).at(-1);
+    };
+    const [first, last] = [containerAt(from), containerAt(to)];
+    if (first?.node !== last?.node) {
+      return this._isZhLocale() ? '所在的列表、引用或表格' : 'the list, quote or table around them';
+    }
+    const search = (parent, start) => {
+      let pos = start;
+      for (let i = 0; i < parent.childCount; i += 1) {
+        const child = parent.child(i);
+        const end = pos + child.nodeSize;
+        if (pos < range.to && end > range.from) {
+          // A list, quote or table cell that reaches past the lines stays, and
+          // p adds to it. So does a code block around them. p beside what is
+          // left of a heading makes a plain paragraph.
+          const around = pos < range.from && end > range.to;
+          const stays = !child.isInline && (child.isTextblock
+            ? around && /^(codeBlock|code_block)$/.test(child.type.name)
+            : pos < range.from || end > range.to);
+          const loss = (stays ? null : this._noteNodeLoss(child)) || search(child, pos + 1);
+          if (loss) return loss;
+        }
+        pos = end;
+      }
+      return null;
+    };
+    return search(snapshot.ctx.view.state.doc, 0);
+  },
+
+  _noteDeleteLineRange(snapshot, from, to, win = null) {
+    const loss = this._noteLineLoss(snapshot, from, to);
+    if (loss) {
+      this._mainShowStatus(win, this._isZhLocale()
+        ? '✗ 未删除：p 无法恢复' + loss + '；请在插入模式中删除'
+        : '✗ not deleted: p could not bring back ' + loss + '. Delete it in Insert mode', 4000);
+      return false;
+    }
     if (snapshot.ctx) {
-      const first = snapshot.blocks.find(b => b.start === from);
-      const last = snapshot.blocks.find(b => b.end === to);
-      if (first && last) {
-        const a = this._noteLineUnit(first);
-        const b = this._noteLineUnit(last);
+      const range = this._noteLineRangePositions(snapshot, from, to);
+      if (range.wholeBlocks) {
         const ctx = snapshot.ctx;
         if (ctx.core.readOnly || ctx.view.editable === false) return false;
         try {
-          const tr = ctx.view.state.tr.delete(a.from, b.to);
-          const pos = Math.min(a.from, tr.doc.content.size);
+          const tr = ctx.view.state.tr.delete(range.from, range.to);
+          const pos = Math.min(range.from, tr.doc.content.size);
           const selection = ctx.view.state.selection.constructor.near(tr.doc.resolve(pos), 1);
           ctx.view.dispatch(tr.setSelection(selection).scrollIntoView());
           ctx.view.focus();
@@ -3508,17 +3594,26 @@ Object.assign(ZoteroVim, {
         }
       }
     }
-    if (to < snapshot.text.length) to += 1;
+    // Take one line break along. After the last line in a block that is the
+    // break before it, since the one after it is where the next block starts.
+    const endsBlock = snapshot.ctx && snapshot.blocks.some(b => b.end === to);
+    const nextLine = to < snapshot.text.length;
+    if (nextLine && !endsBlock) to += 1;
     else if (from > 0) from -= 1;
-    return this._noteReplaceOffsets(snapshot, from, to);
+    if (!this._noteReplaceOffsets(snapshot, from, to)) return false;
+    // The caret goes to the line below, as after any other line delete.
+    if (nextLine && endsBlock) {
+      this._noteSelectOffsets(this._noteTextSnapshot(snapshot.editableEl), from + 1);
+    }
+    return true;
   },
 
-  _noteDeleteLines(editableEl, count = 1) {
+  _noteDeleteLines(editableEl, count = 1, win = null) {
     const snapshot = this._noteTextSnapshot(editableEl);
     if (!snapshot) return false;
     const { from, to } = this._noteLineSpan(snapshot, count);
     const text = snapshot.text.slice(from, to) + '\n';
-    return this._noteDeleteLineRange(snapshot, from, to) ? text : false;
+    return this._noteDeleteLineRange(snapshot, from, to, win) ? text : false;
   },
 
   _noteYankLines(editableEl, count = 1) {
