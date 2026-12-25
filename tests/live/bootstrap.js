@@ -52,6 +52,7 @@ function press(win, spec) {
   else if (/^[0-9]$/.test(key)) { code = 'Digit' + key; keyCode = key.charCodeAt(0); }
   else if (key === '/') { code = 'Slash'; keyCode = 191; }
   else if (key === ']') { code = 'BracketRight'; keyCode = 221; }
+  else if (key === ' ') { code = 'Space'; keyCode = 32; }
   else if (key === '`') { code = 'Backquote'; keyCode = 192; }
   else { code = key; keyCode = KEYCODES[key] || 0; }
   // KeyboardEvent from a chrome window: one built from a content window loses
@@ -420,6 +421,27 @@ async function runSuite(cfg) {
       }
     });
 
+  await check('v, j and zy highlight the text, and dd takes the new highlight away', async () => {
+    const w = pdfOf(A);
+    await focusReader(A);
+    await goToPage(A, ['g', 'g'], 1);
+    const annotations = () => A._internalReader._state.annotations;
+    const before = new Set([...annotations()].map(annotation => annotation.id));
+    const added = () => [...annotations()].find(annotation => !before.has(annotation.id));
+    // On a selection, v goes straight to Visual mode; with none it shows hints.
+    const text = await waitFor(() => [...w.document.querySelectorAll('.textLayer span')]
+      .find(span => span.firstChild?.nodeType === 3 && span.textContent.trim()), 'text on the page');
+    w.getSelection().selectAllChildren(text);
+    await keys(w, 'v', 'j', 'z', 'y');
+    const made = await waitFor(added, 'the new highlight');
+    if (!made.text.trim()) throw new Error('it holds no text');
+    await waitFor(() => [...A._internalReader._state.selectedAnnotationIDs].join() === made.id,
+      'it to be selected');
+    await keys(w, 'd', 'd');
+    await waitFor(() => !added(), 'dd to take it away');
+    return made.text.slice(0, 40);
+  });
+
   await check('an open reader adds nothing to zv-startup.log and no deprecation warnings', async () => {
     const log = PathUtils.join(PathUtils.profileDir, 'zv-startup.log');
     const before = await IOUtils.readUTF8(log);
@@ -566,6 +588,56 @@ async function runSuite(cfg) {
       }
       await waitFor(() => !native(historyOf(A)), 'History#save wrapped again');
     });
+
+  const useLibrary = async window => {
+    const pane = window.ZoteroPane;
+    await waitFor(() => pane.itemsView?.rowCount > 1, 'the items list');
+    pane.itemsView.selection.select(0);
+    // The search box can hold the focus here; Escape leaves it, as it does for a person.
+    await keys(window, 'Escape', ' ', 'w', 'w');
+    const row = () => pane.itemsView.selection.focused;
+    await keys(window, 'j');
+    await waitFor(() => row() === 1, 'j to go one item down');
+    await keys(window, 'k');
+    await waitFor(() => row() === 0, 'k to go back up');
+    const picker = () => window.document.getElementById('zv-picker-overlay');
+    await keys(window, ' ', 'f', 'f');
+    await waitFor(picker, 'Space f f to open the picker');
+    await delay(SETTLE_MS);
+    press(window, 'Escape');
+    press(window, 'Escape');
+    await waitFor(() => !picker(), 'Escape to close the picker');
+  };
+
+  await check('in the library j and k move, and Space f f opens the picker', async () => {
+    win.Zotero_Tabs.select(win.Zotero_Tabs._tabs.find(tab => tab.type === 'library').id);
+    await delay(SETTLE_MS);
+    await useLibrary(win);
+  });
+
+  // Zotero 11 has several main windows.
+  if (win.ZoteroPane.newWindow) {
+    await check('a second main window has the same keys, in its library and in its PDFs', async () => {
+      const before = new Set(Zotero.getMainWindows());
+      win.ZoteroPane.newWindow();
+      const second = await waitFor(() => Zotero.getMainWindows().find(w => !before.has(w)),
+        'the second window');
+      try {
+        await waitFor(() => second.ZoteroPane?.itemsView, 'its library', 20000);
+        await delay(2000);
+        await useLibrary(second);
+        const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+        const R = await openReader(item.id);
+        if (R._window !== second) throw new Error('the PDF opened in the first window');
+        await focusReader(R);
+        await goToPage(R, ['g', 'g'], 1);
+        await goToPage(R, ['1', '0', 'G'], 10);
+        await goToPage(R, ['C-o'], 1);
+      } finally {
+        second.close();
+      }
+    });
+  }
 
   const failed = checks.filter(c => !c.pass).map(c => c.name);
   return { passed: checks.length - failed.length, failed, checks };
