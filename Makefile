@@ -35,7 +35,7 @@ release: build/updates.json  ## tag v$(VERSION) and publish it as a GitHub relea
 	@git diff --quiet HEAD || { echo "commit first: the .xpi is built from the tree"; exit 1; }
 	git tag v$(VERSION)
 	git push origin main v$(VERSION)
-	gh release create v$(VERSION) --verify-tag --title v$(VERSION) --notes "" $(XPI) build/updates.json
+	gh release create v$(VERSION) --verify-tag --title v$(VERSION) --notes-file docs/releases/v$(VERSION).md $(XPI) build/updates.json
 
 clean:
 	rm -rf build zotero-vim.xpi
