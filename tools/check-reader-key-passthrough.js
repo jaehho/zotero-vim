@@ -59,7 +59,8 @@ function fixture({ selectedAnnotationIDs = [] } = {}) {
   state.executeAction = (action, count) => actions.push({ action, count });
   const pdfWin = { PDFViewerApplication: {}, document: {}, closed: false, focus() {} };
   const reader = {
-    _internalReader: { _state: { selectedAnnotationIDs }, _primaryView: { _iframeWindow: pdfWin } },
+    _internalReader: { _state: { selectedAnnotationIDs,
+      annotations: selectedAnnotationIDs.map(id => ({ id })) }, _primaryView: { _iframeWindow: pdfWin } },
   };
   state.reader = reader;
   state.activePdfWin = pdfWin;

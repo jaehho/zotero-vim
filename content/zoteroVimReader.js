@@ -5230,7 +5230,10 @@ Object.assign(ZoteroVim, {
       };
 
       if (typeof ir.setSelectedAnnotations === 'function') {
-        ir.setSelectedAnnotations(Components.utils.cloneInto([key], readerWin));
+        // The reader ignores a key it does not have, which would leave the
+        // previous annotation selected for the next dd.
+        const known = Array.from(ir._state.annotations).some(({ id }) => id === key);
+        ir.setSelectedAnnotations(Components.utils.cloneInto(known ? [key] : [], readerWin));
         restoreScroll();
         // Re-assert after the reader has processed the selection: its
         // navigation starts a smooth scroll that must be cancelled.
@@ -6425,7 +6428,11 @@ Object.assign(ZoteroVim, {
             ratio * Math.max(0, (c.scrollHeight || 0) - (c.clientHeight || 0)));
         }
       }
-      if (selectKey) this._selectAnnotationQuietly(reader, selectKey);
+      if (selectKey) {
+        // Selecting scrolls to the annotation, and only a PDF's scroll can be
+        // put back; elsewhere the jump leaves nothing selected.
+        this._selectAnnotationQuietly(reader, this._viewHasPageNav(reader) ? selectKey : null);
+      }
       this._showStatus(state,
         '→ mark ' + char + (annotationOK ? '' : ' · annotation gone'), 1200);
       this._recordReaderHistoryPoint(reader, state, pdfWin);
@@ -6970,8 +6977,11 @@ Object.assign(ZoteroVim, {
    */
   _selectedAnnotationKey(reader) {
     try {
-      const ids = reader?._internalReader?._state?.selectedAnnotationIDs;
-      return ids?.length === 1 ? ids[0] : null;
+      const { selectedAnnotationIDs: ids, annotations } = reader._internalReader._state;
+      // Zotero 10 keeps an annotation selected after a sync has removed it.
+      if (ids?.length === 1 && Array.from(annotations).some(({ id }) => id === ids[0])) {
+        return ids[0];
+      }
     } catch (_) {}
     return null;
   },

@@ -2,7 +2,7 @@
 
 > **Languages:** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
 
-Vim-style keybindings for the Zotero 7–10 PDF reader and note editors. Navigate,
+Vim-style keybindings for the Zotero 7–11 PDF reader and note editors. Navigate,
 annotate, search and edit rich-text notes without touching the mouse.
 
 > This version is built on the modular [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus)
@@ -85,7 +85,7 @@ annotate, search and edit rich-text notes without touching the mouse.
 
 ## Requirements
 
-- Zotero 7–10 (the plugin uses the Zotero 7+ bootstrap API)
+- Zotero 7–11 (the plugin uses the Zotero 7+ bootstrap API)
 - macOS, Linux, or Windows
 
 ---
@@ -397,8 +397,8 @@ Notes:
 - A mark stores the viewport-centre position: whatever was in the middle of
   the screen when you pressed `m<x>` will be in the middle of the screen when
   you jump back — even mid-page.
-- If an annotation is selected (via `[`/`]`), the mark also binds to it so
-  follow-up commands (`[`/`]`, `zy`, `y`, …) work after a jump. `[`/`]`
+- If an annotation is selected, the mark also binds to it, and in a PDF a jump
+  selects it again for follow-up commands (`zy`, `y`, `dd`, …). `[`/`]`
   annotation navigation is unaffected.
 - With **Persist marks** enabled (Preferences → Marks) the whole mark set is
   saved as a `zv-marks-<attachmentKey>:` line in the **parent item's Extra

@@ -110,13 +110,33 @@ const checks = {
   },
   'a jump to a mark selects its annotation': async () => {
     const f = fixture({ remembered: null, selected: ['B'] });
-    f.state.marks.a = { key: 'A', pageIndex: null, ratio: 0 };
-    z._viewHasPageNav = () => false;
+    f.state.marks.a = { key: 'A', pageIndex: 0, ratio: 0 };
+    z._viewHasPageNav = () => true;
+    z._instantPageFlip = z._scrollToPageRatio = () => {};
     z._getScrollContainer = () => null;
     z._annotationPageRatio = async () => ({ pageIndex: null, ratio: 0 });
     z._recordReaderHistoryPoint = () => {};
     await z._jumpMark(f.state, f.reader, {}, 'a');
     assert.deepEqual([...f.reader._internalReader._state.selectedAnnotationIDs], ['A']);
+  },
+  'a jump that cannot select its annotation leaves none selected': async () => {
+    const jump = async (f) => {
+      f.state.marks.a = { key: 'A', pageIndex: 0, ratio: 0 };
+      await z._jumpMark(f.state, f.reader, {}, 'a');
+      return [...f.reader._internalReader._state.selectedAnnotationIDs];
+    };
+    const deletedInReader = fixture({ remembered: null, selected: ['B'] });
+    deletedInReader.reader._internalReader._state.annotations.shift();
+    assert.deepEqual(await jump(deletedInReader), []);
+    z._viewHasPageNav = () => false;
+    assert.deepEqual(await jump(fixture({ remembered: null, selected: ['B'] })), []);
+  },
+  'dd refuses an annotation a sync has removed': async () => {
+    const f = fixture({ remembered: null, selected: ['A'] });
+    f.reader._internalReader._state.annotations.shift();
+    await z._deleteAnnotation(f.state, f.reader);
+    assert.deepEqual(f.deleted, []);
+    assert.match(f.status.at(-1), /^✗/);
   },
 };
 
