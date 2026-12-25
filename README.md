@@ -708,7 +708,7 @@ bracket chord without jumping.
 | `i` | Enter Insert mode **and** focus the annotation comment field |
 | `y` | Copy the annotation's **highlighted text** to the clipboard; for a note/text annotation, copy its **body**. With no annotation selected — the parent item's **full bibliographic reference** |
 | `yy` | Copy the annotation's **comment text** to the clipboard; with no annotation selected — the parent item's **BetterBibTeX citekey** |
-| `dd` | Delete the selected annotation |
+| `dd` | Delete the selected annotation; `Ctrl+Z` brings it back |
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
 | `zg` | Change annotation colour → Green |
@@ -944,7 +944,11 @@ editors keeps its Zotero behavior).
    pre-filled and the highlighted text quoted as context (Zotero's popup is
    not used).  Press `Enter` for a new line, `Escape` to save and return to
    Normal mode.
-4. Press `dd` to delete the annotation.
+4. Press `dd` to delete the annotation, `Ctrl+Z` to bring it back.
+
+These commands, and the `z` colours, act on the one annotation that is
+selected in the reader, however you selected it. With none or several selected,
+`dd` and the colours do nothing.
 
 ---
 

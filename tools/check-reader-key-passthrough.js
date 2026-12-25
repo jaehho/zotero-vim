@@ -120,11 +120,11 @@ check('Enter on a selected annotation edits it', () => {
   assert.deepEqual(f.actions.map(a => a.action), ['editAnnotation']);
 });
 
-check('Enter after an annotation jump edits that annotation', () => {
+check('Enter leaves an annotation that is only remembered alone', () => {
   const f = fixture();
   f.state.lastAnnotationKey = 'ABCD1234';
-  assert.equal(kept(f.key('Enter')), true);
-  assert.deepEqual(f.actions.map(a => a.action), ['editAnnotation']);
+  assert.equal(kept(f.key('Enter')), false);
+  assert.deepEqual(f.actions, []);
 });
 
 check('Escape in Visual mode still leaves the mode', () => {

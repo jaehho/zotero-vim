@@ -2669,7 +2669,7 @@ var ZoteroVim = {
     if (state.mode !== 'normal' || state.keyBuffer || state.countBuffer) return false;
     const action = this.getBindings()['normal:' + keyStr];
     if (action === 'clearSearch') return true;
-    return action === 'editAnnotation' && !this._selectedAnnotationKey(state, reader);
+    return action === 'editAnnotation' && !this._selectedAnnotationKey(reader);
   },
 
   /**
@@ -3076,9 +3076,8 @@ var ZoteroVim = {
           if (this.isModeEnabled('insert')) {
             this._setMode(state, 'insert');
             // If an annotation is currently selected, focus its comment field
-            // (in-page popup flow).  The key survives scrolls via Zotero's
-            // own selection state (lastAnnotationKey is cleared by scrolling).
-            if (this._selectedAnnotationKey(state, reader)) {
+            // (in-page popup flow).
+            if (this._selectedAnnotationKey(reader)) {
               this._enterAnnotationInsertMode(state, reader)
                 .catch(e => Zotero.debug('[ZoteroVim] _enterAnnotationInsertMode error: ' + e));
             } else if (this._hasTextSelection(pdfWin)) {
