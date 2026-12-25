@@ -51,6 +51,7 @@ function press(win, spec) {
   if (/^[a-z]$/i.test(key)) { code = 'Key' + key.toUpperCase(); keyCode = key.toUpperCase().charCodeAt(0); }
   else if (/^[0-9]$/.test(key)) { code = 'Digit' + key; keyCode = key.charCodeAt(0); }
   else if (key === '/') { code = 'Slash'; keyCode = 191; }
+  else if (key === ']') { code = 'BracketRight'; keyCode = 221; }
   else { code = key; keyCode = KEYCODES[key] || 0; }
   // KeyboardEvent from a chrome window: one built from a content window loses
   // its key when TIP reads it across compartments.
@@ -363,6 +364,44 @@ async function runSuite(cfg) {
     if (errors.length) throw new Error(errors.length + ' errors in 2 s, first: ' + errors[0]);
     await focusReader(A);
     await goToPage(A, ['g', 'g'], 1);
+  });
+
+  await check('a comment typed just before its tab closes is saved', async () => {
+    const saved = [];
+    for (const wait of [0, 30, 60, 120, 200, 240]) {
+      const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+      const annotation = new Zotero.Item('annotation');
+      annotation.libraryID = libraryID;
+      annotation.parentID = item.id;
+      annotation.annotationType = 'highlight';
+      annotation.annotationText = 'Alice';
+      annotation.annotationColor = '#ffd400';
+      annotation.annotationSortIndex = '00000|000100|00100';
+      annotation.annotationPosition = JSON.stringify({ pageIndex: 0, rects: [[100, 600, 300, 612]] });
+      annotation.annotationPageLabel = '1';
+      await annotation.saveTx();
+      const R = await openReader(item.id);
+      const w = pdfOf(R);
+      await waitFor(() => R._internalReader._state.annotations.length, 'the annotation');
+      await focusReader(R);
+      await keys(w, ']');
+      await delay(300);
+      await keys(w, 'i');
+      const box = await waitFor(() => {
+        const el = w.document.getElementById('zv-annotation-comment-input');
+        return el && w.document.activeElement === el && el;
+      }, 'the comment box');
+      await typeInto(w, 'typed');
+      if (box.value !== 'typed') throw new Error('the box holds ' + JSON.stringify(box.value));
+      await delay(wait);
+      win.Zotero_Tabs.close(R.tabID);
+      await delay(1500);
+      saved.push(annotation.annotationComment);
+    }
+    win.Zotero_Tabs.select(A.tabID);
+    await focusReader(A);
+    if (saved.some(text => text !== 'typed')) throw new Error('saved: ' + JSON.stringify(saved));
+    return saved.length + ' closes';
   });
 
   await check("with the jumplist off, Ctrl+o stays in its PDF and Zotero's History#save is back",

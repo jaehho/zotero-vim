@@ -7046,6 +7046,7 @@ Object.assign(ZoteroVim, {
 
     state._commentOverlay = overlay;
     state._commentOverlayInput = ta;
+    state._commentLastInput = null;
 
     // Cross-plugin integration (e.g. zotero-omnisearch).  The comment input is
     // exposed on the shared Zotero object and announced with an event so other
@@ -7166,7 +7167,13 @@ Object.assign(ZoteroVim, {
     const ta = state._commentOverlayInput;
     const key = state.lastAnnotationKey;
     let text = null;
-    try { text = ta ? ta.value : null; } catch (_) {}
+    try {
+      text = ta ? ta.value : null;
+    } catch (_) {
+      // The tab is closed and its page can no longer be read.
+      text = state._commentLastInput ?? null;
+    }
+    state._commentLastInput = null;
     try {
       const overlay = state._commentOverlay;
       if (overlay?.parentNode) overlay.parentNode.removeChild(overlay);
@@ -7205,9 +7212,11 @@ Object.assign(ZoteroVim, {
 
   /**
    * Debounced autosave (2 s after the last keystroke) so an unexpected
-   * window switch never loses the typed comment.
+   * window switch never loses the typed comment.  The text is kept in state
+   * as well, for a tab that closes before the autosave runs.
    */
   _scheduleAnnotationCommentAutosave(state) {
+    state._commentLastInput = state._commentOverlayInput?.value ?? null;
     clearTimeout(state._commentAutosaveTimer);
     state._commentAutosaveTimer = setTimeout(async () => {
       try {
