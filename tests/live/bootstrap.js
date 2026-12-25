@@ -509,6 +509,44 @@ async function runSuite(cfg) {
     await goToPage(A, ['g', 'g'], 1);
   });
 
+  await check('a comment typed just before its tab closes is saved', async () => {
+    const saved = [];
+    for (const wait of [0, 30, 60, 120, 200, 240]) {
+      const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+      const annotation = new Zotero.Item('annotation');
+      annotation.libraryID = libraryID;
+      annotation.parentID = item.id;
+      annotation.annotationType = 'highlight';
+      annotation.annotationText = 'Alice';
+      annotation.annotationColor = '#ffd400';
+      annotation.annotationSortIndex = '00000|000100|00100';
+      annotation.annotationPosition = JSON.stringify({ pageIndex: 0, rects: [[100, 600, 300, 612]] });
+      annotation.annotationPageLabel = '1';
+      await annotation.saveTx();
+      const R = await openReader(item.id);
+      const w = pdfOf(R);
+      await waitFor(() => R._internalReader._state.annotations.length, 'the annotation');
+      await focusReader(R);
+      await keys(w, ']');
+      await delay(300);
+      await keys(w, 'i');
+      const box = await waitFor(() => {
+        const el = w.document.getElementById('zv-annotation-comment-input');
+        return el && w.document.activeElement === el && el;
+      }, 'the comment box');
+      await typeInto(w, 'typed');
+      if (box.value !== 'typed') throw new Error('the box holds ' + JSON.stringify(box.value));
+      await delay(wait);
+      win.Zotero_Tabs.close(R.tabID);
+      await delay(1500);
+      saved.push(annotation.annotationComment);
+    }
+    win.Zotero_Tabs.select(A.tabID);
+    await focusReader(A);
+    if (saved.some(text => text !== 'typed')) throw new Error('saved: ' + JSON.stringify(saved));
+    return saved.length + ' closes';
+  });
+
   await check("with the jumplist off, Ctrl+o stays in its PDF and Zotero's History#save is back",
     async () => {
       const B = Zotero.Reader._readers.find(r => r.itemID === itemB.id);
