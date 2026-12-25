@@ -6,9 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+let autosave = null;
 const context = vm.createContext({
   Zotero: { debug() {} },
-  zvLogFile() {}, setTimeout: () => 1, clearTimeout() {},
+  zvLogFile() {}, setTimeout: fn => { autosave = fn; return 1; }, clearTimeout() {},
 });
 const root = path.join(__dirname, '..');
 for (const file of ['zoteroVim.js', 'zoteroVimReader.js']) {
@@ -52,6 +53,26 @@ const checks = {
     f.page.closed = true;
     await z._saveAndCloseAnnotationCommentOverlay(f.state);
     assert.deepEqual([f.item.annotationComment, f.item.saves], ['before', 0]);
+  },
+  'a text already autosaved does not replace a newer comment': async () => {
+    const f = fixture();
+    f.type('v1');
+    await autosave();
+    assert.equal(f.item.annotationComment, 'v1');
+    f.item.annotationComment = 'v2, from sync';
+    f.page.closed = true;
+    await z._saveAndCloseAnnotationCommentOverlay(f.state);
+    assert.equal(f.item.annotationComment, 'v2, from sync');
+  },
+  'text typed while the autosave runs is kept': async () => {
+    const f = fixture();
+    f.type('v1');
+    f.item.saveTx = async () => f.type('v1 and more');
+    await autosave();
+    f.item.saveTx = async () => {};
+    f.page.closed = true;
+    await z._saveAndCloseAnnotationCommentOverlay(f.state);
+    assert.equal(f.item.annotationComment, 'v1 and more');
   },
   'while the page is open its box decides': async () => {
     const f = fixture();

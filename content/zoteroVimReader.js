@@ -7225,10 +7225,13 @@ Object.assign(ZoteroVim, {
         if (!ta || !key) return;
         const item = await this._getAnnotationItemForSave(state);
         if (!item || item.deleted) return;
+        const kept = state._commentLastInput;
         if ((item.annotationComment || '') !== ta.value) {
           item.annotationComment = ta.value;
           await item.saveTx();
         }
+        // Stored: from here on a change made elsewhere is the newer one.
+        if (state._commentLastInput === kept) state._commentLastInput = null;
       } catch (_) {}
     }, 2000);
   },
