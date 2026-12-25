@@ -2669,7 +2669,7 @@ var ZoteroVim = {
     if (state.mode !== 'normal' || state.keyBuffer || state.countBuffer) return false;
     const action = this.getBindings()['normal:' + keyStr];
     if (action === 'clearSearch') return true;
-    return action === 'editAnnotation' && !this._selectedAnnotationKey(state, reader);
+    return action === 'editAnnotation' && !this._selectedAnnotationKey(reader);
   },
 
   /**
@@ -2874,8 +2874,8 @@ var ZoteroVim = {
       // count; `G`/`gg` with a count jump to that page number.
       const n = Math.max(1, count || 1);
 
-      // Scrolling and page navigation clear the plugin's last annotation jump
-      // so z recolours only act after an explicit annotation jump.
+      // Scrolling and page navigation clear the plugin's last annotation jump,
+      // so that [ and ] start from the page in view.
       const clearAnnotation = () => { state.lastAnnotationKey = null; };
 
       // While the PDF document is still loading there is nothing rendered to
@@ -3076,9 +3076,8 @@ var ZoteroVim = {
           if (this.isModeEnabled('insert')) {
             this._setMode(state, 'insert');
             // If an annotation is currently selected, focus its comment field
-            // (in-page popup flow).  The key survives scrolls via Zotero's
-            // own selection state (lastAnnotationKey is cleared by scrolling).
-            if (this._selectedAnnotationKey(state, reader)) {
+            // (in-page popup flow).
+            if (this._selectedAnnotationKey(reader)) {
               this._enterAnnotationInsertMode(state, reader)
                 .catch(e => Zotero.debug('[ZoteroVim] _enterAnnotationInsertMode error: ' + e));
             } else if (this._hasTextSelection(pdfWin)) {
@@ -3086,6 +3085,9 @@ var ZoteroVim = {
               // yet: create a note from the selection and open the comment
               // overlay, exactly like `i` in Visual mode.
               this._addNote(state, reader, pdfWin);
+            } else {
+              // _readerConsumesKey keeps keys from Zotero while this is set.
+              state.lastAnnotationKey = null;
             }
           }
           break;

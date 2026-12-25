@@ -59,7 +59,8 @@ function fixture({ selectedAnnotationIDs = [] } = {}) {
   state.executeAction = (action, count) => actions.push({ action, count });
   const pdfWin = { PDFViewerApplication: {}, document: {}, closed: false, focus() {} };
   const reader = {
-    _internalReader: { _state: { selectedAnnotationIDs }, _primaryView: { _iframeWindow: pdfWin } },
+    _internalReader: { _state: { selectedAnnotationIDs,
+      annotations: selectedAnnotationIDs.map(id => ({ id })) }, _primaryView: { _iframeWindow: pdfWin } },
   };
   state.reader = reader;
   state.activePdfWin = pdfWin;
@@ -120,11 +121,11 @@ check('Enter on a selected annotation edits it', () => {
   assert.deepEqual(f.actions.map(a => a.action), ['editAnnotation']);
 });
 
-check('Enter after an annotation jump edits that annotation', () => {
+check('Enter leaves an annotation that is only remembered alone', () => {
   const f = fixture();
   f.state.lastAnnotationKey = 'ABCD1234';
-  assert.equal(kept(f.key('Enter')), true);
-  assert.deepEqual(f.actions.map(a => a.action), ['editAnnotation']);
+  assert.equal(kept(f.key('Enter')), false);
+  assert.deepEqual(f.actions, []);
 });
 
 check('Escape in Visual mode still leaves the mode', () => {

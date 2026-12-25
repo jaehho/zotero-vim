@@ -51,6 +51,9 @@ function press(win, spec) {
   if (/^[a-z]$/i.test(key)) { code = 'Key' + key.toUpperCase(); keyCode = key.toUpperCase().charCodeAt(0); }
   else if (/^[0-9]$/.test(key)) { code = 'Digit' + key; keyCode = key.charCodeAt(0); }
   else if (key === '/') { code = 'Slash'; keyCode = 191; }
+  else if (key === ']') { code = 'BracketRight'; keyCode = 221; }
+  else if (key === ' ') { code = 'Space'; keyCode = 32; }
+  else if (key === '`') { code = 'Backquote'; keyCode = 192; }
   else { code = key; keyCode = KEYCODES[key] || 0; }
   // KeyboardEvent from a chrome window: one built from a content window loses
   // its key when TIP reads it across compartments.
@@ -228,6 +231,56 @@ async function runSuite(cfg) {
       if (page(A) !== 1) throw new Error('note typing moved the PDF to page ' + page(A));
     });
 
+  await check('dd in a note keeps a line with a citation, and still moves a plain line', async () => {
+    Services.prefs.setBoolPref(NOTE_VIM_PREF, true);
+    const cited = encodeURIComponent(JSON.stringify({
+      citationItems: [{ uris: ['http://zotero.org/users/local/x/items/AAAAAAAA'] }], properties: {} }));
+    const note = new Zotero.Item('note');
+    note.libraryID = libraryID;
+    note.setNote('<div data-schema-version="9"><p>plain</p>'
+      + `<p>claim <span class="citation" data-citation="${cited}">(<span class="citation-item">X</span>)</span></p>`
+      + '<p>last</p></div>');
+    await note.saveTx();
+    const context = [...win.document.querySelectorAll('notes-context')].find(n => n.checkVisibility?.());
+    context._setPinnedNote(note);
+    const prose = await waitFor(() => {
+      const editor = context._getCurrentEditor();
+      const frame = editor?._iframe || editor?.querySelector('iframe');
+      const el = frame?.contentDocument?.querySelector('.ProseMirror');
+      return el?.textContent.includes('claim') && el;
+    }, 'the note with a citation');
+    const w = prose.ownerDocument.defaultView;
+    const lines = () => [...prose.querySelectorAll('p')].map(el =>
+      el.querySelector('.citation') ? 'cited' : el.textContent);
+    const caretIn = async index => {
+      prose.focus();
+      w.getSelection().collapse(prose.querySelectorAll('p')[index].firstChild, 0);
+      await delay(200);
+    };
+    const expect = async (want, what) => {
+      await waitFor(() => lines().join() === want, what, 4000, () => lines().join());
+    };
+    await delay(SETTLE_MS);
+    await caretIn(1);
+    press(w, 'Escape');
+    await delay(300);
+    await keys(w, 'd', 'd');
+    await delay(500);
+    await expect('plain,cited,last', 'dd to leave the line with the citation');
+    const status = [...win.document.querySelectorAll('*')]
+      .find(el => !el.children.length && el.textContent.startsWith('✗ not deleted'));
+    const message = status?.textContent || '';
+    if (!message.includes('citation')) throw new Error('no message about the citation');
+    await caretIn(0);
+    await keys(w, 'd', 'd');
+    await expect('cited,last', 'dd to take the plain line');
+    await caretIn(1);
+    await keys(w, 'p');
+    await expect('cited,last,plain', 'p to put it back below');
+    Services.prefs.setBoolPref(NOTE_VIM_PREF, false);
+    return message;
+  });
+
   await check('Escape ends a search and clears its highlights; n resumes it', async () => {
     const w = pdfOf(A);
     const outer = A._iframeWindow;
@@ -274,6 +327,119 @@ async function runSuite(cfg) {
     } finally {
       doc.removeEventListener('keydown', record, true);
     }
+  });
+
+  await check('dd, z colours and marks act on the annotation that is selected, and Ctrl+Z undoes dd',
+    async () => {
+      const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+      const make = async (text, page, y) => {
+        const annotation = new Zotero.Item('annotation');
+        annotation.libraryID = libraryID;
+        annotation.parentID = item.id;
+        annotation.annotationType = 'highlight';
+        annotation.annotationText = text;
+        annotation.annotationComment = 'comment on ' + text;
+        annotation.annotationColor = '#ffd400';
+        annotation.annotationSortIndex = `0000${page}|000100|00${y}`;
+        annotation.annotationPosition = JSON.stringify(
+          { pageIndex: page, rects: [[100, y, 300, y + 12]] });
+        annotation.annotationPageLabel = String(page + 1);
+        await annotation.saveTx();
+      };
+      await make('first', 0, 600);
+      await make('second', 0, 500);
+      const R = await openReader(item.id);
+      try {
+        const w = pdfOf(R);
+        const internal = R._internalReader;
+        await waitFor(() => internal._state.annotations.length === 2, 'both annotations');
+        const selected = () => [...internal._state.selectedAnnotationIDs].join();
+        const find = text => item.getAnnotations().find(a => a.annotationText === text);
+        const click = async text => {
+          // The call the page makes for a click on an annotation.
+          const { key } = find(text);
+          internal.setSelectedAnnotations(
+            Components.utils.cloneInto([key], R._iframeWindow), true);
+          await waitFor(() => selected() === key, 'the click to select');
+          await delay(200);
+        };
+        await focusReader(R);
+        await keys(w, ']');
+        await waitFor(() => selected(), '] to select an annotation');
+        const jumped = item.getAnnotations().find(a => a.key === selected()).annotationText;
+        const other = jumped === 'first' ? 'second' : 'first';
+        await keys(w, 'm', 'a');
+
+        await click(other);
+        await keys(w, 'd', 'd');
+        await waitFor(() => item.getAnnotations().length === 1, 'dd to delete one');
+        if (!find(jumped)) throw new Error('dd deleted the annotation ] had reached, not the clicked one');
+        await keys(w, 'C-z');
+        // Zotero gives an annotation it restores a new key.
+        await waitFor(() => find(other), 'Ctrl+Z to bring the annotation back');
+        if (find(other).annotationComment !== 'comment on ' + other) {
+          throw new Error('it came back without its comment');
+        }
+        await delay(SETTLE_MS);
+
+        await keys(w, '`', 'a');
+        await waitFor(() => selected() === find(jumped).key, 'the mark to select its annotation');
+        await click(other);
+        await keys(w, 'z', 'r');
+        await waitFor(() => find(other).annotationColor !== '#ffd400', 'zr to recolour the clicked one');
+        if (find(jumped).annotationColor !== '#ffd400') throw new Error('zr recoloured the other one');
+
+        await keys(w, '`', 'a');
+        await waitFor(() => selected() === find(jumped).key, 'the mark to select again');
+        await keys(w, 'Escape');
+        await waitFor(() => !selected(), 'Escape to clear the selection');
+        await keys(w, 'd', 'd');
+        await delay(2000);
+        if (item.getAnnotations().length !== 2) throw new Error('dd deleted with nothing selected');
+
+        await click(other);
+        await keys(w, 'm', 'b', 'Escape');
+        await waitFor(() => !selected(), 'Escape to clear the selection');
+        await keys(w, '`', 'b');
+        await waitFor(() => selected() === find(other).key, 'the mark to select the one it was set on');
+
+        // The reader erases the second item only seconds later.
+        const left = () => internal._state.annotations.length;
+        for (const want of [1, 0]) {
+          await keys(w, 'Escape');
+          await waitFor(() => !selected(), 'Escape to clear the selection');
+          await keys(w, ']');
+          await waitFor(() => selected(), '] to select one that is left');
+          await keys(w, 'd', 'd');
+          await waitFor(() => left() === want, `dd to leave ${want}`);
+        }
+        await waitFor(() => !item.getAnnotations().length, 'both to be erased', 15000);
+      } finally {
+        win.Zotero_Tabs.close(R.tabID);
+        win.Zotero_Tabs.select(A.tabID);
+        await focusReader(A);
+      }
+    });
+
+  await check('v, j and zy highlight the text, and dd takes the new highlight away', async () => {
+    const w = pdfOf(A);
+    await focusReader(A);
+    await goToPage(A, ['g', 'g'], 1);
+    const annotations = () => A._internalReader._state.annotations;
+    const before = new Set([...annotations()].map(annotation => annotation.id));
+    const added = () => [...annotations()].find(annotation => !before.has(annotation.id));
+    // On a selection, v goes straight to Visual mode; with none it shows hints.
+    const text = await waitFor(() => [...w.document.querySelectorAll('.textLayer span')]
+      .find(span => span.firstChild?.nodeType === 3 && span.textContent.trim()), 'text on the page');
+    w.getSelection().selectAllChildren(text);
+    await keys(w, 'v', 'j', 'z', 'y');
+    const made = await waitFor(added, 'the new highlight');
+    if (!made.text.trim()) throw new Error('it holds no text');
+    await waitFor(() => [...A._internalReader._state.selectedAnnotationIDs].join() === made.id,
+      'it to be selected');
+    await keys(w, 'd', 'd');
+    await waitFor(() => !added(), 'dd to take it away');
+    return made.text.slice(0, 40);
   });
 
   await check('an open reader adds nothing to zv-startup.log and no deprecation warnings', async () => {
@@ -365,6 +531,44 @@ async function runSuite(cfg) {
     await goToPage(A, ['g', 'g'], 1);
   });
 
+  await check('a comment typed just before its tab closes is saved', async () => {
+    const saved = [];
+    for (const wait of [0, 30, 60, 120, 200, 240]) {
+      const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+      const annotation = new Zotero.Item('annotation');
+      annotation.libraryID = libraryID;
+      annotation.parentID = item.id;
+      annotation.annotationType = 'highlight';
+      annotation.annotationText = 'Alice';
+      annotation.annotationColor = '#ffd400';
+      annotation.annotationSortIndex = '00000|000100|00100';
+      annotation.annotationPosition = JSON.stringify({ pageIndex: 0, rects: [[100, 600, 300, 612]] });
+      annotation.annotationPageLabel = '1';
+      await annotation.saveTx();
+      const R = await openReader(item.id);
+      const w = pdfOf(R);
+      await waitFor(() => R._internalReader._state.annotations.length, 'the annotation');
+      await focusReader(R);
+      await keys(w, ']');
+      await delay(300);
+      await keys(w, 'i');
+      const box = await waitFor(() => {
+        const el = w.document.getElementById('zv-annotation-comment-input');
+        return el && w.document.activeElement === el && el;
+      }, 'the comment box');
+      await typeInto(w, 'typed');
+      if (box.value !== 'typed') throw new Error('the box holds ' + JSON.stringify(box.value));
+      await delay(wait);
+      win.Zotero_Tabs.close(R.tabID);
+      await delay(1500);
+      saved.push(annotation.annotationComment);
+    }
+    win.Zotero_Tabs.select(A.tabID);
+    await focusReader(A);
+    if (saved.some(text => text !== 'typed')) throw new Error('saved: ' + JSON.stringify(saved));
+    return saved.length + ' closes';
+  });
+
   await check("with the jumplist off, Ctrl+o stays in its PDF and Zotero's History#save is back",
     async () => {
       const B = Zotero.Reader._readers.find(r => r.itemID === itemB.id);
@@ -384,6 +588,56 @@ async function runSuite(cfg) {
       }
       await waitFor(() => !native(historyOf(A)), 'History#save wrapped again');
     });
+
+  const useLibrary = async window => {
+    const pane = window.ZoteroPane;
+    await waitFor(() => pane.itemsView?.rowCount > 1, 'the items list');
+    pane.itemsView.selection.select(0);
+    // The search box can hold the focus here; Escape leaves it, as it does for a person.
+    await keys(window, 'Escape', ' ', 'w', 'w');
+    const row = () => pane.itemsView.selection.focused;
+    await keys(window, 'j');
+    await waitFor(() => row() === 1, 'j to go one item down');
+    await keys(window, 'k');
+    await waitFor(() => row() === 0, 'k to go back up');
+    const picker = () => window.document.getElementById('zv-picker-overlay');
+    await keys(window, ' ', 'f', 'f');
+    await waitFor(picker, 'Space f f to open the picker');
+    await delay(SETTLE_MS);
+    press(window, 'Escape');
+    press(window, 'Escape');
+    await waitFor(() => !picker(), 'Escape to close the picker');
+  };
+
+  await check('in the library j and k move, and Space f f opens the picker', async () => {
+    win.Zotero_Tabs.select(win.Zotero_Tabs._tabs.find(tab => tab.type === 'library').id);
+    await delay(SETTLE_MS);
+    await useLibrary(win);
+  });
+
+  // Zotero 11 has several main windows.
+  if (win.ZoteroPane.newWindow) {
+    await check('a second main window has the same keys, in its library and in its PDFs', async () => {
+      const before = new Set(Zotero.getMainWindows());
+      win.ZoteroPane.newWindow();
+      const second = await waitFor(() => Zotero.getMainWindows().find(w => !before.has(w)),
+        'the second window');
+      try {
+        await waitFor(() => second.ZoteroPane?.itemsView, 'its library', 20000);
+        await delay(2000);
+        await useLibrary(second);
+        const item = await Zotero.Attachments.importFromFile({ file: cfg.fixture, libraryID });
+        const R = await openReader(item.id);
+        if (R._window !== second) throw new Error('the PDF opened in the first window');
+        await focusReader(R);
+        await goToPage(R, ['g', 'g'], 1);
+        await goToPage(R, ['1', '0', 'G'], 10);
+        await goToPage(R, ['C-o'], 1);
+      } finally {
+        second.close();
+      }
+    });
+  }
 
   const failed = checks.filter(c => !c.pass).map(c => c.name);
   return { passed: checks.length - failed.length, failed, checks };

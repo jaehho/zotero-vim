@@ -2,7 +2,7 @@
 
 > **Languages:** [English](README.md) · [Español](README.es-ES.md) · [中文](README.zh-CN.md)
 
-Vim-style keybindings for the Zotero 7–10 PDF reader and note editors. Navigate,
+Vim-style keybindings for the Zotero 7–11 PDF reader and note editors. Navigate,
 annotate, search and edit rich-text notes without touching the mouse.
 
 > This version is built on the modular [Zotero Vim Plus](https://github.com/ZorroStardust/zotero-vim-plus)
@@ -85,7 +85,7 @@ annotate, search and edit rich-text notes without touching the mouse.
 
 ## Requirements
 
-- Zotero 7–10 (the plugin uses the Zotero 7+ bootstrap API)
+- Zotero 7–11 (the plugin uses the Zotero 7+ bootstrap API)
 - macOS, Linux, or Windows
 
 ---
@@ -397,8 +397,8 @@ Notes:
 - A mark stores the viewport-centre position: whatever was in the middle of
   the screen when you pressed `m<x>` will be in the middle of the screen when
   you jump back — even mid-page.
-- If an annotation is selected (via `[`/`]`), the mark also binds to it so
-  follow-up commands (`[`/`]`, `zy`, `y`, …) work after a jump. `[`/`]`
+- If an annotation is selected, the mark also binds to it, and in a PDF a jump
+  selects it again for follow-up commands (`zy`, `y`, `dd`, …). `[`/`]`
   annotation navigation is unaffected.
 - With **Persist marks** enabled (Preferences → Marks) the whole mark set is
   saved as a `zv-marks-<attachmentKey>:` line in the **parent item's Extra
@@ -458,6 +458,11 @@ waiting for another key, such as `f`, `d` or `ci`.
 | `u` / `Ctrl+r` | Undo / redo bridge |
 | `<space>...` | Main-window leader bindings are available in note Normal mode (for example `<space>n`, `<space>ff`) |
 | `Shift+J` / `Shift+K` | Switch to previous / next tab in note Normal mode; type `J` / `K` in Insert mode |
+
+Deleting whole lines (`dd`, `dj`, `dG`, `V` then `d`) is refused, with a message
+that names the reason, when a line holds something `p` cannot bring back: a
+citation, an image, a formula, a highlight from a PDF, a link, formatting or a
+heading. Delete such a line in Insert mode. `yy` copies its text only.
 
 `dd`, `yy`, and `x` support count prefixes (for example `3dd`, `5yy`, `4x`).
 Operator+motion combos also support counts (for example `3dw`, `2y$`).
@@ -708,7 +713,7 @@ bracket chord without jumping.
 | `i` | Enter Insert mode **and** focus the annotation comment field |
 | `y` | Copy the annotation's **highlighted text** to the clipboard; for a note/text annotation, copy its **body**. With no annotation selected — the parent item's **full bibliographic reference** |
 | `yy` | Copy the annotation's **comment text** to the clipboard; with no annotation selected — the parent item's **BetterBibTeX citekey** |
-| `dd` | Delete the selected annotation |
+| `dd` | Delete the selected annotation; `Ctrl+Z` brings it back |
 | `zy` | Change annotation colour → Yellow |
 | `zr` | Change annotation colour → Red |
 | `zg` | Change annotation colour → Green |
@@ -944,7 +949,11 @@ editors keeps its Zotero behavior).
    pre-filled and the highlighted text quoted as context (Zotero's popup is
    not used).  Press `Enter` for a new line, `Escape` to save and return to
    Normal mode.
-4. Press `dd` to delete the annotation.
+4. Press `dd` to delete the annotation, `Ctrl+Z` to bring it back.
+
+These commands, and the `z` colours, act on the one annotation that is
+selected in the reader, however you selected it. With none or several selected,
+`dd` and the colours do nothing.
 
 ---
 

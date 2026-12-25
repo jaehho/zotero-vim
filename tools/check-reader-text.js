@@ -407,6 +407,7 @@ check('selecting a new annotation keeps the viewport where it was', () => {
   const reader = {
     _iframeWindow: { document: {} },
     _internalReader: {
+      _state: { annotations: [{ id: 'KEY' }] },
       _lastView: { _iframeWindow: { document: { getElementById: () => container } } },
       setSelectedAnnotations(...all) {
         args = all;
@@ -572,7 +573,8 @@ async function checkAnnotationStyleSelection() {
   for (const item of [mark, box, note]) {
     item.save = async () => saved.push([item.key, item.annotationType, item.annotationColor]);
   }
-  const native = { selectedAnnotationIDs: ['MARK'] };
+  const native = { selectedAnnotationIDs: ['MARK'],
+    annotations: [mark, box, note].map(({ key }) => ({ id: key })) };
   const reader = { itemID: 11, _internalReader: { _state: native },
     _iframeWindow: {}, setAnnotations: async () => {} };
   const state = { mode: 'normal', lastAnnotationKey: null };

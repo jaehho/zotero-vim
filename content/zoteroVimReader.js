@@ -218,7 +218,7 @@ Object.assign(ZoteroVim, {
         return false;
       }
     }
-    return !!this._selectedAnnotationKey?.(state, reader);
+    return !!this._selectedAnnotationKey?.(reader);
   },
 
   _readerHistoryView(reader, pdfWin) {
@@ -5230,7 +5230,10 @@ Object.assign(ZoteroVim, {
       };
 
       if (typeof ir.setSelectedAnnotations === 'function') {
-        ir.setSelectedAnnotations(Components.utils.cloneInto([key], readerWin));
+        // The reader ignores a key it does not have, which would leave the
+        // previous annotation selected for the next dd.
+        const known = Array.from(ir._state.annotations).some(({ id }) => id === key);
+        ir.setSelectedAnnotations(Components.utils.cloneInto(known ? [key] : [], readerWin));
         restoreScroll();
         // Re-assert after the reader has processed the selection: its
         // navigation starts a smooth scroll that must be cancelled.
@@ -6157,8 +6160,13 @@ Object.assign(ZoteroVim, {
       // Zotero.Items.get(), which expects IDs not Item objects.
       let annotations;
       try {
+        // Only those the reader still has: it waits up to 10 s before it erases
+        // the items of deleted annotations.
+        const inReader = new Set(
+          Array.from(internalReader._state.annotations, annotation => annotation.id));
         annotations = attachment.getAnnotations()
-          .filter(a => ['highlight', 'underline', 'note', 'text'].includes(a.annotationType));
+          .filter(a => ['highlight', 'underline', 'note', 'text'].includes(a.annotationType)
+            && inReader.has(a.key));
       } catch (e) {
         this._showStatus(state, '✗ getAnnotations: ' + String(e).slice(0, 30), 4000);
         Zotero.debug('[ZoteroVim] getAnnotations error: ' + e);
@@ -6347,8 +6355,7 @@ Object.assign(ZoteroVim, {
 
   /**
    * Set a mark at the current viewport position ("m<x>").
-   * Binds to the currently selected annotation (via lastAnnotationKey) when
-   * available; with persistence enabled the whole mark set is saved through
+   * Binds to the currently selected annotation when there is one; with persistence enabled the whole mark set is saved through
    * the storage cascade (child note → extra field → local pref).
    */
   async _setMark(state, reader, pdfWin, char) {
@@ -6357,7 +6364,7 @@ Object.assign(ZoteroVim, {
       state.marks[char] = {
         pageIndex: pos.pageIndex,
         ratio:     pos.ratio,
-        key:       state.lastAnnotationKey || null,
+        key:       this._selectedAnnotationKey(reader),
         ts:        Date.now(),
       };
       const persist = this.getPref('marks.persist', false);
@@ -6380,8 +6387,8 @@ Object.assign(ZoteroVim, {
    * Jump to a mark ("`<x>") — instant page flip (no animated scroll), then
    * the saved viewport-centre position is scrolled to the centre again with
    * forced instant scrolling.  The stored page/ratio is always used so the
-   * jump reproduces the exact view that was marked; the annotation key (when
-   * present) only feeds state.lastAnnotationKey for follow-up commands.
+   * jump reproduces the exact view that was marked; the annotation (when the
+   * mark has one) is selected for follow-up commands, without moving the view.
    */
   async _jumpMark(state, reader, pdfWin, char, location = null) {
     try {
@@ -6392,11 +6399,13 @@ Object.assign(ZoteroVim, {
       }
       let { pageIndex, ratio } = location || mark;
       let annotationOK = true;
+      let selectKey = null;
       if (mark.key) {
         const attachment = Zotero.Items.get(reader.itemID);
         const target = attachment?.getAnnotations()?.find(a => a.key === mark.key);
         if (target) {
           state.lastAnnotationKey = mark.key;
+          selectKey = mark.key;
         } else {
           annotationOK = false;
           state.lastAnnotationKey = null;
@@ -6418,6 +6427,11 @@ Object.assign(ZoteroVim, {
           this._scrollContainerTo(c,
             ratio * Math.max(0, (c.scrollHeight || 0) - (c.clientHeight || 0)));
         }
+      }
+      if (selectKey) {
+        // Selecting scrolls to the annotation, and only a PDF's scroll can be
+        // put back; elsewhere the jump leaves nothing selected.
+        this._selectAnnotationQuietly(reader, this._viewHasPageNav(reader) ? selectKey : null);
       }
       this._showStatus(state,
         '→ mark ' + char + (annotationOK ? '' : ' · annotation gone'), 1200);
@@ -6957,15 +6971,17 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Resolve the annotation key to edit: plugin bookkeeping first, then
-   * Zotero's own selection.  The plugin's lastAnnotationKey is cleared by
-   * scroll actions; Zotero's selection is not.
+   * The annotation a command acts on: the one selected in the reader, or null
+   * when none or several are.  Never state.lastAnnotationKey, which a click on
+   * another annotation or Escape leaves pointing at the previous one.
    */
-  _selectedAnnotationKey(state, reader) {
-    if (state.lastAnnotationKey) return state.lastAnnotationKey;
+  _selectedAnnotationKey(reader) {
     try {
-      const ids = reader?._internalReader?._state?.selectedAnnotationIDs;
-      return (ids && ids.length) ? ids[0] : null;
+      const { selectedAnnotationIDs: ids, annotations } = reader._internalReader._state;
+      // Zotero 10 keeps an annotation selected after a sync has removed it.
+      if (ids?.length === 1 && Array.from(annotations).some(({ id }) => id === ids[0])) {
+        return ids[0];
+      }
     } catch (_) {}
     return null;
   },
@@ -7046,6 +7062,7 @@ Object.assign(ZoteroVim, {
 
     state._commentOverlay = overlay;
     state._commentOverlayInput = ta;
+    state._commentLastInput = null;
 
     // Cross-plugin integration (e.g. zotero-omnisearch).  The comment input is
     // exposed on the shared Zotero object and announced with an event so other
@@ -7166,7 +7183,13 @@ Object.assign(ZoteroVim, {
     const ta = state._commentOverlayInput;
     const key = state.lastAnnotationKey;
     let text = null;
-    try { text = ta ? ta.value : null; } catch (_) {}
+    try {
+      text = ta ? ta.value : null;
+    } catch (_) {
+      // The tab is closed and its page can no longer be read.
+      text = state._commentLastInput ?? null;
+    }
+    state._commentLastInput = null;
     try {
       const overlay = state._commentOverlay;
       if (overlay?.parentNode) overlay.parentNode.removeChild(overlay);
@@ -7205,9 +7228,11 @@ Object.assign(ZoteroVim, {
 
   /**
    * Debounced autosave (2 s after the last keystroke) so an unexpected
-   * window switch never loses the typed comment.
+   * window switch never loses the typed comment.  The text is kept in state
+   * as well, for a tab that closes before the autosave runs.
    */
   _scheduleAnnotationCommentAutosave(state) {
+    state._commentLastInput = state._commentOverlayInput?.value ?? null;
     clearTimeout(state._commentAutosaveTimer);
     state._commentAutosaveTimer = setTimeout(async () => {
       try {
@@ -7216,10 +7241,13 @@ Object.assign(ZoteroVim, {
         if (!ta || !key) return;
         const item = await this._getAnnotationItemForSave(state);
         if (!item || item.deleted) return;
+        const kept = state._commentLastInput;
         if ((item.annotationComment || '') !== ta.value) {
           item.annotationComment = ta.value;
           await item.saveTx();
         }
+        // Stored: from here on a change made elsewhere is the newer one.
+        if (state._commentLastInput === kept) state._commentLastInput = null;
       } catch (_) {}
     }, 2000);
   },
@@ -7282,7 +7310,7 @@ Object.assign(ZoteroVim, {
    * input rendered inside the PDF iframe document.
    *
    * Flow:
-   *   1. Resolve the annotation key (plugin bookkeeping ? Zotero selection).
+   *   1. Resolve the annotation key (opts.annotationKey, else the selection).
    *   2. Navigate to the annotation (selection box, no Zotero popup).
    *   3. Show the overlay with the existing comment (plus the annotation's
    *      quoted text) and focus its textarea ? the textarea receives
@@ -7299,9 +7327,9 @@ Object.assign(ZoteroVim, {
     const readerWin = reader._iframeWindow;
     const Cu = Components.utils;
 
-    const key = this._selectedAnnotationKey(state, reader);
+    const key = opts?.annotationKey || this._selectedAnnotationKey(reader);
     if (!key) {
-      this._showStatus(state, '✗ navigate first with [ / ]', 2000);
+      this._showNoAnnotationSelected(state);
       return;
     }
     state.lastAnnotationKey = key;
@@ -7408,6 +7436,7 @@ Object.assign(ZoteroVim, {
       state.lastAnnotationKey = annotationKey;
       if (state.mode !== 'insert') this._setMode(state, 'insert');
       await this._enterAnnotationInsertMode(state, reader, {
+        annotationKey,
         initialDelayMs: 150,
         // The annotation was just created here; don't re-centre the PDF.
         skipNavigate: true,
@@ -7440,40 +7469,32 @@ Object.assign(ZoteroVim, {
     return null;
   },
 
+  _showNoAnnotationSelected(state) {
+    this._showStatus(state, this._isZhLocale()
+      ? '✗ 请先选中一个标注' : '✗ select one annotation first ([ / ] or a click)', 2000);
+  },
+
   /**
-   * Delete the annotation currently selected with [ / ].
-   * Clears the reader selection first, then calls eraseTx() on the item.
+   * Delete the selected annotation through the reader, so that Ctrl+Z brings
+   * it back.
    */
-  async _deleteAnnotation(state, reader) {
-    const key = state.lastAnnotationKey;
-    if (!key) {
-      this._showStatus(state, '✗ navigate first with [ / ]', 2000);
-      return;
-    }
+  _deleteAnnotation(state, reader) {
+    const key = this._selectedAnnotationKey(reader);
+    if (!key) { this._showNoAnnotationSelected(state); return; }
     try {
-      const attachment = Zotero.Items.get(reader.itemID);
-      if (!attachment) {
-        this._showStatus(state, '✗ no attachment', 2000); return;
+      const ir = reader._internalReader;
+      // Stored in the PDF, or another person's in a group library. The reader's
+      // Delete key checks this too, but its deleteAnnotations() only in part.
+      const locked = Array.from(ir._state.annotations)
+        .find(annotation => annotation.id === key)?.readOnly;
+      const deleted = locked ? 0 : ir.deleteAnnotations(
+        Components.utils.cloneInto([key], reader._iframeWindow));
+      if (deleted === 0) {
+        this._showStatus(state, this._isZhLocale()
+          ? '✗ 此标注不可删除' : '✗ this annotation cannot be deleted', 2000);
+        return;
       }
-
-      const annotations = attachment.getAnnotations();
-      const target = annotations.find(a => a.key === key);
-      if (!target) {
-        this._showStatus(state, '✗ annotation not found', 2000); return;
-      }
-
-      // Clear reader selection before deleting.
-      const Cu       = Components.utils;
-      const readerWin = reader._iframeWindow;
-      try {
-        if (typeof reader._internalReader?.setSelectedAnnotations === 'function' && readerWin) {
-          reader._internalReader.setSelectedAnnotations(Cu.cloneInto([], readerWin));
-        }
-      } catch (_) {}
-
       state.lastAnnotationKey = null;
-      await target.eraseTx();
-
       this._showStatus(state, '✓ annotation deleted', 1500);
       Zotero.debug('[ZoteroVim] deleted annotation key=' + key);
     } catch (e) {
@@ -7488,8 +7509,8 @@ Object.assign(ZoteroVim, {
    * behaviour; the palette aliases use the shared style engine below.
    */
   async _recolorAnnotation(state, reader, color) {
-    const key = state.lastAnnotationKey;
-    if (!key) { this._showStatus(state, '✗ navigate first with [ / ]', 2000); return; }
+    const key = this._selectedAnnotationKey(reader);
+    if (!key) { this._showNoAnnotationSelected(state); return; }
     try {
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment', 2000); return; }
@@ -7509,16 +7530,11 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  /**
-   * Resolve one selected annotation.  Zotero's native one-item selection wins;
-   * otherwise fall back to the annotation reached with [ / ] so the original
-   * jump-then-recolour workflow keeps working.
-   */
-  _selectedAnnotation(state, reader) {
+  /** The item of the one annotation selected in the reader, or null. */
+  _selectedAnnotation(reader) {
     if (!reader?.itemID) return null;
     try {
-      const ids = reader._internalReader?._state?.selectedAnnotationIDs;
-      const key = Array.isArray(ids) && ids.length === 1 ? ids[0] : state.lastAnnotationKey;
+      const key = this._selectedAnnotationKey(reader);
       if (!key) return null;
       const attachment = Zotero.Items.get(reader.itemID);
       return attachment?.getAnnotations().find(item => item.key === key && !item.deleted) || null;
@@ -7531,7 +7547,7 @@ Object.assign(ZoteroVim, {
   /** Resolve the selected annotation only if its style can be edited. */
   _annotationStyleTarget(state, reader) {
     if (reader?._internalReader?._state?.readOnly) return null;
-    const target = this._selectedAnnotation(state, reader);
+    const target = this._selectedAnnotation(reader);
     return target && !target.annotationIsExternal && target.isEditable?.() !== false
       ? target : null;
   },
@@ -7633,7 +7649,7 @@ Object.assign(ZoteroVim, {
    * With no annotation selected, keep the original parent-citation fallback.
    */
   _yankAnnotation(state, reader) {
-    const target = this._selectedAnnotation(state, reader);
+    const target = this._selectedAnnotation(reader);
     if (!target) {
       // No annotation selected → yank the parent item's full bibliographic
       // reference (original zotero-vim behaviour).
@@ -7648,7 +7664,7 @@ Object.assign(ZoteroVim, {
    * keep the original BetterBibTeX citekey fallback.
    */
   _yankAnnotationComment(state, reader) {
-    const target = this._selectedAnnotation(state, reader);
+    const target = this._selectedAnnotation(reader);
     if (!target) {
       this._yankParentCitekey(state, reader);
       return;
