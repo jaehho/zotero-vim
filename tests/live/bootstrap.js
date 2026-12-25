@@ -52,6 +52,7 @@ function press(win, spec) {
   else if (/^[0-9]$/.test(key)) { code = 'Digit' + key; keyCode = key.charCodeAt(0); }
   else if (key === '/') { code = 'Slash'; keyCode = 191; }
   else if (key === ']') { code = 'BracketRight'; keyCode = 221; }
+  else if (key === '`') { code = 'Backquote'; keyCode = 192; }
   else { code = key; keyCode = KEYCODES[key] || 0; }
   // KeyboardEvent from a chrome window: one built from a content window loses
   // its key when TIP reads it across compartments.
