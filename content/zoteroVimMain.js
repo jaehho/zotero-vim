@@ -3551,11 +3551,12 @@ Object.assign(ZoteroVim, {
         const child = parent.child(i);
         const end = pos + child.nodeSize;
         if (pos < range.to && end > range.from) {
-          // A list, quote or table cell that reaches past the lines stays. A
-          // paragraph or heading does only if the lines are all inside it: a
-          // delete that ends in the next one joins the two.
+          // A list, quote or table cell that reaches past the lines stays, and
+          // p adds to it. So does a code block around them. p beside what is
+          // left of a heading makes a plain paragraph.
+          const around = pos < range.from && end > range.to;
           const stays = !child.isInline && (child.isTextblock
-            ? pos < range.from && end > range.to
+            ? around && /^(codeBlock|code_block)$/.test(child.type.name)
             : pos < range.from || end > range.to);
           const loss = (stays ? null : this._noteNodeLoss(child)) || search(child, pos + 1);
           if (loss) return loss;
@@ -3595,10 +3596,16 @@ Object.assign(ZoteroVim, {
     }
     // Take one line break along. After the last line in a block that is the
     // break before it, since the one after it is where the next block starts.
-    const endsBlock = snapshot.blocks?.some(b => b.end === to && b.start < from);
-    if (to < snapshot.text.length && !endsBlock) to += 1;
+    const endsBlock = snapshot.ctx && snapshot.blocks.some(b => b.end === to);
+    const nextLine = to < snapshot.text.length;
+    if (nextLine && !endsBlock) to += 1;
     else if (from > 0) from -= 1;
-    return this._noteReplaceOffsets(snapshot, from, to);
+    if (!this._noteReplaceOffsets(snapshot, from, to)) return false;
+    // The caret goes to the line below, as after any other line delete.
+    if (nextLine && endsBlock) {
+      this._noteSelectOffsets(this._noteTextSnapshot(snapshot.editableEl), from + 1);
+    }
+    return true;
   },
 
   _noteDeleteLines(editableEl, count = 1, win = null) {

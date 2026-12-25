@@ -131,6 +131,15 @@ check('dd on the last line of a hard-break paragraph leaves the next block alone
   // a1 is at 1-3, the break at 3, a2 at 4-6, and the paragraph ends at 7.
   assert.deepEqual(run([broken, rich['a heading']], 'dd', 1).range, [3, 6]);
   assert.deepEqual(run([broken, rich['a heading']], 'dd', 0).range, [1, 4]);
+  // b, the next paragraph, is at 8-9.
+  assert.deepEqual(run([broken, p(text('b')), rich['a heading']], '2dd', 1).range, [3, 9]);
+});
+
+check('a line of a heading with a hard break is kept', () => {
+  const heading = node('heading', [text('T1'), leaf('hardBreak'), text('T2')], { level: 1 });
+  assert.equal(run([heading], 'dd').deleted, 0);
+  const code = node('codeBlock', [text('x\ny')]);
+  assert.equal(run([code], 'dd').deleted, 1);
 });
 
 check('lines in different lists, quotes or cells do not go together', () => {
