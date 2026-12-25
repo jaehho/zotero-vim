@@ -228,6 +228,56 @@ async function runSuite(cfg) {
       if (page(A) !== 1) throw new Error('note typing moved the PDF to page ' + page(A));
     });
 
+  await check('dd in a note keeps a line with a citation, and still moves a plain line', async () => {
+    Services.prefs.setBoolPref(NOTE_VIM_PREF, true);
+    const cited = encodeURIComponent(JSON.stringify({
+      citationItems: [{ uris: ['http://zotero.org/users/local/x/items/AAAAAAAA'] }], properties: {} }));
+    const note = new Zotero.Item('note');
+    note.libraryID = libraryID;
+    note.setNote('<div data-schema-version="9"><p>plain</p>'
+      + `<p>claim <span class="citation" data-citation="${cited}">(<span class="citation-item">X</span>)</span></p>`
+      + '<p>last</p></div>');
+    await note.saveTx();
+    const context = [...win.document.querySelectorAll('notes-context')].find(n => n.checkVisibility?.());
+    context._setPinnedNote(note);
+    const prose = await waitFor(() => {
+      const editor = context._getCurrentEditor();
+      const frame = editor?._iframe || editor?.querySelector('iframe');
+      const el = frame?.contentDocument?.querySelector('.ProseMirror');
+      return el?.textContent.includes('claim') && el;
+    }, 'the note with a citation');
+    const w = prose.ownerDocument.defaultView;
+    const lines = () => [...prose.querySelectorAll('p')].map(el =>
+      el.querySelector('.citation') ? 'cited' : el.textContent);
+    const caretIn = async index => {
+      prose.focus();
+      w.getSelection().collapse(prose.querySelectorAll('p')[index].firstChild, 0);
+      await delay(200);
+    };
+    const expect = async (want, what) => {
+      await waitFor(() => lines().join() === want, what, 4000, () => lines().join());
+    };
+    await delay(SETTLE_MS);
+    await caretIn(1);
+    press(w, 'Escape');
+    await delay(300);
+    await keys(w, 'd', 'd');
+    await delay(500);
+    await expect('plain,cited,last', 'dd to leave the line with the citation');
+    const status = [...win.document.querySelectorAll('*')]
+      .find(el => !el.children.length && el.textContent.startsWith('✗ not deleted'));
+    const message = status?.textContent || '';
+    if (!message.includes('citation')) throw new Error('no message about the citation');
+    await caretIn(0);
+    await keys(w, 'd', 'd');
+    await expect('cited,last', 'dd to take the plain line');
+    await caretIn(1);
+    await keys(w, 'p');
+    await expect('cited,last,plain', 'p to put it back below');
+    Services.prefs.setBoolPref(NOTE_VIM_PREF, false);
+    return message;
+  });
+
   await check('Escape ends a search and clears its highlights; n resumes it', async () => {
     const w = pdfOf(A);
     const outer = A._iframeWindow;
