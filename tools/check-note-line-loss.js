@@ -54,7 +54,7 @@ function run(blocks, command, line = 0) {
   const [count, keys] = /^(\d*)(.*)$/.exec(command).slice(1);
   if (keys === 'dd') z._executeMainContextNoteCommand(editable, 'dd', Number(count || 1), {}, state);
   else z._noteOperateByMotion(editable, 'd', keys[1], Number(count || 1), {}, state);
-  return { deleted: deleted.length, register: state._contextNoteLastYank, message: status.at(-1) };
+  return { deleted: deleted.length, range: deleted[0], register: state._contextNoteLastYank, message: status.at(-1) };
 }
 
 const rich = {
@@ -116,6 +116,35 @@ check('counts and motions look at every line they take', () => {
   // A rule between two lines has no line of its own.
   const rule = { ...leaf('horizontalRule'), isInline: false };
   assert.equal(run([p(text('one')), rule, p(text('two'))], '2dd').deleted, 0);
+});
+
+check('a delete that ends inside a hard-break paragraph looks at its first block too', () => {
+  const broken = p(text('a1'), leaf('hardBreak'), text('a2'));
+  assert.equal(run([rich['a heading'], broken], '2dd').deleted, 0);
+  assert.equal(run([rich['a heading'], broken], 'dk', 1).deleted, 0);
+  assert.equal(run([broken, rich['a heading']], '2dd', 1).deleted, 0);
+  assert.equal(run([p(text('b')), broken], '2dd').deleted, 1);
+});
+
+check('dd on the last line of a hard-break paragraph leaves the next block alone', () => {
+  const broken = p(text('a1'), leaf('hardBreak'), text('a2'));
+  // a1 is at 1-3, the break at 3, a2 at 4-6, and the paragraph ends at 7.
+  assert.deepEqual(run([broken, rich['a heading']], 'dd', 1).range, [3, 6]);
+  assert.deepEqual(run([broken, rich['a heading']], 'dd', 0).range, [1, 4]);
+});
+
+check('lines in different lists, quotes or cells do not go together', () => {
+  const list = node('bulletList', [li(p(text('x'))), li(p(text('y')))]);
+  assert.equal(run([list], '2dd').deleted, 1);
+  assert.equal(run([p(text('a')), list, p(text('b'))], '4dd').deleted, 0);
+  assert.equal(run([p(text('a')), list], '2dd').deleted, 0);
+  const quote = node('blockquote', [p(text('q')), p(text('r'))]);
+  assert.equal(run([quote], '2dd').deleted, 1);
+  assert.equal(run([p(text('a')), quote], '2dd').deleted, 0);
+  const row = node('table_row', [node('table_cell', [p(text('a'))]), node('table_cell', [p(text('b'))])]);
+  const got = run([node('table', [row])], '2dd');
+  assert.equal(got.deleted, 0);
+  assert.match(got.message, /list, quote or table/);
 });
 
 console.log(pass + ' note line loss checks passed.');

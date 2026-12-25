@@ -3500,9 +3500,7 @@ Object.assign(ZoteroVim, {
       const plain = Object.values(node.attrs || {}).every(value => value === null);
       return plain ? null : (zh ? '格式' : 'formatting');
     }
-    if (/^(hardBreak|hard_break|listItem|list_item|bulletList|orderedList)$/.test(name)) {
-      return null;
-    }
+    if (/^(hardBreak|hard_break|listItem|list_item)$/.test(name)) return null;
     const known = {
       citation: ['a citation', '引用'],
       image: ['an image', '图片'],
@@ -3512,6 +3510,8 @@ Object.assign(ZoteroVim, {
       math_display: ['a formula', '公式'],
       heading: ['a heading', '标题'],
       table: ['a table', '表格'],
+      bulletList: ['a list', '列表'],
+      orderedList: ['a list', '列表'],
     }[name] || ['more than text', '非纯文本内容'];
     return known[zh ? 1 : 0];
   },
@@ -3536,14 +3536,27 @@ Object.assign(ZoteroVim, {
   _noteLineLoss(snapshot, from, to) {
     if (!snapshot.ctx) return null;
     const range = this._noteLineRangePositions(snapshot, from, to);
+    const containerAt = offset => {
+      const block = snapshot.blocks.find(b => offset >= b.start && offset <= b.end);
+      const unit = this._noteLineUnit(block);
+      return block?.ancestors.filter(ancestor => ancestor.node !== unit.node).at(-1);
+    };
+    const [first, last] = [containerAt(from), containerAt(to)];
+    if (first?.node !== last?.node) {
+      return this._isZhLocale() ? '所在的列表、引用或表格' : 'the list, quote or table around them';
+    }
     const search = (parent, start) => {
       let pos = start;
       for (let i = 0; i < parent.childCount; i += 1) {
         const child = parent.child(i);
         const end = pos + child.nodeSize;
         if (pos < range.to && end > range.from) {
-          // A list, quote or table cell that reaches past the lines stays.
-          const stays = !child.isInline && (pos < range.from || end > range.to);
+          // A list, quote or table cell that reaches past the lines stays. A
+          // paragraph or heading does only if the lines are all inside it: a
+          // delete that ends in the next one joins the two.
+          const stays = !child.isInline && (child.isTextblock
+            ? pos < range.from && end > range.to
+            : pos < range.from || end > range.to);
           const loss = (stays ? null : this._noteNodeLoss(child)) || search(child, pos + 1);
           if (loss) return loss;
         }
@@ -3580,7 +3593,10 @@ Object.assign(ZoteroVim, {
         }
       }
     }
-    if (to < snapshot.text.length) to += 1;
+    // Take one line break along. After the last line in a block that is the
+    // break before it, since the one after it is where the next block starts.
+    const endsBlock = snapshot.blocks?.some(b => b.end === to && b.start < from);
+    if (to < snapshot.text.length && !endsBlock) to += 1;
     else if (from > 0) from -= 1;
     return this._noteReplaceOffsets(snapshot, from, to);
   },
